@@ -1,0 +1,17 @@
+# Monthly, grouped dependency updates (one pull request per ecosystem and folder).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups: { frontend: { patterns: ["*"] } }
+  - package-ecosystem: uv
+    directories: ["/backend", "/gridwright-study", "/gridwright-vision", "/gridwright-voice"]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups: { python: { patterns: ["*"] } }
