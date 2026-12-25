@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/gridwright_study/study-request.schema.json",
+  "title": "StudyRequest",
+  "description": "One study (or a what-if: scenario + studies) on one feeder. The network and its equipment travel inline.",
+  "type": "object",
+  "required": [
+    "equipment"
+  ],
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "description": "Client idempotency key; the same id returns the same study."
+    },
+    "network": {
+      "$ref": "../../schema/network.schema.json"
+    },
+    "equipment": {
+      "type": "array",
+      "items": {
+        "$ref": "../../schema/equipment.schema.json#/$defs/Equipment"
+      }
+    },
+    "study_type": {
+      "$ref": "#/$defs/StudyType"
+    },
+    "studies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StudyType"
+      },
+      "minItems": 1
+    },
+    "scenario": {
+      "$ref": "scenario.schema.json"
+    },
+    "compare_with": {
+      "type": "string",
+      "default": "base",
+      "description": "'base' or a stored study_id"
+    },
+    "options": {
+      "type": "object",
+      "description": "Per-study options, see docs/studies/<type>.md"
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "vmin_pu": {
+          "type": "number",
+          "default": 0.95
+        },
+        "vmax_pu": {
+          "type": "number",
+          "default": 1.05
+        },
+        "line_loading_max_pct": {
+          "type": "number",
+          "default": 100
+        },
+        "transformer_loading_max_pct": {
+          "type": "number",
+          "default": 100
+        },
+        "unbalance_max_pct": {
+          "type": "number",
+          "default": 2
+        },
+        "fault_margin_min_pct": {
+          "type": "number",
+          "default": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 24
+      },
+      "description": "Named load or irradiance shapes (24 hourly values, or 8760)."
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Limit which overlays are built."
+    },
+    "networks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "../../schema/network.schema.json"
+      },
+      "description": "Several feeders of one substation, studied together (merged at a substation bus, core/multifeeder.py). Give network or networks."
+    },
+    "substation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "lonlat": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "kvll": {
+          "type": "number"
+        },
+        "mva_sc": {
+          "type": "number",
+          "description": "3-phase fault level at the bus (at HV when a transformer is given)"
+        },
+        "mva_sc1": {
+          "type": "number"
+        },
+        "x_r": {
+          "type": "number"
+        },
+        "impedance": {
+          "type": "object",
+          "properties": {
+            "r1": {
+              "type": "number"
+            },
+            "x1": {
+              "type": "number"
+            },
+            "r0": {
+              "type": "number"
+            },
+            "x0": {
+              "type": "number"
+            }
+          }
+        },
+        "operating_kv_ln": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "pu": {
+          "type": "number"
+        },
+        "transformer": {
+          "type": "object",
+          "required": [
+            "kva"
+          ],
+          "properties": {
+            "kva": {
+              "type": "number"
+            },
+            "z_pct": {
+              "type": "number"
+            },
+            "x_r": {
+              "type": "number"
+            },
+            "hv_kv": {
+              "type": "number"
+            },
+            "count": {
+              "type": "integer"
+            },
+            "no_load_loss_kw": {
+              "type": "number"
+            },
+            "as_element": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "study_type"
+      ],
+      "not": {
+        "required": [
+          "scenario"
+        ]
+      }
+    },
+    {
+      "required": [
+        "scenario",
+        "studies"
+      ]
+    }
+  ],
+  "$defs": {
+    "StudyType": {
+      "enum": [
+        "powerflow",
+        "load_growth",
+        "der_impact",
+        "hosting_capacity",
+        "capacitor_placement",
+        "protection_adequacy",
+        "bess_siting",
+        "contingency_n1",
+        "losses_energy",
+        "voltage_regulation",
+        "unbalance",
+        "harmonics",
+        "reliability",
+        "motor_starting",
+        "protection_coordination",
+        "arc_flash",
+        "yearly_energy",
+        "microgrid_island"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "oneOf": [
+        {
+          "required": [
+            "network"
+          ]
+        },
+        {
+          "required": [
+            "networks"
+          ]
+        }
+      ]
+    }
+  ]
+}

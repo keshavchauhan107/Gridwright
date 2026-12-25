@@ -1,0 +1,292 @@
+"""Thin typed wrapper over OpenDSS (``opendssdirect``). One engine per process; never share across threads."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import opendssdirect as dss
+
+from gridwright_study.core.export import Export
+from gridwright_study.errors import EngineError
+
+BATTERY_PREFIX = "gs_bess"
+
+
+@dataclass
+class Snapshot:
+    """Results of one solve, in platform terms."""
+
+    converged: bool
+    iterations: int
+    node_vmin_pu: dict[str, float] = field(default_factory=dict)  # node id -> lowest phase pu
+    node_vmax_pu: dict[str, float] = field(default_factory=dict)
+    node_unbalance_pct: dict[str, float] = field(default_factory=dict)
+    section_loading_pct: dict[str, float] = field(default_factory=dict)  # conductors only, worst element
+    section_current_a: dict[str, float] = field(default_factory=dict)
+    section_flow_kw: dict[str, float] = field(default_factory=dict)  # into the section at its upstream end
+    transformer_loading_pct: dict[str, float] = field(default_factory=dict)  # device uid -> %
+    device_current_a: dict[str, float] = field(default_factory=dict)  # switching device uid -> A
+    losses_kw: float = 0.0
+    losses_kvar: float = 0.0
+    source_kw: float = 0.0
+    source_kvar: float = 0.0
+    load_kw: float = 0.0
+    load_kvar: float = 0.0
+    der_kw: float = 0.0
+    dead_nodes: list[str] = field(default_factory=list)  # should be energised but have no voltage
+    off_nodes: list[str] = field(default_factory=list)  # de-energised by an open switch, as designed
+
+    def metrics(self) -> dict[str, Any]:
+        live = {k: v for k, v in self.node_vmin_pu.items() if v > 0.05}
+        out: dict[str, Any] = {
+            "converged": self.converged,
+            "iterations": self.iterations,
+            "losses_kw": round(self.losses_kw, 3),
+            "losses_kvar": round(self.losses_kvar, 3),
+            "load_kw": round(self.load_kw, 3),
+            "load_kvar": round(self.load_kvar, 3),
+            "source_kw": round(self.source_kw, 3),
+            "source_kvar": round(self.source_kvar, 3),
+            "losses_pct": round(self.losses_kw / self.load_kw * 100, 3) if self.load_kw > 1e-9 else 0.0,
+            "reverse_flow_kw": round(max(0.0, -self.source_kw), 3),
+            "der_kw": round(self.der_kw, 3),
+            "dead_nodes": len(self.dead_nodes),
+            "deenergised_nodes": len(self.off_nodes),
+        }
+        if live:
+            n = min(live, key=live.__getitem__)
+            out.update(min_voltage_pu=round(live[n], 5), min_voltage_node=n)
+            vmax = {k: self.node_vmax_pu[k] for k in live}
+            n = max(vmax, key=vmax.__getitem__)
+            out.update(max_voltage_pu=round(vmax[n], 5), max_voltage_node=n)
+        if self.section_loading_pct:
+            s = max(self.section_loading_pct, key=self.section_loading_pct.__getitem__)
+            out.update(max_line_loading_pct=round(self.section_loading_pct[s], 2), max_line_loading_section=s)
+        if self.transformer_loading_pct:
+            t = max(self.transformer_loading_pct, key=self.transformer_loading_pct.__getitem__)
+            out.update(
+                max_transformer_loading_pct=round(self.transformer_loading_pct[t], 2), max_transformer_loading_device=t
+            )
+        if self.node_unbalance_pct:
+            u = max(self.node_unbalance_pct, key=self.node_unbalance_pct.__getitem__)
+            out.update(max_unbalance_pct=round(self.node_unbalance_pct[u], 3), max_unbalance_node=u)
+        return out
+
+
+class Engine:
+    """Compile an export, apply edits, solve, read results."""
+
+    def __init__(self, export: Export) -> None:
+        self.export = export
+        self.names = export.names
+        # loads with their own 24-hour profile (set_profile, add_load with profile): name -> multipliers of the
+        # load's kW; they follow it in daily runs (solve with ``hour``) and the load level otherwise
+        self.load_profiles: dict[str, list[float]] = {}
+        self._profile_base: dict[str, tuple[float, float]] = {}
+        self.named_profiles: dict[str, list[float]] = {}
+
+    def _apply_profiles(self, load_mult: float, hour: int | None) -> None:
+        for name, values in self.load_profiles.items():
+            if name not in self._profile_base:  # first solve after the edits: read the load as the scenario left it
+                dss.Loads.Name(name)
+                self._profile_base[name] = (dss.Loads.kW(), dss.Loads.kvar())
+                dss.Text.Command(f"Edit Load.{name} status=fixed")
+            kw, kvar = self._profile_base[name]
+            m = values[hour % len(values)] if hour is not None else load_mult
+            dss.Text.Command(f"Edit Load.{name} kW={kw * m:.6g} kvar={kvar * m:.6g}")
+
+    def run(self, commands: list[str]) -> None:
+        for cmd in commands:
+            dss.Text.Command(cmd)
+            err = dss.Error.Description() if hasattr(dss, "Error") else ""
+            if err:
+                raise EngineError(f"OpenDSS rejected: {cmd[:160]}", err)
+
+    def compile(self) -> None:
+        dss.Basic.AllowForms(False)
+        try:
+            self.run(self.export.commands)
+        except Exception as exc:  # opendssdirect raises DSSException on command errors
+            if isinstance(exc, EngineError):
+                raise
+            raise EngineError(f"OpenDSS could not compile the feeder: {exc}") from exc
+        self._capture_controls()
+
+    def _capture_controls(self) -> None:
+        """Regulator taps and capacitor states as compiled, so each solve starts from the same control state
+        (otherwise a tap moved by one solve would carry into the next and results would depend on order)."""
+        self._taps: dict[str, list[float]] = {}
+        i = dss.Transformers.First()
+        while i > 0:
+            name = dss.Transformers.Name()
+            taps = []
+            for w in range(1, dss.Transformers.NumWindings() + 1):
+                dss.Transformers.Wdg(w)
+                taps.append(dss.Transformers.Tap())
+            self._taps[name] = taps
+            i = dss.Transformers.Next()
+        self._caps: dict[str, list[int]] = {}
+        i = dss.Capacitors.First()
+        while i > 0:
+            self._caps[dss.Capacitors.Name()] = list(dss.Capacitors.States())
+            i = dss.Capacitors.Next()
+        self._controlled = (bool(self._taps) and dss.RegControls.Count() > 0) or dss.CapControls.Count() > 0
+
+    def _restore_controls(self) -> None:
+        if not getattr(self, "_controlled", False):
+            return
+        for name, taps in self._taps.items():
+            dss.Transformers.Name(name)
+            for w, tap in enumerate(taps, 1):
+                dss.Transformers.Wdg(w)
+                dss.Transformers.Tap(tap)
+        for name, states in self._caps.items():
+            dss.Capacitors.Name(name)
+            dss.Capacitors.States(states)
+
+    def command(self, cmd: str) -> None:
+        try:
+            dss.Text.Command(cmd)
+        except Exception as exc:
+            raise EngineError(f"OpenDSS rejected: {cmd[:160]}: {exc}") from exc
+
+    def set_capacitor_states(self, name: str, states: list[int]) -> None:
+        """Switch a capacitor and keep that as its starting state for later solves."""
+        dss.Capacitors.Name(name)
+        dss.Capacitors.States(states)
+        if hasattr(self, "_caps"):
+            self._caps[dss.Capacitors.Name()] = list(states)
+
+    def solve(
+        self, load_mult: float = 1.0, mode: str = "snapshot", keep_controls: bool = False, hour: int | None = None
+    ) -> Snapshot:
+        """``keep_controls``: start from the taps and capacitor states the last solve left (a day run in sequence);
+        otherwise every solve starts from the compiled control state, so results never depend on solve order.
+        ``hour`` (0-23): an hour of a daily run, so loads with their own profile take that hour's value."""
+        if not keep_controls:
+            self._restore_controls()
+        if self.load_profiles:
+            self._apply_profiles(load_mult, hour)
+        self.command(f"Set mode={mode}")
+        self.command(f"Set loadmult={load_mult:g}")
+        self.command("Set controlmode=static")
+        try:
+            dss.Solution.Solve()
+        except Exception as exc:
+            return (
+                Snapshot(converged=False, iterations=0, dead_nodes=[])
+                if "converge" in str(exc).lower()
+                else self._raise(exc)
+            )
+        return self.read()
+
+    @staticmethod
+    def _raise(exc: Exception) -> Snapshot:
+        raise EngineError(f"OpenDSS solve failed: {exc}") from exc
+
+    # ------------------------------------------------------------------ reading
+    def read(self) -> Snapshot:
+        names = self.names
+        snap = Snapshot(converged=bool(dss.Solution.Converged()), iterations=int(dss.Solution.Iterations()))
+        # voltages: AllNodeNames "bus.phase" aligned with AllBusMagPu
+        per_bus: dict[str, list[float]] = {}
+        for node_name, pu in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu(), strict=False):
+            bus = node_name.split(".", 1)[0]
+            if bus in names.buses:
+                per_bus.setdefault(bus, []).append(pu)
+        for bus, values in per_bus.items():
+            nid = names.buses[bus]
+            snap.node_vmin_pu[nid] = min(values)
+            snap.node_vmax_pu[nid] = max(values)
+            if len(values) == 3 and min(values) > 0.05:
+                # IEC voltage unbalance factor: negative- over positive-sequence voltage
+                dss.Circuit.SetActiveBus(bus)
+                seq = dss.Bus.SeqVoltages()
+                if len(seq) >= 3 and seq[1] > 0:
+                    snap.node_unbalance_pct[nid] = seq[2] / seq[1] * 100
+            if max(values) < 0.05:
+                if nid in self.export.feeder.energised:
+                    snap.dead_nodes.append(nid)
+                else:
+                    snap.off_nodes.append(nid)
+
+        refs = names.elements
+        # lines
+        i = dss.Lines.First()
+        while i > 0:
+            full = f"line.{dss.Lines.Name().lower()}"
+            ref = refs.get(full)
+            if ref is not None:
+                mags = dss.CktElement.CurrentsMagAng()[0::2]
+                nph = dss.CktElement.NumPhases()
+                cur = max(mags[:nph]) if mags else 0.0
+                pw = dss.CktElement.Powers()
+                kw_in = sum(pw[0 : 2 * nph : 2]) if pw else 0.0
+                if ref.kind == "conductor" and ref.section:
+                    rating = dss.Lines.NormAmps() or (ref.rating or 0)
+                    pct = cur / rating * 100 if rating else 0.0
+                    if pct >= snap.section_loading_pct.get(ref.section, -1):
+                        snap.section_loading_pct[ref.section] = pct
+                        snap.section_current_a[ref.section] = cur
+                if ref.kind in ("switch",) and ref.device:
+                    snap.device_current_a[ref.device] = cur
+                if ref.section and names.section_head.get(ref.section) == full:
+                    snap.section_flow_kw[ref.section] = kw_in
+            i = dss.Lines.Next()
+        # transformers
+        i = dss.Transformers.First()
+        while i > 0:
+            full = f"transformer.{dss.Transformers.Name().lower()}"
+            ref = refs.get(full)
+            if ref is not None and ref.kind == "transformer" and ref.device:
+                pw = dss.CktElement.Powers()
+                nc = dss.CktElement.NumConductors()
+                p = sum(pw[0 : 2 * nc : 2])
+                q = sum(pw[1 : 2 * nc : 2])
+                kva = math.hypot(p, q)
+                rating = ref.rating or dss.Transformers.kVA()
+                snap.transformer_loading_pct[ref.device] = kva / rating * 100 if rating else 0.0
+                if ref.section and names.section_head.get(ref.section) == full:
+                    snap.section_flow_kw[ref.section] = p
+            i = dss.Transformers.Next()
+        # totals
+        losses = dss.Circuit.Losses()
+        snap.losses_kw, snap.losses_kvar = losses[0] / 1000, losses[1] / 1000
+        total = dss.Circuit.TotalPower()
+        snap.source_kw, snap.source_kvar = -total[0], -total[1]
+        i = dss.Loads.First()
+        while i > 0:
+            pw = dss.CktElement.Powers()  # one terminal: every conductor's P, Q
+            if dss.Loads.Name().startswith(BATTERY_PREFIX):  # a battery modelled as a fixed load: + charge, - discharge
+                snap.der_kw -= sum(pw[0::2])
+            else:
+                snap.load_kw += sum(pw[0::2])
+                snap.load_kvar += sum(pw[1::2])
+            i = dss.Loads.Next()
+        for cls in ("PVsystems", "Generators", "Storages"):
+            api = getattr(dss, cls, None)
+            if api is None:
+                continue
+            i = api.First()
+            while i > 0:
+                pw = dss.CktElement.Powers()
+                snap.der_kw += -sum(pw[0::2])
+                i = api.Next()
+        return snap
+
+
+def section_losses_kw(engine: Engine) -> dict[str, float]:
+    """Active losses per platform section (lines and transformers of its chain), in kW, for the last solve."""
+    out: dict[str, float] = {}
+    for full, ref in engine.names.elements.items():
+        if not ref.section or ref.kind not in ("conductor", "switch", "jumper", "transformer", "regulator"):
+            continue
+        dss.Circuit.SetActiveElement(full)
+        out[ref.section] = out.get(ref.section, 0.0) + dss.CktElement.Losses()[0] / 1000
+    return out
+
+
+def engine_version() -> str:
+    return dss.Basic.Version().split(";")[0].strip()

@@ -1,0 +1,152 @@
+{
+  "$defs": {
+    "EntryInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "media_type": {
+          "default": "application/json",
+          "title": "Media Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "title": "EntryInfo",
+      "type": "object"
+    },
+    "NetworkMode": {
+      "enum": [
+        "geo",
+        "schematic"
+      ],
+      "title": "NetworkMode",
+      "type": "string"
+    }
+  },
+  "additionalProperties": true,
+  "properties": {
+    "format": {
+      "const": "nahb",
+      "default": "nahb",
+      "title": "Format",
+      "type": "string"
+    },
+    "format_version": {
+      "default": "1.2.0",
+      "title": "Format Version",
+      "type": "string"
+    },
+    "app_version": {
+      "title": "App Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Title"
+    },
+    "author": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Author"
+    },
+    "mode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NetworkMode"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "crs": {
+      "default": "EPSG:4326",
+      "description": "Coordinate system of the map positions in the networks",
+      "title": "Crs",
+      "type": "string"
+    },
+    "diagram_crs": {
+      "default": "SLD-GRID",
+      "description": "Coordinate system of the SLD diagrams",
+      "title": "Diagram Crs",
+      "type": "string"
+    },
+    "diagram_format": {
+      "default": "gridplan.sld/2",
+      "description": "Format of the SLD entries",
+      "title": "Diagram Format",
+      "type": "string"
+    },
+    "feeders": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "feeder code -> entry path",
+      "title": "Feeders",
+      "type": "object"
+    },
+    "diagrams": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "feeder code -> SLD entry path",
+      "title": "Diagrams",
+      "type": "object"
+    },
+    "entries": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EntryInfo"
+      },
+      "title": "Entries",
+      "type": "object"
+    },
+    "stats": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Stats",
+      "type": "object"
+    }
+  },
+  "required": [
+    "app_version",
+    "created_at"
+  ],
+  "title": "Manifest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.2.0/manifest.schema.json"
+}

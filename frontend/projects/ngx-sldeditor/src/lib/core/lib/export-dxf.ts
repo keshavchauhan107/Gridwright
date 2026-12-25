@@ -1,0 +1,1121 @@
+/**
+ * Export the current diagram as an ASCII DXF (AutoCAD R12 / AC1009). Mirrors
+ * `export-image.ts` in shape but emits native CAD entities so the output is
+ * editable in AutoCAD/LibreCAD/etc.
+ *
+ * Mapping summary:
+ *   <line>          → LINE
+ *   <polyline>      → POLYLINE (open)
+ *   <polygon>       → POLYLINE (closed)
+ *   <rect>          → POLYLINE (closed, 4 corners; rx/ry ignored)
+ *   <circle>        → CIRCLE
+ *   <ellipse>       → CIRCLE if rx≈ry, else sampled POLYLINE (closed)
+ *   <path d="M..A..">→ sampled POLYLINE (open)
+ *   <text>          → TEXT
+ *   wire route      → POLYLINE (open)
+ *   free annotation → TEXT (one per line)
+ *   element label   → TEXT (one per line, ID + showOnCanvas params)
+ *   wire label      → TEXT (mid-wire, phase designation etc.)
+ *
+ * Circuit diagrams only (`diagramType: 'circuit'`):
+ *   pin designation → TEXT (layer LABELS, beside each terminal)
+ *   rail (bus) name → TEXT (layer LABELS, at the start of the rail)
+ *   solder dot      → filled donut POLYLINE (layer WIRES)
+ *
+ *   PE (green-yellow) wire → green POLYLINE + yellow (ACI 2) dash LINEs
+ *
+ *   drawing sheet   → POLYLINE borders + LINE grid + TEXT (layer SHEETS)
+ *
+ * Y is flipped to CAD convention (Y up). 4 layers: WIRES, ELEMENTS, LABELS,
+ * ANNOTATIONS — plus SHEETS, declared only when the drawing has sheets, so a
+ * sheet-less file is byte-for-byte what it was before sheets existed.
+ *
+ * `region` exports one sheet: whole objects (a wire, a symbol with its
+ * labels, an annotation, a frame) are kept when their bounds touch the region
+ * and omitted otherwise. DXF has no clipping, so a wire that runs off the
+ * sheet is kept whole rather than cut — losing a conductor from the CAD file
+ * would be worse than an overhang past the border.
+ */
+
+import {
+  transformPoint,
+  type InternalModel,
+  type ResolvedPlacement,
+} from '../compiler';
+import {
+  annotationKind,
+  type Annotation,
+  type EllipseAnnotation,
+  type LabelMode,
+  type LineAnnotation,
+  type RectAnnotation,
+  type TableAnnotation,
+  type TextAnnotation,
+} from '../model';
+import {
+  ANNOTATION_FONT_SIZE as ANN_FONT_SIZE,
+  annotationBBox,
+  ellipsePolygon,
+  lineAbsPoints,
+  lineArrowHeads,
+  RECT_LABEL_PAD,
+  TABLE_CELL_PAD_X,
+  tableColEdges,
+  tableRowEdges,
+  tableSize,
+} from './annotation-geom';
+import { dxfColor } from './colors';
+import {
+  circuitSolderDots,
+  pinLabelFontSize,
+  placeBusNames,
+  placePinLabels,
+  stripeSegments,
+} from './circuit-marks';
+import { sheetRect, type Sheet, type TitleBlockShared } from '../model/sheet';
+import { exportSheetPrimitives, regionHits, type ExportRegion } from './export-sheets';
+import {
+  continuationSheetRefs,
+  fallbackAnchor,
+  labelLineHeight,
+  labelLines,
+  placeLabel,
+  resolveLabelFontSize,
+} from './element-labels';
+import { placeWireLabel } from './wire-labels';
+
+export interface DxfExportOptions {
+  /** Used as the $PROJECTNAME header value when present. */
+  title?: string;
+  /** Decimal places for coordinate output. Default 6. */
+  precision?: number;
+  /** Element label visibility. Mirrors `DiagramFile.meta.labelMode`. Default 'all'. */
+  labelMode?: LabelMode;
+  /**
+   * Element + wire label text height. Mirrors `DiagramFile.meta.labelFontSize`.
+   * Default 7 (`LABEL_FONT_SIZE`); clamped to 5…32. Pass the document's value
+   * or the CAD file silently disagrees with the canvas.
+   */
+  labelFontSize?: number;
+  /** Free annotations from `DiagramFile.annotations` — `InternalModel`
+   *  doesn't carry them, so the caller passes them through. */
+  annotations?: Annotation[];
+  /** Drawing sheets (`DiagramFile.sheets`) — frame + title block per sheet. */
+  sheets?: Sheet[];
+  /** Shared title-block fields (`DiagramFile.meta.titleBlock`). */
+  titleBlock?: TitleBlockShared;
+  /** Keep only what lies within this world rect (one sheet). See the file
+   *  header for what "within" means. */
+  region?: ExportRegion;
+}
+
+const LAYER_WIRES = 'WIRES';
+const LAYER_ELEMENTS = 'ELEMENTS';
+const LAYER_LABELS = 'LABELS';
+const LAYER_ANNOTATIONS = 'ANNOTATIONS';
+const LAYER_SHEETS = 'SHEETS';
+
+const ARC_SAMPLES = 32;
+const ELLIPSE_SAMPLES = 64;
+const ANNOTATION_FONT_SIZE = 8;
+const ANNOTATION_LINE_HEIGHT = 1.25;
+const TEXT_FONT_SIZE_DEFAULT = 6;
+/** ACI 2 — the yellow of a PE conductor's stripes. */
+const ACI_YELLOW = 2;
+/** Solder-dot radius, as in the SVG export. */
+const DOT_RADIUS = 3.5;
+
+export function buildExportDxf(
+  model: InternalModel,
+  opts: DxfExportOptions = {},
+): string {
+  const w = new DxfWriter(opts.precision ?? 6);
+  const region = opts.region;
+  const keep = (b: { minX: number; minY: number; maxX: number; maxY: number }) =>
+    !region || regionHits(region, b);
+  const sheets = opts.sheets ?? [];
+
+  w.header(opts.title);
+  w.tables([
+    { name: LAYER_WIRES, color: 7 },
+    { name: LAYER_ELEMENTS, color: 7 },
+    { name: LAYER_LABELS, color: 8 },
+    { name: LAYER_ANNOTATIONS, color: 3 },
+    ...(sheets.length > 0 ? [{ name: LAYER_SHEETS, color: 7 }] : []),
+  ]);
+  w.beginEntities();
+
+  // Sheets first — they sit beneath the drawing on the canvas. Numbering
+  // ("n of N") counts every sheet even when only one is exported.
+  const prims = exportSheetPrimitives(sheets, opts.titleBlock);
+  sheets.forEach((sheet, i) => {
+    const r = sheetRect(sheet);
+    if (!keep({ minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h })) return;
+    const p = prims[i];
+    for (const b of p.rects) {
+      const corners: [number, number][] = [
+        [b.x, b.y],
+        [b.x + b.w, b.y],
+        [b.x + b.w, b.y + b.h],
+        [b.x, b.y + b.h],
+      ];
+      w.polyline(LAYER_SHEETS, corners.map(worldToDxf), true);
+    }
+    for (const l of p.lines) {
+      w.line(LAYER_SHEETS, worldToDxf([l.x1, l.y1]), worldToDxf([l.x2, l.y2]));
+    }
+    for (const t of p.texts) {
+      w.text(LAYER_SHEETS, worldToDxf([t.x, t.y]), t.text, t.size, 0, false);
+    }
+  });
+
+  // Region filter decisions, made once so a wire's label follows its wire
+  // and an element's label follows its symbol.
+  const keptWires = new Set<string>();
+  for (const [id, r] of model.wireRenders) {
+    if (keep(pointsBox(r.path))) keptWires.add(id);
+  }
+  const keptElements = new Set<string>();
+  for (const re of model.elements.values()) {
+    const place = model.layout.get(re.element.id);
+    if (!place || !re.libraryDef) continue;
+    if (keep(symbolBox(re.libraryDef.viewBox, place))) keptElements.add(re.element.id);
+  }
+
+  // Wires (already in world coordinates).
+  for (const [id, r] of model.wireRenders) {
+    if (r.path.length < 2 || !keptWires.has(id)) continue;
+    w.setColor(dxfColor(r.color));
+    w.polyline(LAYER_WIRES, r.path.map(worldToDxf), false);
+    // PE stripes as explicit yellow dashes: an R12 file has no linetype
+    // table here (see `tables`), and real geometry survives every reader.
+    if (r.color === 'green-yellow') {
+      w.setColor(ACI_YELLOW);
+      for (const [a, b] of stripeSegments(r.path)) {
+        w.line(LAYER_WIRES, worldToDxf(a), worldToDxf(b));
+      }
+    }
+  }
+  w.setColor(undefined);
+
+  // Solder dots — circuit diagrams only. (Single-line DXF has never carried
+  // junction dots, and keeps not doing so.)
+  if (model.diagramType === 'circuit') {
+    const dots: [number, number][] = [];
+    for (const rj of model.junctions.values()) if (rj.degree >= 3) dots.push(rj.world);
+    dots.push(...circuitSolderDots(model));
+    for (const d of dots) {
+      if (keep(pointsBox([d]))) w.dot(LAYER_WIRES, worldToDxf(d), DOT_RADIUS);
+    }
+  }
+
+  // Buses (drawn after wires so a busbar sits on top of its taps).
+  for (const { bus, geometry } of model.buses.values()) {
+    const { axis, at, span } = geometry;
+    const half = span / 2;
+    const a: [number, number] = axis === 'x' ? [at[0] - half, at[1]] : [at[0], at[1] - half];
+    const b: [number, number] = axis === 'x' ? [at[0] + half, at[1]] : [at[0], at[1] + half];
+    if (!keep(pointsBox([a, b]))) continue;
+    w.setColor(dxfColor(bus.color));
+    w.polyline(LAYER_WIRES, [a, b].map(worldToDxf), false);
+    if (bus.color === 'green-yellow') {
+      w.setColor(ACI_YELLOW);
+      for (const [p, q] of stripeSegments([a, b])) {
+        w.line(LAYER_WIRES, worldToDxf(p), worldToDxf(q));
+      }
+    }
+  }
+  w.setColor(undefined);
+
+  // Element symbols. The ambient colour spans one whole symbol expansion —
+  // a symbol is many entities and they all take the element's ink.
+  for (const re of model.elements.values()) {
+    const place = model.layout.get(re.element.id);
+    const lib = re.libraryDef;
+    if (!place || !lib || !keptElements.has(re.element.id)) continue;
+    w.setColor(dxfColor(re.element.color));
+    emitLibrarySvg(w, lib.svg, place);
+  }
+  w.setColor(undefined);
+
+  // Element structural labels (ID + showOnCanvas params).
+  const mode: LabelMode = opts.labelMode ?? 'all';
+  const labelFs = resolveLabelFontSize(opts.labelFontSize);
+  const lineHeight = labelLineHeight(labelFs);
+  if (mode !== 'off') {
+    // Off-page connectors' "→ n/N", as on the canvas.
+    const sheetRefs = continuationSheetRefs(model.elements.values(), model.layout, sheets);
+    for (const re of model.elements.values()) {
+      const place = model.layout.get(re.element.id);
+      if (!place || !re.libraryDef || !keptElements.has(re.element.id)) continue;
+      const lines = labelLines(re, mode, sheetRefs.get(re.element.id));
+      if (lines.length === 0) continue;
+      const anchor = re.libraryDef.label ?? fallbackAnchor(re.libraryDef, labelFs);
+      const {
+        world: [ax, ay],
+        textAnchor,
+        dy,
+      } = placeLabel(
+        anchor,
+        re.libraryDef,
+        place,
+        lines.length,
+        labelFs,
+        re.element.labelOffset,
+      );
+      // Lines stack downward in screen-space → upward separation in DXF Y-up
+      // becomes negative spacing on the screen-Y, i.e. positive when flipped.
+      for (let i = 0; i < lines.length; i++) {
+        const [x, y] = worldToDxf([ax, ay + dy + i * lineHeight]);
+        w.text(LAYER_LABELS, [x, y], lines[i], labelFs, 0, false, textAnchor);
+      }
+    }
+    // Wire labels (phase designations etc.) — anchored mid-wire, matching
+    // the canvas / SVG-export placement, and taking the wire's ink the way
+    // they do there. Element structural labels above deliberately stay
+    // neutral; see AnnotationLayer for why the two differ.
+    for (const [id, r] of model.wireRenders) {
+      const label = r.label?.trim();
+      if (!label || !keptWires.has(id)) continue;
+      const placed = placeWireLabel(r.path, labelFs);
+      if (!placed) continue;
+      const p = worldToDxf(placed.world);
+      w.setColor(dxfColor(r.color));
+      w.text(LAYER_LABELS, p, label, labelFs, 0, false, placed.textAnchor);
+    }
+    w.setColor(undefined);
+    // Pin designations (circuit diagrams only — empty otherwise).
+    const pinFs = pinLabelFontSize(labelFs);
+    for (const pin of placePinLabels(model, labelFs)) {
+      if (!keptElements.has(pin.ref.slice(0, pin.ref.indexOf('.')))) continue;
+      w.text(LAYER_LABELS, worldToDxf([pin.x, pin.y]), pin.text, pinFs, 0, false, pin.anchor);
+    }
+    // Rail names (circuit diagrams only), in the bus's ink.
+    for (const n of placeBusNames(model, labelFs)) {
+      // Follows its rail: kept whenever the bus is.
+      const g = model.buses.get(n.busId)?.geometry;
+      if (g) {
+        const half = g.span / 2;
+        const ends: [number, number][] =
+          g.axis === 'x'
+            ? [[g.at[0] - half, g.at[1]], [g.at[0] + half, g.at[1]]]
+            : [[g.at[0], g.at[1] - half], [g.at[0], g.at[1] + half]];
+        if (!keep(pointsBox(ends))) continue;
+      }
+      w.setColor(dxfColor(n.color));
+      w.text(LAYER_LABELS, worldToDxf([n.x, n.y]), n.text, labelFs, 0, false, n.anchor);
+    }
+    w.setColor(undefined);
+  }
+
+  // Free annotations (text / rect / line / table). Dashed strokes flatten to
+  // continuous lines — R12 linetype tables aren't worth the compatibility
+  // risk, and the geometry carries the meaning in CAD.
+  for (const ann of opts.annotations ?? []) {
+    if (region && !keep(annotationBBox(ann))) continue;
+    w.setColor(dxfColor(ann.color));
+    switch (annotationKind(ann)) {
+      case 'ellipse': {
+        // R12 has no ELLIPSE entity — it arrived in R13, and this writer
+        // declares $ACADVER = AC1009. Emitting one would repeat the
+        // LWPOLYLINE mistake documented on `polyline()`, where a post-R12
+        // entity made whole files unreadable. A closed polygon is exact
+        // enough at drawing scale and every reader understands it.
+        const e = ann as EllipseAnnotation;
+        w.polyline(
+          LAYER_ANNOTATIONS,
+          ellipsePolygon(e).map(worldToDxf),
+          true,
+        );
+        if (e.label) {
+          const p = worldToDxf([
+            e.at[0] + RECT_LABEL_PAD,
+            e.at[1] + RECT_LABEL_PAD + ANN_FONT_SIZE,
+          ]);
+          w.text(LAYER_ANNOTATIONS, p, e.label, ANN_FONT_SIZE, 0, false);
+        }
+        break;
+      }
+      case 'rect': {
+        const r = ann as RectAnnotation;
+        const [x, y] = r.at;
+        const [rw, rh] = r.size;
+        w.polyline(
+          LAYER_ANNOTATIONS,
+          (
+            [
+              [x, y],
+              [x + rw, y],
+              [x + rw, y + rh],
+              [x, y + rh],
+            ] as [number, number][]
+          ).map(worldToDxf),
+          true,
+        );
+        if (r.label) {
+          const p = worldToDxf([
+            x + RECT_LABEL_PAD,
+            y + RECT_LABEL_PAD + ANN_FONT_SIZE,
+          ]);
+          w.text(LAYER_ANNOTATIONS, p, r.label, ANN_FONT_SIZE, 0, false);
+        }
+        break;
+      }
+      case 'line': {
+        const l = ann as LineAnnotation;
+        const pts = lineAbsPoints(l);
+        if (pts.length < 2) break;
+        w.polyline(LAYER_ANNOTATIONS, pts.map(worldToDxf), false);
+        for (const tri of lineArrowHeads(pts, l.arrow)) {
+          w.polyline(LAYER_ANNOTATIONS, tri.map(worldToDxf), true);
+        }
+        break;
+      }
+      case 'table': {
+        const tb = ann as TableAnnotation;
+        const [x, y] = tb.at;
+        const [tw, th] = tableSize(tb);
+        const colE = tableColEdges(tb);
+        const rowE = tableRowEdges(tb);
+        const fs = tb.fontSize ?? ANN_FONT_SIZE;
+        w.polyline(
+          LAYER_ANNOTATIONS,
+          (
+            [
+              [x, y],
+              [x + tw, y],
+              [x + tw, y + th],
+              [x, y + th],
+            ] as [number, number][]
+          ).map(worldToDxf),
+          true,
+        );
+        for (let c = 1; c < tb.colWidths.length; c++) {
+          w.line(
+            LAYER_ANNOTATIONS,
+            worldToDxf([x + colE[c], y]),
+            worldToDxf([x + colE[c], y + th]),
+          );
+        }
+        for (let r = 1; r < tb.rowHeights.length; r++) {
+          w.line(
+            LAYER_ANNOTATIONS,
+            worldToDxf([x, y + rowE[r]]),
+            worldToDxf([x + tw, y + rowE[r]]),
+          );
+        }
+        for (let r = 0; r < tb.rowHeights.length; r++) {
+          for (let c = 0; c < tb.colWidths.length; c++) {
+            const value = tb.cells[r]?.[c] ?? '';
+            if (value === '') continue;
+            const p = worldToDxf([
+              x + colE[c] + TABLE_CELL_PAD_X,
+              y + rowE[r] + tb.rowHeights[r] / 2 + fs * 0.35,
+            ]);
+            w.text(LAYER_ANNOTATIONS, p, value, fs, 0, false);
+          }
+        }
+        break;
+      }
+      default: {
+        const tx = ann as TextAnnotation;
+        if (!tx.text) break;
+        const fs = tx.fontSize ?? ANNOTATION_FONT_SIZE;
+        const lines = tx.text.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          const [x, y] = worldToDxf([
+            tx.at[0],
+            tx.at[1] + (i + 1) * fs * ANNOTATION_LINE_HEIGHT,
+          ]);
+          // SVG `<text y>` is the baseline; the canvas annotation layer
+          // paints the first line at `at.y + fs` and steps by fs*1.25. We
+          // mimic that so DXF placement matches what users see on canvas.
+          w.text(LAYER_ANNOTATIONS, [x, y], lines[i], fs, 0, false);
+        }
+        break;
+      }
+    }
+  }
+
+  w.endEntities();
+  return w.toString();
+}
+
+export async function downloadDxf(
+  model: InternalModel,
+  filename = 'diagram.dxf',
+  opts?: DxfExportOptions,
+): Promise<void> {
+  const dxf = buildExportDxf(model, opts);
+  const url = URL.createObjectURL(
+    new Blob([dxf], { type: 'application/dxf;charset=utf-8' }),
+  );
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+// -----------------------------------------------------------------------------
+// SVG fragment → DXF entities
+// -----------------------------------------------------------------------------
+
+function emitLibrarySvg(
+  w: DxfWriter,
+  svg: string,
+  place: ResolvedPlacement,
+): void {
+  // Wrap so DOMParser sees a single root element.
+  const wrapped = `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
+  const doc = new DOMParser().parseFromString(wrapped, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.querySelector('parsererror')) return;
+
+  for (const el of Array.from(root.children)) {
+    const tag = el.tagName.toLowerCase();
+    switch (tag) {
+      case 'line':
+        emitLine(w, el, place);
+        break;
+      case 'polyline':
+        emitPoly(w, el, place, false);
+        break;
+      case 'polygon':
+        emitPoly(w, el, place, true);
+        break;
+      case 'rect':
+        emitRect(w, el, place);
+        break;
+      case 'circle':
+        emitCircle(w, el, place);
+        break;
+      case 'ellipse':
+        emitEllipse(w, el, place);
+        break;
+      case 'path':
+        emitPath(w, el, place);
+        break;
+      case 'text':
+        emitText(w, el, place);
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+function emitLine(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const x1 = numAttr(el, 'x1');
+  const y1 = numAttr(el, 'y1');
+  const x2 = numAttr(el, 'x2');
+  const y2 = numAttr(el, 'y2');
+  const a = worldToDxf(localToWorld([x1, y1], place));
+  const b = worldToDxf(localToWorld([x2, y2], place));
+  w.line(LAYER_ELEMENTS, a, b);
+}
+
+function emitPoly(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+  closed: boolean,
+): void {
+  const pts = parsePoints(el.getAttribute('points') ?? '');
+  if (pts.length < 2) return;
+  const out = pts.map((p) => worldToDxf(localToWorld(p, place)));
+  w.polyline(LAYER_ELEMENTS, out, closed);
+}
+
+function emitRect(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const x = numAttr(el, 'x');
+  const y = numAttr(el, 'y');
+  const ww = numAttr(el, 'width');
+  const hh = numAttr(el, 'height');
+  const corners: [number, number][] = [
+    [x, y],
+    [x + ww, y],
+    [x + ww, y + hh],
+    [x, y + hh],
+  ];
+  const out = corners.map((p) => worldToDxf(localToWorld(p, place)));
+  w.polyline(LAYER_ELEMENTS, out, true);
+}
+
+function emitCircle(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const cx = numAttr(el, 'cx');
+  const cy = numAttr(el, 'cy');
+  const r = numAttr(el, 'r');
+  const center = worldToDxf(localToWorld([cx, cy], place));
+  w.circle(LAYER_ELEMENTS, center, r * (place.scale ?? 1));
+}
+
+function emitEllipse(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const cx = numAttr(el, 'cx');
+  const cy = numAttr(el, 'cy');
+  const rx = numAttr(el, 'rx');
+  const ry = numAttr(el, 'ry');
+  if (Math.abs(rx - ry) < 1e-6) {
+    emitCircleRaw(w, cx, cy, rx, place);
+    return;
+  }
+  sampleEllipse(w, cx, cy, rx, ry, place);
+}
+
+function emitCircleRaw(
+  w: DxfWriter,
+  cx: number,
+  cy: number,
+  r: number,
+  place: ResolvedPlacement,
+): void {
+  const center = worldToDxf(localToWorld([cx, cy], place));
+  w.circle(LAYER_ELEMENTS, center, r * (place.scale ?? 1));
+}
+
+function sampleEllipse(
+  w: DxfWriter,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  place: ResolvedPlacement,
+): void {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < ELLIPSE_SAMPLES; i++) {
+    const t = (i / ELLIPSE_SAMPLES) * Math.PI * 2;
+    pts.push(
+      worldToDxf(
+        localToWorld([cx + rx * Math.cos(t), cy + ry * Math.sin(t)], place),
+      ),
+    );
+  }
+  w.polyline(LAYER_ELEMENTS, pts, true);
+}
+
+function emitText(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const x = numAttr(el, 'x');
+  const y = numAttr(el, 'y');
+  const fs = parseFloat(el.getAttribute('font-size') ?? '') || TEXT_FONT_SIZE_DEFAULT;
+  const txt = (el.textContent ?? '').trim();
+  if (!txt) return;
+  const p = worldToDxf(localToWorld([x, y], place));
+  // place.rot is CCW in math frame (see transforms.ts); after flipping Y we
+  // are in DXF's CCW frame, so the same numeric angle maps directly.
+  w.text(LAYER_ELEMENTS, p, txt, fs * (place.scale ?? 1), place.rot, place.mirror);
+}
+
+// -----------------------------------------------------------------------------
+// SVG path (M / A subset) → sampled POLYLINE
+// -----------------------------------------------------------------------------
+
+function emitPath(
+  w: DxfWriter,
+  el: Element,
+  place: ResolvedPlacement,
+): void {
+  const d = el.getAttribute('d') ?? '';
+  const cmds = tokenizePath(d);
+  if (cmds.length === 0) return;
+
+  let pen: [number, number] | null = null;
+  let buffer: [number, number][] = [];
+  const flush = () => {
+    if (buffer.length >= 2) {
+      w.polyline(
+        LAYER_ELEMENTS,
+        buffer.map((p) => worldToDxf(localToWorld(p, place))),
+        false,
+      );
+    }
+    buffer = [];
+  };
+
+  for (const c of cmds) {
+    if (c.cmd === 'M') {
+      flush();
+      pen = [c.args[0], c.args[1]];
+      buffer.push(pen);
+    } else if (c.cmd === 'A' && pen) {
+      const [rx, ry, , large, sweep, x2, y2] = c.args;
+      const arc = arcEndpointToCenter(
+        pen,
+        [x2, y2],
+        rx,
+        ry,
+        large !== 0,
+        sweep !== 0,
+      );
+      if (arc) {
+        // Skip the start point (already pushed by M or previous segment) and
+        // sample the rest.
+        for (let i = 1; i <= ARC_SAMPLES; i++) {
+          const t = arc.theta1 + (arc.delta * i) / ARC_SAMPLES;
+          buffer.push([
+            arc.cx + rx * Math.cos(t),
+            arc.cy + ry * Math.sin(t),
+          ]);
+        }
+      } else {
+        buffer.push([x2, y2]); // degenerate: straight line fallback
+      }
+      pen = [x2, y2];
+    }
+  }
+  flush();
+}
+
+interface PathCmd {
+  cmd: 'M' | 'A';
+  args: number[];
+}
+
+function tokenizePath(d: string): PathCmd[] {
+  const out: PathCmd[] = [];
+  // Split by command letter while preserving the letter.
+  const re = /([MmAa])([^MmAa]*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(d)) !== null) {
+    const cmd = m[1].toUpperCase() as 'M' | 'A';
+    const nums = m[2]
+      .trim()
+      .split(/[\s,]+/)
+      .filter((s) => s.length > 0)
+      .map(Number);
+    out.push({ cmd, args: nums });
+  }
+  return out;
+}
+
+interface ArcCenter {
+  cx: number;
+  cy: number;
+  theta1: number;
+  delta: number;
+}
+
+/**
+ * SVG endpoint → center parametrization (W3C SVG 1.1 §F.6.5). Assumes
+ * x-axis-rotation = 0 (verified across the element library).
+ */
+function arcEndpointToCenter(
+  p1: [number, number],
+  p2: [number, number],
+  rx: number,
+  ry: number,
+  largeArc: boolean,
+  sweep: boolean,
+): ArcCenter | null {
+  if (rx <= 0 || ry <= 0) return null;
+  const [x1, y1] = p1;
+  const [x2, y2] = p2;
+  if (x1 === x2 && y1 === y2) return null;
+
+  const x1p = (x1 - x2) / 2;
+  const y1p = (y1 - y2) / 2;
+
+  let RX = Math.abs(rx);
+  let RY = Math.abs(ry);
+  const r2x = RX * RX;
+  const r2y = RY * RY;
+  const lambda = (x1p * x1p) / r2x + (y1p * y1p) / r2y;
+  if (lambda > 1) {
+    const s = Math.sqrt(lambda);
+    RX *= s;
+    RY *= s;
+  }
+
+  const sign = largeArc === sweep ? -1 : 1;
+  const num = RX * RX * RY * RY - RX * RX * y1p * y1p - RY * RY * x1p * x1p;
+  const den = RX * RX * y1p * y1p + RY * RY * x1p * x1p;
+  const coef = sign * Math.sqrt(Math.max(0, num / den));
+
+  const cxp = (coef * (RX * y1p)) / RY;
+  const cyp = (coef * -(RY * x1p)) / RX;
+
+  const cx = cxp + (x1 + x2) / 2;
+  const cy = cyp + (y1 + y2) / 2;
+
+  const angle = (ux: number, uy: number, vx: number, vy: number): number => {
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    let a = Math.acos(Math.max(-1, Math.min(1, dot / len)));
+    if (ux * vy - uy * vx < 0) a = -a;
+    return a;
+  };
+
+  const theta1 = angle(1, 0, (x1p - cxp) / RX, (y1p - cyp) / RY);
+  let delta = angle(
+    (x1p - cxp) / RX,
+    (y1p - cyp) / RY,
+    (-x1p - cxp) / RX,
+    (-y1p - cyp) / RY,
+  );
+  if (!sweep && delta > 0) delta -= 2 * Math.PI;
+  else if (sweep && delta < 0) delta += 2 * Math.PI;
+
+  return { cx, cy, theta1, delta };
+}
+
+// -----------------------------------------------------------------------------
+// Geometry helpers
+// -----------------------------------------------------------------------------
+
+function localToWorld(
+  local: [number, number],
+  place: ResolvedPlacement,
+): [number, number] {
+  return transformPoint(local, place);
+}
+
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+
+function pointsBox(pts: readonly (readonly [number, number])[]): Box {
+  const b: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const [x, y] of pts) {
+    if (x < b.minX) b.minX = x;
+    if (x > b.maxX) b.maxX = x;
+    if (y < b.minY) b.minY = y;
+    if (y > b.maxY) b.maxY = y;
+  }
+  return b;
+}
+
+/** World bounds of a placed symbol: its viewBox corners through the
+ *  placement (the same measure `computeContentBbox` uses), or just its
+ *  anchor when the viewBox is unreadable. */
+function symbolBox(viewBox: string, place: ResolvedPlacement): Box {
+  const n = viewBox.trim().split(/\s+/).map(Number);
+  if (n.length !== 4 || n.some((v) => !Number.isFinite(v))) return pointsBox([place.at]);
+  const [x, y, vw, vh] = n;
+  return pointsBox(
+    ([[x, y], [x + vw, y], [x, y + vh], [x + vw, y + vh]] as [number, number][]).map((c) =>
+      transformPoint(c, place),
+    ),
+  );
+}
+
+function worldToDxf(p: [number, number]): [number, number] {
+  return [p[0], -p[1]];
+}
+
+function numAttr(el: Element, name: string): number {
+  const v = parseFloat(el.getAttribute(name) ?? '');
+  return Number.isFinite(v) ? v : 0;
+}
+
+function parsePoints(raw: string): [number, number][] {
+  const nums = raw.trim().split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n));
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) out.push([nums[i], nums[i + 1]]);
+  return out;
+}
+
+// -----------------------------------------------------------------------------
+// DXF writer — minimal ASCII (AC1009) emitter
+// -----------------------------------------------------------------------------
+
+class DxfWriter {
+  private out: string[] = [];
+  // Explicit field + assignment rather than a constructor parameter
+  // property — embedding consumers (load-survey) compile this file
+  // through their own tsconfig with `erasableSyntaxOnly: true`, which
+  // rejects non-erasable TS syntax like ``private readonly precision``.
+  private readonly precision: number;
+
+  constructor(precision: number) {
+    this.precision = precision;
+  }
+
+  /** Drawing extents, accumulated as entities are written. */
+  private minX = Infinity;
+  private minY = Infinity;
+  private maxX = -Infinity;
+  private maxY = -Infinity;
+  /** Index in `out` reserved by `header()` for the extents group codes. */
+  private extentsSlot = -1;
+
+  private track(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < this.minX) this.minX = x;
+    if (x > this.maxX) this.maxX = x;
+    if (y < this.minY) this.minY = y;
+    if (y > this.maxY) this.maxY = y;
+  }
+
+  toString(): string {
+    // Fill the slot `header()` reserved. A drawing with no finite geometry gets
+    // no extents at all rather than a made-up rectangle — a wrong $EXTMIN is
+    // worse than none, since it strands the viewport somewhere empty.
+    if (this.extentsSlot >= 0 && Number.isFinite(this.minX)) {
+      this.out[this.extentsSlot] =
+        `9\n$EXTMIN\n10\n${this.fmt(this.minX)}\n20\n${this.fmt(this.minY)}\n30\n0\n` +
+        `9\n$EXTMAX\n10\n${this.fmt(this.maxX)}\n20\n${this.fmt(this.maxY)}\n30\n0\n`;
+    }
+    return this.out.join('');
+  }
+
+  private g(code: number, value: string | number): void {
+    this.out.push(`${code}\n${this.fmt(value)}\n`);
+  }
+
+  private fmt(v: string | number): string {
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return '0';
+      if (Number.isInteger(v)) return String(v);
+      return v.toFixed(this.precision);
+    }
+    return v;
+  }
+
+  header(title?: string): void {
+    this.g(0, 'SECTION');
+    this.g(2, 'HEADER');
+    this.g(9, '$ACADVER');
+    this.g(1, 'AC1009');
+    // R12 text is read in the file's code page, not UTF-8. Declaring one and
+    // writing everything else as \U+XXXX escapes (see `sanitizeText`) keeps
+    // the file pure ASCII, so no reader has a code page to guess wrong.
+    this.g(9, '$DWGCODEPAGE');
+    this.g(3, 'ANSI_1252');
+    this.g(9, '$INSUNITS');
+    this.g(70, 0);
+    // Reserve a slot for $EXTMIN/$EXTMAX, filled in `toString()` once every
+    // entity has been written. Without stored extents (and with no VPORT table)
+    // a CAD app opens on a default window near the origin — SLDs commonly sit
+    // at y = -700…0 and run past x = 1900, i.e. entirely off-screen, which is
+    // the *other* thing a user means by "the export is blank".
+    this.extentsSlot = this.out.length;
+    this.out.push('');
+    if (title) {
+      this.g(9, '$PROJECTNAME');
+      this.g(1, sanitizeText(title));
+    }
+    this.g(0, 'ENDSEC');
+  }
+
+  tables(layers: { name: string; color: number }[]): void {
+    this.g(0, 'SECTION');
+    this.g(2, 'TABLES');
+    this.g(0, 'TABLE');
+    this.g(2, 'LAYER');
+    this.g(70, layers.length);
+    for (const l of layers) {
+      this.g(0, 'LAYER');
+      this.g(2, l.name);
+      this.g(70, 0);
+      this.g(62, l.color);
+      this.g(6, 'CONTINUOUS');
+    }
+    this.g(0, 'ENDTAB');
+    this.g(0, 'ENDSEC');
+  }
+
+  beginEntities(): void {
+    this.g(0, 'SECTION');
+    this.g(2, 'ENTITIES');
+  }
+
+  endEntities(): void {
+    this.g(0, 'ENDSEC');
+    this.g(0, 'EOF');
+  }
+
+  /**
+   * ACI colour applied to every entity written until it is cleared.
+   *
+   * Ambient rather than a per-call argument because a single symbol expands
+   * into a whole family of emitters (line / polyline / rect / circle /
+   * ellipse / path / text); threading a colour through all of them would put
+   * the same parameter in seven signatures and guarantee one gets missed.
+   * `undefined` omits group 62 entirely, so the entity inherits its layer
+   * colour and an uncoloured diagram writes the bytes it always did.
+   */
+  private currentColor: number | undefined;
+
+  setColor(aci: number | undefined): void {
+    this.currentColor = aci;
+  }
+
+  /** Emit the colour override, if any. Called right after the layer code,
+   *  which is where readers expect group 62 on an entity. */
+  private color(): void {
+    if (this.currentColor !== undefined) this.g(62, this.currentColor);
+  }
+
+  line(layer: string, p1: [number, number], p2: [number, number]): void {
+    this.g(0, 'LINE');
+    this.g(8, layer);
+    this.color();
+    this.g(10, p1[0]);
+    this.g(20, p1[1]);
+    this.g(30, 0);
+    this.g(11, p2[0]);
+    this.g(21, p2[1]);
+    this.g(31, 0);
+    this.track(p1[0], p1[1]);
+    this.track(p2[0], p2[1]);
+  }
+
+  /**
+   * Polyline, as R12 `POLYLINE` / `VERTEX` / `SEQEND`.
+   *
+   * This used to emit `LWPOLYLINE`, which is a bug that made every exported
+   * file unopenable: the header declares `$ACADVER = AC1009` (R12), and
+   * `LWPOLYLINE` did not exist until R14. A reader that honours the header
+   * skips the entity — and since every wire and bus is one, the electrical
+   * content simply vanished. A reader that goes by entity type instead hit a
+   * `LWPOLYLINE` with no `AcDbEntity`/`AcDbPolyline` subclass markers (R13+
+   * requires them) and rejected the whole file; `ezdxf` cannot even recover it.
+   * Reported in the field as "dxf downloaded is blank".
+   *
+   * R12 is the right target — the rest of this writer is R12-shaped (no BLOCKS
+   * section, no handles), so promoting `$ACADVER` instead would mean adding
+   * handles to every entity. `POLYLINE` is R12's own polyline and is read by
+   * everything from AutoCAD R12 to current.
+   */
+  polyline(layer: string, points: [number, number][], closed: boolean): void {
+    if (points.length < 2) return;
+    this.g(0, 'POLYLINE');
+    this.g(8, layer);
+    this.color();
+    // 66 = "vertices follow", mandatory for POLYLINE; without it a reader has
+    // no reason to expect the VERTEX records that come next.
+    this.g(66, 1);
+    this.g(70, closed ? 1 : 0);
+    // Elevation point: structural, not geometry — deliberately not tracked.
+    this.g(10, 0);
+    this.g(20, 0);
+    this.g(30, 0);
+    for (const [x, y] of points) {
+      this.g(0, 'VERTEX');
+      this.g(8, layer);
+      this.g(10, x);
+      this.g(20, y);
+      this.g(30, 0);
+      this.track(x, y);
+    }
+    this.g(0, 'SEQEND');
+    this.g(8, layer);
+  }
+
+  circle(layer: string, center: [number, number], radius: number): void {
+    this.g(0, 'CIRCLE');
+    this.g(8, layer);
+    this.color();
+    this.g(10, center[0]);
+    this.g(20, center[1]);
+    this.g(30, 0);
+    this.g(40, radius);
+    this.track(center[0] - radius, center[1] - radius);
+    this.track(center[0] + radius, center[1] + radius);
+  }
+
+  /**
+   * A filled dot, written the way AutoCAD's own DONUT command writes one: a
+   * closed two-vertex POLYLINE of half-circle bulges whose width equals its
+   * centre-line radius, so it fills to the centre. R12 has no filled circle.
+   */
+  dot(layer: string, center: [number, number], radius: number): void {
+    const [cx, cy] = center;
+    const h = radius / 2;
+    this.g(0, 'POLYLINE');
+    this.g(8, layer);
+    this.color();
+    this.g(66, 1);
+    this.g(70, 1);
+    this.g(10, 0);
+    this.g(20, 0);
+    this.g(30, 0);
+    this.g(40, radius);
+    this.g(41, radius);
+    for (const x of [cx - h, cx + h]) {
+      this.g(0, 'VERTEX');
+      this.g(8, layer);
+      this.g(10, x);
+      this.g(20, cy);
+      this.g(30, 0);
+      this.g(42, 1);
+    }
+    this.g(0, 'SEQEND');
+    this.g(8, layer);
+    this.track(cx - radius, cy - radius);
+    this.track(cx + radius, cy + radius);
+  }
+
+  text(
+    layer: string,
+    p: [number, number],
+    text: string,
+    height: number,
+    rotationDeg: number,
+    mirrorX: boolean,
+    halign: 'start' | 'middle' | 'end' = 'start',
+  ): void {
+    this.g(0, 'TEXT');
+    this.g(8, layer);
+    this.color();
+    this.g(10, p[0]);
+    this.g(20, p[1]);
+    this.g(30, 0);
+    this.g(40, height);
+    this.g(1, sanitizeText(text));
+    this.track(p[0], p[1]);
+    this.track(p[0], p[1] + height);
+    if (rotationDeg !== 0) this.g(50, rotationDeg);
+    if (mirrorX) this.g(71, 2);
+    if (halign !== 'start') {
+      // Horizontal justification (group 72: 1 = center, 2 = right); the
+      // anchor for justified text is the second alignment point (11/21).
+      this.g(72, halign === 'middle' ? 1 : 2);
+      this.g(11, p[0]);
+      this.g(21, p[1]);
+      this.g(31, 0);
+    }
+  }
+}
+
+function sanitizeText(s: string): string {
+  // DXF group code 1 fields are line-delimited; strip newlines so a multi-line
+  // annotation can't smuggle its own DXF directives. Also clamp length to
+  // 250 chars (DXF R12 line limit) to be safe — before escaping, so a label is
+  // never cut in the middle of an escape.
+  //
+  // Everything outside printable ASCII becomes AutoCAD's \U+XXXX escape. The
+  // file used to carry raw UTF-8 under an R12 header, which AutoCAD reads in
+  // the system code page: Cyrillic, Spanish accents and the "IΔ" of every RCD
+  // came out as mojibake or "I?" (prod chat audit 2026-10-23→30). Characters
+  // beyond the Basic Multilingual Plane have no \U+ form and become "?".
+  const flat = s.replace(/[\r\n]+/g, ' ');
+  let out = '';
+  let n = 0;
+  for (const ch of flat) {
+    if (n++ >= 250) break;
+    const cp = ch.codePointAt(0)!;
+    if (cp >= 0x20 && cp < 0x7f) out += ch;
+    else if (cp > 0xffff) out += '?';
+    else if (cp >= 0xa0) out += `\\U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
+    else out += ' ';
+  }
+  return out;
+}

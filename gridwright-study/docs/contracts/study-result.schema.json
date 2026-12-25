@@ -1,0 +1,517 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/gridwright_study/study-result.schema.json",
+  "title": "StudyResult",
+  "type": "object",
+  "required": [
+    "study_id",
+    "feeder",
+    "status"
+  ],
+  "properties": {
+    "study_id": {
+      "type": "string"
+    },
+    "feeder": {
+      "type": "string"
+    },
+    "study_types": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "done",
+        "failed"
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "pct": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "error": {
+      "type": "string"
+    },
+    "summary": {
+      "$ref": "#/$defs/Metrics"
+    },
+    "base": {
+      "$ref": "#/$defs/Metrics"
+    },
+    "scenario": {
+      "$ref": "#/$defs/Metrics"
+    },
+    "delta": {
+      "$ref": "#/$defs/Metrics"
+    },
+    "by_level": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      },
+      "description": "Per load level: Metrics for a plain study; {base, scenario, delta} for a what-if."
+    },
+    "violations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "violations_new": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "violations_cleared": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "recommendations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "scenario"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "effect": {
+            "$ref": "#/$defs/Metrics"
+          },
+          "scenario": {
+            "$ref": "scenario.schema.json"
+          },
+          "study_type": {
+            "type": "string",
+            "description": "Study that produced the recommendation"
+          },
+          "economics": {
+            "type": "object",
+            "description": "Cost / benefit (core/economics.py): yearly benefit, installed cost, payback, NPV; prices from options.economics or the defaults",
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "annual_benefit": {
+                "type": "number"
+              },
+              "benefit_by_kind": {
+                "type": "object"
+              },
+              "capex": {
+                "type": "number"
+              },
+              "simple_payback_years": {
+                "type": "number"
+              },
+              "npv": {
+                "type": "number"
+              },
+              "lifetime_years": {
+                "type": "integer"
+              },
+              "discount_rate": {
+                "type": "number"
+              },
+              "basis": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "details": {
+      "type": "object",
+      "description": "Study-specific tables: ranking, devices, containers, per_count, fault_levels..."
+    },
+    "resolved": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Scenario targets as resolved (place -> node, distance_m) in applied order."
+    },
+    "overlays": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "overlay name -> URL path"
+    },
+    "legends": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "overlay.schema.json#/$defs/Legend"
+      }
+    },
+    "worst": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "lonlat": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "value"
+        ],
+        "properties": {
+          "element": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "value": {},
+          "source": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": {
+        "unmapped": {
+          "type": "integer"
+        },
+        "isolated_buses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "const": "opendss"
+        },
+        "version": {
+          "type": "string"
+        },
+        "converged": {
+          "type": "boolean"
+        },
+        "iterations": {
+          "type": "integer"
+        }
+      }
+    },
+    "timings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "limits": {
+      "type": "object"
+    },
+    "scenario_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "primary_overlay": {
+      "type": "string"
+    },
+    "overlay_levels": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "violations_by_rule": {
+      "type": "object"
+    },
+    "error_code": {
+      "type": "string"
+    },
+    "table": {
+      "type": "object",
+      "description": "The study's main table (devices, banks, nodes) for cards and the map legend.",
+      "required": [
+        "title",
+        "columns",
+        "rows"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cells"
+            ],
+            "properties": {
+              "cells": {
+                "type": "array"
+              },
+              "ref": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lonlat": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "overlay_levels_by_name": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "description": "Load levels each overlay exists at (hosting at light load, power flow at peak)."
+    },
+    "by_feeder": {
+      "type": "object",
+      "description": "Several feeders: figures, violations and (N-1) backfeeds per feeder",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "feeders": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "merge": {
+      "type": "object",
+      "description": "Several feeders: bus, links, renamed ids, shared elements, ties, synthetic ids"
+    }
+  },
+  "$defs": {
+    "Metrics": {
+      "type": "object",
+      "properties": {
+        "min_voltage_pu": {
+          "type": "number"
+        },
+        "min_voltage_node": {
+          "type": "string"
+        },
+        "max_voltage_pu": {
+          "type": "number"
+        },
+        "max_voltage_node": {
+          "type": "string"
+        },
+        "max_line_loading_pct": {
+          "type": "number"
+        },
+        "max_line_loading_section": {
+          "type": "string"
+        },
+        "max_transformer_loading_pct": {
+          "type": "number"
+        },
+        "max_transformer_loading_device": {
+          "type": "string"
+        },
+        "losses_kw": {
+          "type": "number"
+        },
+        "losses_pct": {
+          "type": "number"
+        },
+        "load_kw": {
+          "type": "number"
+        },
+        "load_kvar": {
+          "type": "number"
+        },
+        "source_kw": {
+          "type": "number"
+        },
+        "source_kvar": {
+          "type": "number"
+        },
+        "reverse_flow_kw": {
+          "type": "number"
+        },
+        "peak_kw": {
+          "type": "number"
+        },
+        "energy_losses_kwh": {
+          "type": "number"
+        },
+        "violations": {
+          "type": "integer"
+        },
+        "converged": {
+          "type": "boolean"
+        },
+        "iterations": {
+          "type": "integer"
+        },
+        "max_unbalance_pct": {
+          "type": "number"
+        },
+        "max_unbalance_node": {
+          "type": "string"
+        },
+        "dead_nodes": {
+          "type": "integer"
+        },
+        "deenergised_nodes": {
+          "type": "integer"
+        },
+        "losses_kvar": {
+          "type": "number"
+        },
+        "der_kw": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "number",
+          "string",
+          "boolean",
+          "object",
+          "null"
+        ]
+      },
+      "description": "Power-flow figures; a study's own figures (devices_failing_duty, banks, min_hosting_kw, binding_limits...) lead the summary."
+    },
+    "Finding": {
+      "description": "The platform's validation Finding (gridwright.rules.base.Finding) plus value/limit/level, so the findings panel shows it unchanged.",
+      "type": "object",
+      "required": [
+        "rule_id",
+        "severity",
+        "title",
+        "message",
+        "feeder_code",
+        "element_ids"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string",
+          "pattern": "^STUDY-"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "feeder_code": {
+          "type": "string"
+        },
+        "element_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "node:/section:/device uid references"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

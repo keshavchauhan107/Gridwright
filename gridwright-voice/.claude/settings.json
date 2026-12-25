@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(uv run mypy:*)",
+      "Bash(uv run gridwright-voice:*)",
+      "Bash(uv sync:*)",
+      "Bash(python -I:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(sed -n:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(git push:*)",
+      "Read(../backend/.env)",
+      "Read(../backend/secrets/**)",
+      "Read(./.env)"
+    ]
+  },
+  "env": {
+    "UV_LINK_MODE": "copy",
+    "PYTHONIOENCODING": "utf-8"
+  }
+}

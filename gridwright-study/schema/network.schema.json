@@ -1,0 +1,474 @@
+{
+  "$defs": {
+    "CustomerLoad": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "title": "Device Id",
+          "type": "string"
+        },
+        "customer_id": {
+          "title": "Customer Id",
+          "type": "string"
+        },
+        "consumer_class": {
+          "default": "MIX",
+          "title": "Consumer Class",
+          "type": "string"
+        },
+        "kva": {
+          "minimum": 0,
+          "title": "Kva",
+          "type": "number"
+        },
+        "power_factor_pct": {
+          "default": 90.0,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Power Factor Pct",
+          "type": "number"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "default": "ABC"
+        },
+        "load_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Year"
+        }
+      },
+      "required": [
+        "device_id",
+        "customer_id",
+        "kva"
+      ],
+      "title": "CustomerLoad",
+      "type": "object"
+    },
+    "Device": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Device number, unique per device type within a feeder",
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/DeviceType"
+        },
+        "section_id": {
+          "title": "Section Id",
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/DeviceLocation",
+          "default": "body"
+        },
+        "equipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Equipment Id"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Phase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Closed phases of switching devices"
+        },
+        "state": {
+          "$ref": "#/$defs/SwitchState",
+          "default": "closed"
+        },
+        "length_m": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Conductor length",
+          "title": "Length M"
+        },
+        "normal_feeding_node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Normal Feeding Node"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "section_id"
+      ],
+      "title": "Device",
+      "type": "object"
+    },
+    "DeviceLocation": {
+      "description": "Where a device sits on its section (CYMSECTIONDEVICE.Location).",
+      "enum": [
+        "body",
+        "from",
+        "to"
+      ],
+      "title": "DeviceLocation",
+      "type": "string"
+    },
+    "DeviceType": {
+      "enum": [
+        "cable",
+        "overhead_line",
+        "transformer",
+        "breaker",
+        "switch",
+        "fuse",
+        "recloser",
+        "sectionalizer",
+        "shunt_capacitor",
+        "regulator",
+        "spot_load",
+        "pv",
+        "bess",
+        "generator"
+      ],
+      "title": "DeviceType",
+      "type": "string"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "description": "A connectivity node. ``lonlat`` is its map position (EPSG:4326); where it is drawn on the single-line\ndiagram is kept in the separate SLD document (:mod:`gridplan.sld`).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "lonlat": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Map position, WGS84 [lon, lat] (EPSG:4326)",
+          "title": "Lonlat"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Phase": {
+      "description": "Phase set of a section or device (CYME codes 0..7).",
+      "enum": [
+        "NONE",
+        "A",
+        "B",
+        "C",
+        "AB",
+        "AC",
+        "BC",
+        "ABC"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "Section": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "default": "ABC"
+        },
+        "vertices": {
+          "description": "Intermediate map polyline points, WGS84 [lon, lat] (EPSG:4326)",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Vertices",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "from_node",
+        "to_node"
+      ],
+      "title": "Section",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "node_id": {
+          "title": "Node Id",
+          "type": "string"
+        },
+        "equipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Equipment Id"
+        },
+        "kvll": {
+          "default": 11.0,
+          "title": "Kvll",
+          "type": "number"
+        },
+        "operating_kv_ln": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operating Kv Ln"
+        },
+        "impedance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceImpedance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "node_id"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "SourceImpedance": {
+      "additionalProperties": false,
+      "properties": {
+        "r1": {
+          "default": 0.0,
+          "title": "R1",
+          "type": "number"
+        },
+        "x1": {
+          "default": 0.0,
+          "title": "X1",
+          "type": "number"
+        },
+        "r0": {
+          "default": 0.0,
+          "title": "R0",
+          "type": "number"
+        },
+        "x0": {
+          "default": 0.0,
+          "title": "X0",
+          "type": "number"
+        }
+      },
+      "title": "SourceImpedance",
+      "type": "object"
+    },
+    "SwitchState": {
+      "enum": [
+        "closed",
+        "open"
+      ],
+      "title": "SwitchState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The full electrical content of one feeder.",
+  "properties": {
+    "feeder_code": {
+      "title": "Feeder Code",
+      "type": "string"
+    },
+    "head_node_id": {
+      "title": "Head Node Id",
+      "type": "string"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Source"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/Section"
+      },
+      "title": "Sections",
+      "type": "array"
+    },
+    "devices": {
+      "items": {
+        "$ref": "#/$defs/Device"
+      },
+      "title": "Devices",
+      "type": "array"
+    },
+    "loads": {
+      "items": {
+        "$ref": "#/$defs/CustomerLoad"
+      },
+      "title": "Loads",
+      "type": "array"
+    }
+  },
+  "required": [
+    "feeder_code",
+    "head_node_id"
+  ],
+  "title": "FeederNetwork",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.2.0/network.schema.json"
+}

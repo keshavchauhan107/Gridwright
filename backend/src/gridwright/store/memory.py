@@ -1,0 +1,202 @@
+"""In-memory store with optional autosave to a .nahb workspace file.
+
+Used for tests and for running the full application without PostgreSQL. Writes are serialised with a
+lock and saved atomically (temp file + rename).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+
+from gridwright.core.errors import NotFoundError
+from gridwright.core.logging import get_logger
+from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.network import FeederNetwork
+from gridwright.formats.nahb import NahbDocument, NahbKeyring, nahb_bytes, read_nahb
+from gridwright.sld.document import DiagramFile
+from gridwright.store.base import CommandRecord, HierarchyEntity
+
+log = get_logger(__name__)
+
+_LISTS: dict[type, str] = {
+    Circle: "circles",
+    Division: "divisions",
+    SubDivision: "sub_divisions",
+    Substation: "substations",
+    Feeder: "feeders",
+}
+
+
+class MemoryStore:
+    def __init__(
+        self,
+        workspace: Path | None = None,
+        document: NahbDocument | None = None,
+        *,
+        keyring: NahbKeyring | None = None,
+    ) -> None:
+        self.workspace = workspace
+        self.keyring = keyring  # None: the keys in the application settings
+        doc = document or NahbDocument()
+        if document is None and workspace is not None and workspace.is_file():
+            doc = read_nahb(workspace, keyring=keyring)
+            log.info("workspace loaded", path=str(workspace), feeders=len(doc.networks))
+        self._hierarchy = doc.hierarchy
+        self._networks: dict[str, FeederNetwork] = {n.feeder_code: n for n in doc.networks}
+        self._diagrams: dict[str, DiagramFile] = {d.feeder_code: d for d in doc.diagrams}
+        self._library = doc.equipment
+        self._history: list[CommandRecord] = [
+            CommandRecord.model_validate(r) for r in (doc.provenance or {}).get("history", [])
+        ]
+        self._lock = asyncio.Lock()
+        self._dirty = False
+        self._flush_task: asyncio.Task[None] | None = None
+        self.save_delay_s = 0.5
+
+    # ------------------------------------------------------------------ persistence
+    async def _save(self) -> None:
+        """Mark the workspace dirty; writes are coalesced and happen shortly after the last change."""
+        if self.workspace is None:
+            return
+        self._dirty = True
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.get_running_loop().create_task(self._delayed_flush())
+
+    async def _delayed_flush(self) -> None:
+        await asyncio.sleep(self.save_delay_s)
+        await self.flush()
+
+    async def flush(self) -> None:
+        """Write the workspace now if it changed (serialised under the lock, written off the event loop)."""
+        if self.workspace is None or not self._dirty:
+            return
+        locked = self._lock.locked()
+        if not locked:
+            await self._lock.acquire()
+        try:
+            doc = NahbDocument(
+                title="Gridwright workspace",
+                hierarchy=self._hierarchy,
+                networks=list(self._networks.values()),
+                diagrams=list(self._diagrams.values()),
+                equipment=self._library,
+                provenance={"history": [r.model_dump(mode="json") for r in self._history[-500:]]},
+            )
+            data = nahb_bytes(doc, prune_equipment=False, keyring=self.keyring)
+            self._dirty = False
+        finally:
+            if not locked:
+                self._lock.release()
+        path = self.workspace
+
+        def write() -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+
+        await asyncio.to_thread(write)
+
+    # ------------------------------------------------------------------ hierarchy
+    async def hierarchy(self) -> Hierarchy:
+        return self._hierarchy.model_copy(deep=True)
+
+    async def save_entity(self, entity: HierarchyEntity) -> None:
+        async with self._lock:
+            attr = _LISTS[type(entity)]
+            items = [e for e in getattr(self._hierarchy, attr) if e.code != entity.code]
+            items.append(entity)
+            setattr(self._hierarchy, attr, sorted(items, key=lambda e: e.code))
+            if isinstance(entity, Feeder) and entity.code not in self._networks:
+                self._networks[entity.code] = FeederNetwork(feeder_code=entity.code, head_node_id="")
+            await self._save()
+
+    async def delete_entity(self, kind: type[HierarchyEntity], code: str) -> None:
+        async with self._lock:
+            attr = _LISTS[kind]
+            items = getattr(self._hierarchy, attr)
+            if not any(e.code == code for e in items):
+                raise NotFoundError(f"{kind.__name__} {code!r} does not exist")
+            setattr(self._hierarchy, attr, [e for e in items if e.code != code])
+            if kind is Feeder:
+                self._networks.pop(code, None)
+                self._diagrams.pop(code, None)
+            await self._save()
+
+    # ------------------------------------------------------------------ networks
+    async def get_network(self, feeder_code: str) -> FeederNetwork:
+        net = self._networks.get(feeder_code)
+        if net is None:
+            raise NotFoundError(f"Feeder {feeder_code!r} does not exist")
+        return net.model_copy(deep=True)
+
+    async def save_network(self, net: FeederNetwork) -> None:
+        async with self._lock:
+            if not any(f.code == net.feeder_code for f in self._hierarchy.feeders):
+                raise NotFoundError(f"Feeder {net.feeder_code!r} does not exist")
+            self._networks[net.feeder_code] = net.model_copy(deep=True)
+            await self._save()
+
+    async def overview(self) -> tuple[str | None, dict[str, Any]]:
+        from gridwright.services.geojson import overview_collection
+
+        return None, overview_collection(self._hierarchy.feeders, self._networks)
+
+    async def node_index(self) -> dict[str, set[str]]:
+        return {code: {n.id for n in net.nodes} for code, net in self._networks.items()}
+
+    async def network_extent(self) -> dict[str, tuple[int, int]]:
+        return {
+            code: (len(net.nodes), sum(1 for n in net.nodes if n.lonlat is not None))
+            for code, net in self._networks.items()
+            if net.nodes
+        }
+
+    # ------------------------------------------------------------------ single-line diagrams
+    async def get_diagram(self, feeder_code: str) -> DiagramFile | None:
+        diagram = self._diagrams.get(feeder_code)
+        return diagram.model_copy(deep=True) if diagram else None
+
+    async def save_diagram(self, diagram: DiagramFile) -> None:
+        async with self._lock:
+            if diagram.feeder_code not in self._networks:
+                raise NotFoundError(f"Feeder {diagram.feeder_code!r} does not exist")
+            self._diagrams[diagram.feeder_code] = diagram.model_copy(deep=True)
+            await self._save()
+
+    # ------------------------------------------------------------------ equipment
+    async def library(self) -> EquipmentLibrary:
+        return self._library
+
+    async def save_equipment(self, library: EquipmentLibrary) -> None:
+        async with self._lock:
+            for item in library.items:
+                self._library.add(item)
+            await self._save()
+
+    # ------------------------------------------------------------------ command log
+    async def append_commands(self, record: CommandRecord) -> CommandRecord:
+        async with self._lock:
+            stored = record.model_copy(update={"id": (self._history[-1].id + 1) if self._history else 1})
+            self._history.append(stored)
+            await self._save()
+            return stored
+
+    async def history(self, feeder_code: str, limit: int = 50) -> list[CommandRecord]:
+        return [r for r in reversed(self._history) if r.feeder_code == feeder_code][:limit]
+
+    async def mark_undone(self, record_id: int) -> None:
+        async with self._lock:
+            self._history = [
+                r.model_copy(update={"undone": True}) if r.id == record_id else r for r in self._history
+            ]
+            await self._save()
+
+    async def close(self) -> None:
+        if self._flush_task is not None and not self._flush_task.done():
+            self._flush_task.cancel()
+        await self.flush()

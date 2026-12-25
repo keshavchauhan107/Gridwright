@@ -1,0 +1,119 @@
+:host { position: relative; display: block; height: 100%; background: #eceae6; overflow: hidden; }
+.map { position: absolute; inset: 0 0 26px 0; }
+.map.picking ::ng-deep canvas { cursor: crosshair !important; }
+.map.behind { visibility: hidden; }
+.map.behind ::ng-deep .maplibregl-control-container { display: none; }
+
+button { font: inherit; }
+svg { width: 18px; height: 18px; fill: none; stroke: #2b2f36; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.top-left { position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; align-items: flex-start;
+  z-index: 32; /* above the left edge chips (app.ts .edge-chips, sld-view .sld-chip/.sld-strip: 30-31), so the open search covers them */ }
+.square { width: 38px; height: 38px; border-radius: 8px; border: 1px solid #e3e6ea; background: #fff;
+  display: grid; place-items: center; cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.search-box { position: absolute; top: 44px; left: 0; width: 320px; background: #fff; border: 1px solid #e3e6ea; border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(20, 30, 40, .12); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.search-box input { border: 1px solid #e3e6ea; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px; outline-color: var(--brand); }
+.result { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; }
+.result:hover { background: #f3f5f7; }
+.result strong { font-size: 13px; font-weight: 500; }
+.result small { color: var(--muted); font-size: 11px; }
+.segmented { display: flex; background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; overflow: hidden; height: 38px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.segmented button { border: 0; background: none; padding: 0 12px; font-size: 13px; cursor: pointer; color: #4a5361; }
+.segmented button.on { background: #eef6f1; color: var(--brand); font-weight: 600; }
+
+.zoom { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; background: #fff; border: 1px solid #e3e6ea;
+  border-radius: 8px; overflow: hidden; z-index: 2; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.zoom button { width: 34px; height: 32px; border: 0; background: #fff; font-size: 20px; line-height: 1; cursor: pointer; color: #2b2f36; }
+.zoom button + button { border-top: 1px solid #e3e6ea; }
+
+.tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; background: #fff; border: 1px solid #e3e6ea;
+  border-radius: 8px; overflow: hidden; z-index: 2; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.tools button { width: 34px; height: 33px; border: 0; background: #fff; display: grid; place-items: center; cursor: pointer; }
+.tools button + button { border-top: 1px solid #eef0f2; }
+.tools button.on { background: #eef6f1; }
+.tools button.on svg { stroke: var(--brand); }
+
+.panel { position: absolute; top: 10px; right: 52px; z-index: 3; width: 340px; max-height: calc(100% - 230px); overflow: auto;
+  background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; box-shadow: 0 8px 24px rgba(20, 30, 40, .14); }
+.settings { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.settings h3 { margin: 0 0 2px; font-size: 14px; }
+.settings label { display: flex; flex-direction: column; gap: 4px; color: #4a5361; }
+.settings label.check { flex-direction: row; align-items: center; gap: 8px; }
+.settings select { font: inherit; padding: 5px; border: 1px solid #e3e6ea; border-radius: 6px; }
+.settings button { border: 1px solid var(--brand); color: var(--brand); background: #fff; border-radius: 6px; padding: 6px; cursor: pointer; }
+.settings button:disabled { opacity: .5; cursor: default; }
+
+.compass { position: absolute; right: 12px; bottom: 100px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fff;
+  box-shadow: 0 2px 10px rgba(20, 30, 40, .16); cursor: pointer; display: grid; place-items: center; z-index: 2; transition: transform .2s; }
+.compass svg { width: 22px; height: 22px; stroke: none; }
+
+.status { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: #fff; border-top: 1px solid #e3e6ea;
+  display: flex; gap: 6px; align-items: center; padding: 0 12px; font-size: 12.5px; color: #4a5361; z-index: 2; }
+.status .busy { color: var(--brand); }
+.status .feeder strong { color: #1f2a37; font-weight: 600; }
+
+.tool-hint { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 3; background: #1f2a37; color: #fff;
+  border-radius: 18px; padding: 6px 8px 6px 14px; font-size: 12.5px; display: flex; gap: 10px; align-items: center; }
+.tool-hint { background: var(--brand); }
+.tool-hint button { border: 0; background: rgba(255,255,255,.18); color: #fff; border-radius: 12px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
+
+:host ::ng-deep .maplibregl-ctrl-attrib { font-size: 10px; }
+:host ::ng-deep .maplibregl-ctrl-bottom-right { bottom: 26px; right: 100px; }
+:host ::ng-deep .popup { font-size: 12px; }
+:host ::ng-deep .popup table { border-collapse: collapse; margin: 6px 0; }
+:host ::ng-deep .popup th { text-align: left; color: #6b7480; font-weight: 500; padding: 1px 8px 1px 0; text-transform: capitalize; }
+:host ::ng-deep .popup td { padding: 1px 0; word-break: break-all; }
+
+/* centre note: loading / empty schematic */
+.map-note { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 3; display: flex; align-items: center; gap: 8px;
+  background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; padding: 10px 14px; box-shadow: 0 4px 16px rgba(15, 23, 42, .08); font-size: 13px; color: #1f2a37; }
+.map-note button { border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.map-note .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #d7e9df; border-top-color: var(--brand); animation: map-spin .8s linear infinite; }
+@keyframes map-spin { to { transform: rotate(360deg); } }
+
+.status .save.pending, .status .save.saving { color: #b45309; }
+.status .save.error { color: #c92a2a; font-weight: 600; }
+
+.settings h4 { margin: 4px 0 0; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #6b7280; }
+.settings small { color: #6b7280; margin-left: 4px; }
+.settings input[type=range] { width: 100%; accent-color: var(--brand); }
+.settings .row { display: flex; gap: 8px; }
+.settings .row button { flex: 1; }
+.settings button.ghost { border-color: #e3e6ea; color: #4a5361; }
+/* MapLibre scale bar: above the status bar */
+:host ::ng-deep .maplibregl-ctrl-bottom-left { bottom: 30px; }
+/* one line at any width (chat open, drawer stretched): items keep their size, the feeder / diagram names shorten */
+.status { white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
+.status > span { flex: none; }
+.status > span.feeder, .status > span.sld-doc { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Gridwright Study overlay legend (top left, under the search and Map/Schematic switch; clear of the bottom toolbar) */
+/* left: clear of the edge tabs (app.ts .edge-chips, 32px wide, shown while the drawer is closed); height: leaves the
+   bottom for the findings panel and the toolbar */
+.study-legend { position: absolute; left: 44px; top: 64px; z-index: 6; width: 300px; max-height: calc(100% - 200px); overflow: auto; padding: 8px 10px 9px;
+  background: var(--surface, #fff); color: var(--text, #1f2a37); border: 1px solid var(--border, #d0d7de); border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); font-size: 12px; }
+.study-legend .sl-head { display: flex; align-items: baseline; gap: 6px; }
+.study-legend .sl-unit { color: var(--muted, #667085); font-size: 11px; }
+.study-legend .sl-close { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1;
+  cursor: pointer; padding: 0 2px; }
+.study-legend .sl-bar { height: 10px; border-radius: 3px; margin: 6px 0 2px; }
+.study-legend .sl-ticks { display: flex; justify-content: space-between; color: var(--muted, #667085); font-size: 10px; }
+.study-legend .sl-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.study-legend .sl-chips button { border: 1px solid var(--border, #d0d7de); background: transparent; color: inherit; border-radius: 999px;
+  padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.study-legend .sl-chips button.on { background: #1c7ed6; border-color: #1c7ed6; color: #fff; }
+.study-legend .sl-table { margin-top: 8px; }
+.study-legend .sl-table summary { cursor: pointer; font-weight: 600; font-size: 11px; }
+.study-legend .sl-scroll { max-height: 220px; overflow: auto; margin-top: 4px; }
+.study-legend table { width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.study-legend th { text-align: left; color: var(--muted, #667085); font-weight: 500; padding: 2px 4px; position: sticky; top: 0;
+  background: var(--surface, #fff); }
+.study-legend td { padding: 2px 4px; border-top: 1px solid var(--border, #eef0f3); max-width: 110px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.study-legend tr.go { cursor: pointer; }
+.study-legend tr.go:hover td { background: rgba(28, 126, 214, 0.08); }
+/* the findings panel shares the left column: it never rises above 60 % of the map height minus 36px
+   (findings-panel.component.ts), so the legend stops 8px above that line */
+.study-legend.with-findings { max-height: calc(60% - 108px); }

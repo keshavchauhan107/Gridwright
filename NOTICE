@@ -1,0 +1,31 @@
+Gridwright
+Copyright 2026 The Gridwright Authors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, either version 3 of the License, or (at
+your option) any later version (see LICENSE). It comes WITHOUT ANY WARRANTY.
+
+Parts of this repository are third-party work under their own licenses:
+
+1. frontend/projects/ngx-sldeditor/
+   An Angular port of sldeditor (https://github.com/NovaShang/sldeditor), Copyright (c) 2026 NovaShang,
+   released under the MIT License (see frontend/projects/ngx-sldeditor/LICENSE). The port keeps that license.
+
+2. Electrical symbols (frontend/projects/ngx-sldeditor/third_party/qelectrotech/ and the symbol artwork derived
+   from it: the editor's element library, docs/nahb-schema/sld-symbols.json and its copies)
+   Originally from the QElectroTech project (https://qelectrotech.org), distributed under the Creative Commons
+   Attribution 3.0 License; modified for web rendering (see THIRD_PARTY_NOTICES.md next to the editor).
+   The upstream license does NOT permit using these symbols, or images drawn with them, as sample data for
+   building machine-learning models (see third_party/qelectrotech/ELEMENTS.LICENSE). Do not train models on
+   diagrams exported from the editor. Gridwright Vision's symbol detector is trained only on its own
+   procedurally drawn symbols.
+
+3. Optional extras (not bundled)
+   gridwright-vision's "detect" extra installs Ultralytics YOLO (AGPL-3.0). gridwright-voice downloads speech
+   models at run time (faster-whisper / Whisper weights, MIT; Silero VAD, MIT).
+
+Gridwright also uses many other open-source packages (among them OpenDSS, MapLibre GL, Angular, FastAPI,
+SQLAlchemy, LangGraph, OpenUI and faster-whisper), each under its own license; see backend/pyproject.toml,
+frontend/package.json and each connector's pyproject.toml.
+
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL).

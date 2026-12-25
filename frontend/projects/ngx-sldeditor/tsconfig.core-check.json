@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.lib.json",
+  "compilerOptions": { "noEmit": true, "declaration": false, "declarationMap": false, "lib": ["ES2022", "dom", "dom.iterable"], "types": [] },
+  "include": ["src/lib/core/**/*.ts"]
+}

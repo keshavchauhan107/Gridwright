@@ -1,0 +1,229 @@
+@if (detail(); as d) {
+  @if (draft(); as f) {
+    <section class="sheet" role="dialog" [attr.aria-label]="label(d.device.type) + ' properties'">
+      <header>
+        <span class="icon" [innerHTML]="icon(f.type)"></span>
+        <div class="title">
+          <span class="kind">{{ label(f.type) }}@if (f.type !== d.device.type) { <em> (was {{ label(d.device.type) }})</em> }</span>
+          <h3 [title]="d.device.id">{{ f.label || d.device.id }}</h3>
+          <span class="badges">
+            @if (switching()) { <span class="badge" [class.open]="f.state === 'open'">{{ f.state === 'open' ? 'Open' : 'Closed' }}</span> }
+            <span class="badge">{{ f.phase ?? d.section?.phase ?? '—' }}</span>
+            @if (d.equipment_missing) { <span class="badge warn" title="This equipment id is not in the library">Not in library</span> }
+            @if (findings().length) { <span class="badge err">{{ findings().length }} finding{{ findings().length > 1 ? 's' : '' }}</span> }
+          </span>
+        </div>
+        <button type="button" class="x" aria-label="Close properties" (click)="close()">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </header>
+
+      <div class="scroll">
+        @if (findings().length) {
+          <ul class="findings">
+            @for (fd of findings(); track $index) {
+              <li [class]="fd.severity"><code>{{ fd.rule_id }}</code> {{ fd.message }}</li>
+            }
+          </ul>
+        }
+
+        <!-- Equipment -->
+        <div class="block">
+          <h4>Equipment</h4>
+          @if (family(); as fam) {
+            <div class="field">
+              <span class="lbl">Device type</span>
+              <div class="seg types" role="radiogroup" aria-label="Device type">
+                @for (t of fam; track t) {
+                  <button type="button" role="radio" [attr.aria-checked]="f.type === t" [class.on]="f.type === t" (click)="setType(t)">
+                    <span class="mini" [innerHTML]="icon(t)"></span>{{ label(t) }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+          @if (equipmentType()) {
+            <div class="field">
+              <span class="lbl">Library item <small>{{ options().length }} available</small></span>
+              <app-equipment-picker [items]="options()" [value]="f.equipment_id" placeholder="Choose from the library"
+                (valueChange)="patch({ equipment_id: $event })" />
+              @if (f.equipment_id !== d.device.equipment_id && d.device.equipment_id) {
+                <span class="was">was {{ d.device.equipment_id }}</span>
+              }
+            </div>
+            @if (equipment(); as e) {
+              <div class="spec">
+                <div class="ratings">
+                  @if (e.rated_kva) { <div><b>{{ e.rated_kva }}</b><span>kVA</span></div> }
+                  @if (e.rated_current_a) { <div><b>{{ e.rated_current_a }}</b><span>A rated</span></div> }
+                  @if (e.rated_kv) { <div><b>{{ e.rated_kv }}</b><span>kV</span></div> }
+                  @if (e.phases) { <div><b>{{ e.phases }}</b><span>phase{{ e.phases > 1 ? 's' : '' }}</span></div> }
+                </div>
+                @if (e.description && e.description !== e.id) { <p class="desc">{{ e.description }}</p> }
+                @if (params().length) {
+                  <dl>
+                    @for (p of showAllParams() ? params() : params().slice(0, 6); track p[0]) {
+                      <dt>{{ param(p[0]) }}</dt><dd>{{ p[1] }}</dd>
+                    }
+                  </dl>
+                  @if (params().length > 6) {
+                    <button type="button" class="link" (click)="showAllParams.set(!showAllParams())">
+                      {{ showAllParams() ? 'Show fewer' : 'Show all ' + params().length + ' parameters' }}
+                    </button>
+                  }
+                }
+                <span class="src">Source: {{ e.source ?? 'library' }}</span>
+              </div>
+            } @else if (!f.equipment_id) {
+              <p class="note warn">No equipment assigned. Rule EQP checks will flag this device.</p>
+            }
+          }
+        </div>
+
+        <!-- Nameplate (library, read-only) and settings (per device), the same form as the SLD inspector -->
+        @if (d.properties?.length) {
+          <div class="block" data-testid="device-equipment-properties">
+            <app-property-form [properties]="d.properties" [busy]="busy()" (changed)="setSetting($event)" />
+          </div>
+        }
+
+        <!-- Operation -->
+        <div class="block">
+          <h4>Operation</h4>
+          @if (switching()) {
+            <div class="field">
+              <span class="lbl">Normal state</span>
+              <div class="seg" role="radiogroup" aria-label="Normal state">
+                <button type="button" role="radio" [attr.aria-checked]="f.state === 'closed'" [class.on]="f.state === 'closed'" (click)="setState('closed')">Closed</button>
+                <button type="button" role="radio" [attr.aria-checked]="f.state === 'open'" [class.on]="f.state === 'open'" (click)="setState('open')">Open</button>
+              </div>
+            </div>
+          }
+          <div class="field">
+            <span class="lbl">Phases <small>section is {{ d.section?.phase ?? '—' }}</small></span>
+            <div class="seg wrap phases" role="radiogroup" aria-label="Phases">
+              <button type="button" role="radio" [attr.aria-checked]="f.phase === null" [class.on]="f.phase === null" (click)="patch({ phase: null })">Section</button>
+              @for (p of phases; track p) {
+                <button type="button" role="radio" [attr.aria-checked]="f.phase === p" [class.on]="f.phase === p" (click)="patch({ phase: p })">{{ p === 'NONE' ? 'None' : p }}</button>
+              }
+            </div>
+          </div>
+          @if (!conductor()) {
+            <div class="field">
+              <span class="lbl">Position on section</span>
+              <div class="seg" role="radiogroup" aria-label="Position on section">
+                @for (l of ['from', 'body', 'to']; track l) {
+                  <button type="button" role="radio" [attr.aria-checked]="f.location === l" [class.on]="f.location === l" (click)="patch({ location: $any(l) })">
+                    {{ l === 'from' ? 'Start' : l === 'to' ? 'End' : 'Middle' }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+          <div class="row">
+            <label class="field grow">
+              <span class="lbl">Label</span>
+              <input type="text" [value]="f.label" placeholder="e.g. RMU-3 way 2" (input)="patch({ label: $any($event.target).value })" />
+            </label>
+            @if (conductor()) {
+              <label class="field num">
+                <span class="lbl">Length</span>
+                <span class="unit"><input type="number" min="0" step="0.1" [value]="f.length_m ?? ''" (input)="patch({ length_m: num($any($event.target).value) })" /><i>m</i></span>
+              </label>
+            }
+          </div>
+        </div>
+
+        <!-- Loads -->
+        @if (f.type === 'spot_load') {
+          <div class="block">
+            <h4>Customers <small>{{ totalKva() }} kVA total</small></h4>
+            @for (l of f.loads; track l.customer_id; let i = $index) {
+              <div class="load">
+                <div class="load-head">
+                  <span class="cust">{{ l.customer_id }}</span>
+                  <button type="button" class="icon-btn" aria-label="Remove customer" title="Remove customer" (click)="removeLoad(i)">
+                    <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" /></svg>
+                  </button>
+                </div>
+                <div class="row">
+                  <label class="field num"><span class="lbl">Load</span>
+                    <span class="unit"><input type="number" min="0" step="0.5" [value]="l.kva" (input)="setLoad(i, { kva: +$any($event.target).value })" /><i>kVA</i></span></label>
+                  <label class="field num"><span class="lbl">Power factor</span>
+                    <span class="unit"><input type="number" min="0" max="100" [value]="l.power_factor_pct" (input)="setLoad(i, { power_factor_pct: +$any($event.target).value })" /><i>%</i></span></label>
+                </div>
+                <div class="row">
+                  <label class="field grow"><span class="lbl">Class</span>
+                    <input type="text" [value]="l.consumer_class" (input)="setLoad(i, { consumer_class: $any($event.target).value })" /></label>
+                  <label class="field"><span class="lbl">Phase</span>
+                    <select [value]="l.phase" (change)="setLoad(i, { phase: $any($event.target).value })">
+                      @for (p of phases.slice(0, 7); track p) { <option [value]="p" [selected]="p === l.phase">{{ p }}</option> }
+                    </select></label>
+                </div>
+              </div>
+            }
+            <button type="button" class="add" (click)="addLoad()">+ Add customer</button>
+          </div>
+        }
+
+        <!-- Attributes -->
+        <div class="block">
+          <h4>Attributes <small>{{ f.attributes.length }}</small></h4>
+          @for (a of f.attributes; track $index; let i = $index) {
+            <div class="attr">
+              <input type="text" class="k" [value]="a.key" placeholder="name" aria-label="Attribute name" (input)="setAttr(i, { key: $any($event.target).value })" />
+              <input type="text" class="v" [value]="a.value" placeholder="value" aria-label="Attribute value" (input)="setAttr(i, { value: $any($event.target).value })" />
+              <button type="button" class="icon-btn" aria-label="Remove attribute" (click)="removeAttr(i)">
+                <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            </div>
+          }
+          <button type="button" class="add" (click)="addAttr()">+ Add attribute</button>
+        </div>
+
+        <!-- Connectivity -->
+        @if (d.section; as s) {
+          <div class="block">
+            <h4>Connectivity</h4>
+            <dl class="conn">
+              <dt>Device id</dt><dd>{{ d.device.id }}</dd>
+              <dt>Section</dt><dd>{{ s.id }}</dd>
+              <dt>From node</dt><dd>{{ s.from_node }}</dd>
+              <dt>To node</dt><dd>{{ s.to_node }}</dd>
+            </dl>
+            @if (d.siblings.length) {
+              <span class="lbl">Also on this section</span>
+              <div class="siblings">
+                @for (sb of d.siblings; track sb.type + sb.id) {
+                  <button type="button" (click)="openSibling(sb.type, sb.id)">
+                    <span class="mini" [innerHTML]="icon(sb.type)"></span>{{ label(sb.type) }}<small>{{ sb.equipment_id ?? sb.id }}</small>
+                  </button>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+      <footer>
+        @if (confirmRemove()) {
+          <span class="confirm">{{ conductor() ? 'Remove the section and every device on it?' : 'Remove this device?' }}</span>
+          <button type="button" class="btn ghost" (click)="confirmRemove.set(false)">Cancel</button>
+          <button type="button" class="btn danger" [disabled]="busy()" (click)="remove()">Remove</button>
+        } @else {
+          <button type="button" class="btn danger-ghost" [disabled]="busy()" (click)="confirmRemove.set(true)">
+            <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" /></svg>Remove
+          </button>
+          <span class="spacer"></span>
+          @if (changes().length) {
+            <button type="button" class="btn ghost" [disabled]="busy()" (click)="revert()">Revert</button>
+          }
+          <button type="button" class="btn primary" [disabled]="busy() || !changes().length" (click)="apply()">
+            {{ busy() ? 'Applying...' : changes().length ? 'Apply ' + changes().length + ' change' + (changes().length > 1 ? 's' : '') : 'No changes' }}
+          </button>
+        }
+      </footer>
+    </section>
+  }
+}

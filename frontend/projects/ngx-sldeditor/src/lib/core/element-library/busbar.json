@@ -1,0 +1,40 @@
+{
+  "id": "busbar",
+  "name": "母线段",
+  "category": "busbar",
+  "description": "可拉伸单母线段，多设备挂接",
+  "viewBox": "-42 -4 84 8",
+  "width": 84,
+  "height": 8,
+  "svg": "<line x1=\"-40\" y1=\"0\" x2=\"40\" y2=\"0\" stroke=\"black\" stroke-width=\"3\" stroke-linecap=\"round\" fill=\"none\"/>",
+  "terminals": [
+    {
+      "id": "tap",
+      "x": 0,
+      "y": 0,
+      "orientation": "n"
+    }
+  ],
+  "stretchable": {
+    "axis": "x",
+    "minLength": 20,
+    "naturalSpan": 80
+  },
+  "params": [
+    {
+      "name": "Un",
+      "label": "额定电压",
+      "type": "number",
+      "unit": "kV",
+      "showOnCanvas": true
+    }
+  ],
+  "label": {
+    "x": 0,
+    "y": -6,
+    "anchor": "middle"
+  },
+  "source": {
+    "kind": "inline"
+  }
+}

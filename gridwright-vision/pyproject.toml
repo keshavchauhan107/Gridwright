@@ -1,0 +1,41 @@
+[project]
+name = "gridwright-vision"
+version = "0.1.0"
+description = "Gridwright Vision: hand-drawn or photographed single-line diagram -> network.schema.json (.nahb FeederNetwork), CSV, CIM, pandapower"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "scikit-image>=0.22",
+    "pillow>=10.0",
+    "httpx>=0.27",
+    "jsonschema>=4.21",
+]
+
+[project.optional-dependencies]
+pdf = ["pypdfium2>=4.30"]
+# local reader (no language model): OCR backends, the symbol detector, the pandapower export
+ocr = ["rapidocr-onnxruntime>=1.3"]
+easyocr = ["easyocr>=1.7"]
+paddleocr = ["paddleocr>=2.7", "paddlepaddle>=2.6"]
+tesseract = ["pytesseract>=0.3.10"]
+detect = ["ultralytics>=8.3"]
+pandapower = ["pandapower>=2.14"]
+api = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+gridwright-vision = "gridwright_vision.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridwright_vision"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

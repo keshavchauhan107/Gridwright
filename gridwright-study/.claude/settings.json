@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(uv run mypy:*)",
+      "Bash(uv run gridwright-study:*)",
+      "Bash(uv sync:*)",
+      "Bash(python -I:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(sed -n:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "mcp__gridwright-study__*",
+      "mcp__gridwright__list_feeders",
+      "mcp__gridwright__feeder_summary",
+      "mcp__gridwright__hierarchy_search",
+      "mcp__gridwright__run_load_flow",
+      "mcp__playwright__browser_navigate",
+      "mcp__playwright__browser_snapshot",
+      "mcp__playwright__browser_click",
+      "mcp__playwright__browser_type",
+      "mcp__playwright__browser_hover",
+      "mcp__playwright__browser_select_option",
+      "mcp__playwright__browser_take_screenshot",
+      "mcp__playwright__browser_evaluate",
+      "mcp__playwright__browser_wait_for",
+      "mcp__playwright__browser_console_messages"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(git push:*)",
+      "Read(../backend/.env)",
+      "Read(../backend/secrets/**)",
+      "Read(./.env)"
+    ]
+  },
+  "env": {
+    "UV_LINK_MODE": "copy",
+    "PYTHONIOENCODING": "utf-8"
+  }
+}

@@ -1,0 +1,347 @@
+<section class="review" aria-label="Imported SLD review">
+  <header>
+    <div class="title">
+      <strong>Imported SLD</strong>
+      @if (job(); as j) {
+        <span class="file">{{ j.file_name }}</span>
+        <span class="chip" [class]="j.status">{{ statusText[j.status] }}</span>
+        @if (view()?.revision) { <span class="muted">revision {{ view()!.revision }}</span> }
+      }
+    </div>
+    @if (view(); as v) {
+      @if (v.ir) {
+        <div class="counts">
+          <span class="count error" title="Must be resolved before approval">{{ v.counts.error }} to resolve</span>
+          <span class="count warning" title="Review these; approve with 'accept warnings'">{{ v.counts.warning }} to check</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Panes">
+          <button type="button" [class.on]="pane() === 'drawing'" (click)="pane.set('drawing')">Drawing</button>
+          <button type="button" [class.on]="pane() === 'both'" (click)="pane.set('both')">Side by side</button>
+          <button type="button" [class.on]="pane() === 'sld'" (click)="pane.set('sld')">System SLD</button>
+        </div>
+      }
+    }
+    <button type="button" class="icon-btn" title="Close (the drawing stays saved)" (click)="close()">&times;</button>
+  </header>
+
+  @if (error(); as e) { <div class="banner error">{{ e }} <button type="button" (click)="error.set(null)">Dismiss</button></div> }
+  @if (connecting(); as t) {
+    <div class="banner info">Connecting <strong>{{ equipmentName(t) }}</strong>: click a node (circle) or a terminal in the drawing.
+      <button type="button" (click)="connecting.set(null)">Cancel</button></div>
+  }
+
+  @if (loadFailed() && !view()) {
+    <div class="state">
+      <p>The sketch could not be opened.</p>
+      <small>{{ error() ?? 'The server returned an error.' }}</small>
+      <button type="button" (click)="reload()">Try again</button>
+    </div>
+  } @else if (live(); as lv) {
+    <!-- ============================================================ reading the drawing, live -->
+    <div class="live-body">
+      <div class="live-canvas">
+        @if (lv.width && lv.height) {
+          <svg class="canvas" [attr.viewBox]="'0 0 ' + lv.width + ' ' + lv.height" preserveAspectRatio="xMidYMid meet">
+            @if (fileUrl(view()?.images?.['processed'] ?? null); as url) {
+              <image [attr.href]="url" x="0" y="0" [attr.width]="lv.width" [attr.height]="lv.height" class="paper" />
+            }
+            @for (w of lv.wires; track $index) {
+              <polyline [attr.points]="w.join(' ')" class="live-wire" pathLength="1"
+                [style.animation-delay.ms]="($index % 60) * 25" />
+            }
+            @for (s of lv.symbols; track s.id) {
+              <g class="live-symbol" [class.unknown]="s.symbol === 'unknown'">
+                <rect [attr.x]="s.bbox.x0" [attr.y]="s.bbox.y0" [attr.width]="s.bbox.x1 - s.bbox.x0" [attr.height]="s.bbox.y1 - s.bbox.y0" rx="3" />
+                <text [attr.x]="s.bbox.x0" [attr.y]="s.bbox.y0 - 5" [attr.font-size]="labelSize(lv)">{{ s.label || symbolName(s.symbol) }}</text>
+              </g>
+            }
+            @if (stageRunning(lv, 'detect')) {
+              <rect class="scan" x="0" [attr.width]="lv.width" [attr.height]="lv.height / 14" y="0" />
+            }
+          </svg>
+        } @else if (fileUrl(view()?.images?.['original'] ?? null); as url) {
+          <img class="live-original" [src]="url" alt="The uploaded drawing" />
+        }
+        <div class="live-caption">
+          <app-dot-matrix-loader variant="compact" [size]="16" [label]="currentStage(lv)" />
+          <span>{{ currentStage(lv) }}</span>
+          @if (lv.symbols.length) { <span class="muted">· {{ lv.symbols.length }} symbols</span> }
+          @if (lv.wires.length) { <span class="muted">· {{ lv.wires.length }} wire segments</span> }
+        </div>
+      </div>
+      <aside class="live-stages" aria-live="polite">
+        <h3>Building the digital SLD</h3>
+        <ol>
+          @for (st of lv.stages; track st.key) {
+            <li [class]="st.status">
+              <span class="ico" aria-hidden="true"></span>
+              <div>
+                <strong>{{ st.label }}</strong>
+                @if (st.seconds !== null && st.status !== 'running') { <small class="muted"> {{ st.seconds }} s</small> }
+                @if (st.detail) { <p>{{ st.detail }}</p> }
+              </div>
+            </li>
+          }
+        </ol>
+        @if (job()?.status === 'failed') {
+          <p class="error-text">{{ job()?.error }}</p>
+          <div class="row"><button type="button" class="btn" (click)="retry()">Try again</button><button type="button" class="btn" (click)="close()">Close</button></div>
+        }
+      </aside>
+    </div>
+  } @else if (!view() || working()) {
+    <div class="state">
+      <app-dot-matrix-loader [label]="statusText[job()?.status ?? 'uploaded']" />
+      <p>{{ statusText[job()?.status ?? 'uploaded'] }}...</p>
+      <small>The image is cleaned up, symbols and handwriting are read by the vision model, and the wires are traced.</small>
+    </div>
+  } @else if (job()?.status === 'failed') {
+    <div class="state">
+      <p class="error-text">{{ job()?.error }}</p>
+      <div class="row"><button type="button" class="btn" (click)="retry()">Try again</button><button type="button" class="btn" (click)="close()">Close</button></div>
+    </div>
+  } @else if (ir(); as ir) {
+    <div class="body" [class]="pane()">
+      <!-- ============================================================ the drawing with the evidence -->
+      <div class="pane drawing-pane">
+        <div class="pane-head">
+          <span>Drawing</span>
+          <div class="segmented small">
+            <button type="button" [class.on]="imageKind() === 'processed'" (click)="imageKind.set('processed')">Cleaned</button>
+            <button type="button" [class.on]="imageKind() === 'original'" (click)="imageKind.set('original')" title="As uploaded (may be rotated or warped)">Original</button>
+          </div>
+          <button type="button" class="link" (click)="drawingZoom.reset()">Fit</button>
+        </div>
+        <svg #drawing class="canvas" [attr.viewBox]="drawingZoom.attr()" preserveAspectRatio="xMidYMid meet"
+          (wheel)="wheel($event, 'drawing')" (pointerdown)="drawingZoom.down($event)" (pointermove)="pointerMove($event, 'drawing')"
+          (pointerup)="drawingZoom.up()" (pointerleave)="drawingZoom.up()">
+          @if (fileUrl(imageUrl()); as url) {
+            <image [attr.href]="url" x="0" y="0" [attr.width]="ir.source.width" [attr.height]="ir.source.height" class="paper" />
+          }
+          @for (w of ir.wires; track w.id) {
+            <polyline [attr.points]="w.points.join(' ')" class="wire" [class.sel]="selected() === w.node_id"
+              [attr.stroke]="nodeColour(w.node_id)" (click)="select(w.node_id)" />
+          }
+          @for (l of connectionLines(); track l.c.id) {
+            <line [attr.x1]="l.x1" [attr.y1]="l.y1" [attr.x2]="l.x2" [attr.y2]="l.y2" class="conn" [class]="'conn ' + l.c.status" />
+          }
+          @for (e of ir.equipment; track e.id) {
+            @if (e.bbox; as b) {
+              <g [attr.class]="boxClass(e)" (click)="select(e.id)">
+                <rect [attr.x]="b.x0" [attr.y]="b.y0" [attr.width]="b.x1 - b.x0" [attr.height]="b.y1 - b.y0" rx="3" />
+                <text [attr.x]="b.x0" [attr.y]="b.y0 - 5">{{ label(e) }}</text>
+              </g>
+              @for (t of e.terminals; track t.id) {
+                @if (t.point; as p) {
+                  <circle class="terminal" [class.free]="!terminalConn().has(t.id)" [class.pending]="connecting() === t.id"
+                    [attr.cx]="p[0]" [attr.cy]="p[1]" r="5" (click)="$event.stopPropagation(); select(t.id)" />
+                }
+              }
+            }
+          }
+          @for (n of ir.nodes; track n.id) {
+            @if (n.point; as p) {
+              <circle class="node" [class.junction]="n.junction" [class.sel]="selected() === n.id" [class.target]="!!connecting()"
+                [attr.cx]="p[0]" [attr.cy]="p[1]" r="7" [attr.stroke]="nodeColour(n.id)" (click)="select(n.id)">
+                <title>{{ n.id }}</title>
+              </circle>
+            }
+          }
+          @for (i of openIssues(); track i.id) {
+            @for (id of i.element_ids; track id) {
+              @if (nodes().get(id)?.point; as p) {
+                <circle class="issue-ring" [class.error]="i.severity === 'error'" [attr.cx]="p[0]" [attr.cy]="p[1]" r="16" />
+              }
+            }
+          }
+        </svg>
+        <div class="legend">
+          <span><i class="sw confirmed"></i>confirmed</span><span><i class="sw proposed"></i>proposed</span>
+          <span><i class="sw ambiguous"></i>unclear</span><span><i class="dot free"></i>open terminal</span>
+          <span class="muted">Scroll to zoom, drag to pan</span>
+        </div>
+      </div>
+
+      <!-- ============================================================ the proposed system SLD -->
+      <div class="pane sld-pane">
+        <div class="pane-head">
+          <span>System SLD (proposed)</span>
+          @if (view()?.summary; as s) {
+            <span class="muted">{{ s['sections'] }} sections · {{ s['transformers'] }} DTs · {{ s['connected_load_kva'] | number: '1.0-1' }} kVA</span>
+          }
+          <button type="button" class="link" (click)="sldViewer()?.fit()">Fit</button>
+        </div>
+        @if (view()?.sld; as d) {
+          <!-- the proposed SLD over the drawing it was read from (meta.gridplan.underlay), read-only -->
+          @defer (on immediate) {
+            <sld-viewer class="canvas sld" data-testid="sketch-sld-viewer" [diagram]="d" theme="light" [underlay]="sldUnderlay()"
+              [highlightIds]="sldHighlight()" (ready)="sldViewer.set($event)"
+              (elementClick)="pickSld($event.id)" (wireClick)="pickSld($event.id)" />
+          } @loading {
+            <div class="state small"><p>Loading the diagram viewer…</p></div>
+          }
+        } @else {
+          <div class="state small"><p>No network yet: nothing connected was recognised.</p></div>
+        }
+      </div>
+
+      <!-- ============================================================ inspector -->
+      <aside class="inspector">
+        @if (selectedEquipment(); as e) {
+          <div class="section">
+            <div class="section-head">
+              <h3>{{ label(e) }}</h3>
+              <button type="button" class="link" (click)="selected.set(null)">Back to the list</button>
+            </div>
+            <p class="muted">{{ e.id }} · CIM {{ e.cim_class ?? 'unknown' }} · read with {{ e.confidence * 100 | number: '1.0-0' }}% confidence</p>
+            <label>Type
+              <select [value]="e.symbol" (change)="correct([{ op: 'set_symbol', equipment_id: e.id, symbol: $any($event.target).value }])">
+                @if (e.symbol === 'unknown') { <option value="unknown">Unknown: choose a type</option> }
+                @for (s of catalogue(); track s.key) { <option [value]="s.key">{{ s.label }}</option> }
+              </select>
+            </label>
+            <label>Name
+              <input [value]="e.name ?? ''" (change)="correct([{ op: 'set_attribute', equipment_id: e.id, key: 'name', value: $any($event.target).value }])" />
+            </label>
+            <table class="attrs">
+              @for (a of attributes(e); track a[0]) {
+                <tr [class]="a[1].status">
+                  <th>{{ attrLabels[a[0]] ?? a[0] }}</th>
+                  <td>
+                    <input [value]="inputValue(a[1])" [placeholder]="a[1].status === 'missing' ? 'required' : ''"
+                      (change)="setAttribute(e, a[0], $any($event.target).value)" />
+                    <small>
+                      <span class="badge" [class]="a[1].status">{{ a[1].status }}</span>
+                      {{ a[1].reason ?? (a[1].text ? 'from "' + a[1].text + '"' : '') }}
+                    </small>
+                  </td>
+                  <td class="act">
+                    @if (a[1].status === 'suggested') {
+                      <button type="button" class="mini" (click)="correct([{ op: 'accept_suggestions', equipment_ids: [e.id] }])">Accept</button>
+                    }
+                  </td>
+                </tr>
+              }
+            </table>
+            <h4>Terminals</h4>
+            @for (t of e.terminals; track t.id) {
+              <div class="terminal-row">
+                <span class="tname">T{{ t.sequence }}</span>
+                @if (terminalConn().get(t.id); as c) {
+                  <button type="button" class="link" (click)="selected.set(c.node_id)">{{ c.node_id }}</button>
+                  <span class="badge" [class]="c.status">{{ c.status }} {{ c.confidence * 100 | number: '1.0-0' }}%</span>
+                  @if (c.status === 'proposed') {
+                    <button type="button" class="mini" (click)="correct([{ op: 'set_connection', connection_id: c.id, status: 'confirmed' }])">Confirm</button>
+                    <button type="button" class="mini" (click)="correct([{ op: 'set_connection', connection_id: c.id, status: 'rejected' }])">Reject</button>
+                  } @else {
+                    <button type="button" class="mini" (click)="correct([{ op: 'disconnect', terminal_id: t.id }])">Disconnect</button>
+                  }
+                  <small class="evidence">{{ c.evidence.join('; ') }}</small>
+                } @else {
+                  <span class="badge missing">not connected</span>
+                }
+                <button type="button" class="mini" [class.on]="connecting() === t.id" (click)="startConnect(t.id)">Connect...</button>
+              </div>
+            }
+            @for (i of issuesFor(e.id); track i.id) {
+              <div class="issue" [class]="i.severity" [class.done]="i.resolved">{{ i.message }}
+                @if (!i.resolved) { <button type="button" class="mini" (click)="correct([{ op: 'resolve_issue', issue_id: i.id }])">Mark reviewed</button> }
+              </div>
+            }
+            <div class="row wrap">
+              <label class="check"><input type="checkbox" [checked]="e.intended_isolated"
+                (change)="correct([{ op: 'mark_intended', equipment_id: e.id, intended: $any($event.target).checked }])" /> Intentionally disconnected</label>
+              <button type="button" class="btn danger" (click)="correct([{ op: 'remove_equipment', equipment_id: e.id }], false)">Remove from the sketch</button>
+            </div>
+          </div>
+        } @else if (selectedNode(); as n) {
+          <div class="section">
+            <div class="section-head">
+              <h3>Node {{ n.id }}</h3>
+              <button type="button" class="link" (click)="selected.set(null)">Back to the list</button>
+            </div>
+            <p class="muted">{{ n.junction ? 'Drawn junction' : 'Connection point' }}</p>
+            <h4>Connected</h4>
+            @for (c of connectionsAt(n.id); track c.id) {
+              <div class="terminal-row">
+                <button type="button" class="link" (click)="selected.set(c.terminal_id.split('.T')[0])">{{ equipmentName(c.terminal_id) }}</button>
+                <span class="badge" [class]="c.status">{{ c.status }}</span>
+              </div>
+            } @empty { <p class="muted">Only wires: nothing connects here yet.</p> }
+            @for (i of issuesFor(n.id); track i.id) {
+              <div class="issue" [class]="i.severity" [class.done]="i.resolved">
+                {{ i.message }} @if (i.resolved) { <em>({{ i.resolution }})</em> }
+                <div class="row">
+                  @if (i.element_ids.length > 1) {
+                    <button type="button" class="mini" (click)="correct([{ op: 'resolve_issue', issue_id: i.id, join: true }])">They are joined</button>
+                    @if (!i.resolved) { <button type="button" class="mini" (click)="correct([{ op: 'resolve_issue', issue_id: i.id, join: false }])">Not joined</button> }
+                  } @else if (!i.resolved) {
+                    <button type="button" class="mini" (click)="correct([{ op: 'resolve_issue', issue_id: i.id }])">Mark reviewed</button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="section">
+            <h3>Feeder</h3>
+            <label>Name <input [value]="ir.meta.feeder_name ?? ''" (change)="correct([{ op: 'set_meta', feeder_name: $any($event.target).value || null }])" /></label>
+            <div class="row">
+              <label class="grow">Substation
+                <select [value]="ir.meta.substation_code ?? ''" (change)="correct([{ op: 'set_meta', substation_code: $any($event.target).value || null }])">
+                  <option value="">Assign later</option>
+                  @for (s of store.substations(); track s.code) { <option [value]="s.code">{{ s.name }}</option> }
+                </select>
+              </label>
+              <label class="kv">kV <input type="number" [value]="ir.meta.voltage_kv ?? 11" (change)="correct([{ op: 'set_meta', voltage_kv: +$any($event.target).value || null }])" /></label>
+            </div>
+          </div>
+          <div class="section">
+            <div class="section-head">
+              <h3>To review</h3>
+              @if (suggestionCount()) {
+                <button type="button" class="link" [disabled]="busy()" (click)="correct([{ op: 'accept_suggestions' }])">Accept {{ suggestionCount() }} suggestion{{ suggestionCount() === 1 ? '' : 's' }}</button>
+              }
+            </div>
+            @for (f of findings(); track $index) {
+              <button type="button" class="finding" [class]="'finding ' + f.severity" (click)="selectFinding(f)">
+                <span class="rule">{{ f.rule_id }}</span>{{ f.message }}
+              </button>
+            } @empty { <p class="ok-text">Nothing left to review.</p> }
+            @if (view()?.assumptions?.length || autoNotes().length) {
+              <h4>Assumptions</h4>
+              @for (a of autoNotes(); track $index) { <p class="muted">{{ a }}</p> }
+              @for (a of view()?.assumptions ?? []; track a) { <p class="muted">{{ a }}</p> }
+            }
+            @if (crossings().length) {
+              <h4>Line crossings and loose ends</h4>
+              @for (i of crossings(); track i.id) {
+                <button type="button" class="finding info" (click)="selected.set(i.element_ids[0])">{{ i.message }}
+                  @if (i.resolved && i.resolution) { <em>({{ i.resolution }})</em> }</button>
+              }
+            }
+          </div>
+        }
+      </aside>
+    </div>
+
+    <footer>
+      <a class="link" [href]="cimUrl()" download>CIM XML</a>
+      <span class="spacer"></span>
+      @if (view()?.needs_warning_acceptance) {
+        <label class="check"><input type="checkbox" [checked]="acceptWarnings()" (change)="acceptWarnings.set($any($event.target).checked)" />
+          I have checked the {{ view()!.counts.warning }} warnings</label>
+      }
+      @if (job()?.status !== 'approved') { <button type="button" class="btn" (click)="reject()">Discard</button> }
+      @if (job()?.status === 'needs_review') {
+        <button type="button" class="btn" [disabled]="busy()" (click)="autoComplete()"
+          title="Assume missing lengths (50 m) and loads (25 kVA), accept suggestions and the likeliest readings, join loose parts to the nearest connected point, add fuses ahead of transformers, then create the feeder">
+          Auto-complete and create</button>
+      }
+      <button type="button" class="btn primary" [disabled]="!canApprove()" (click)="approve()"
+        [title]="view()?.can_approve ? '' : 'Resolve the errors first'">
+        {{ job()?.feeder_code ? 'Update feeder ' + job()!.feeder_code : 'Approve and create the feeder' }}
+      </button>
+    </footer>
+  }
+</section>

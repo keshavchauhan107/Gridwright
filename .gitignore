@@ -1,0 +1,89 @@
+# =====================================================================================================
+# PRIVATE: never commit or publish anything below this line. See CONTRIBUTING.md ("Data and secrets").
+# =====================================================================================================
+
+# --- Secrets and local settings ----------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+**/secrets/
+*.pem
+*.key
+*.pfx
+
+# --- Proprietary utility data ------------------------------------------------------------------------
+# CYME / CIM exports of real feeders, drawings rendered from them, and anything learned from them.
+/training data/
+/gridwright-vision/data/
+/knowledge/design_profile.json
+*.mdb
+*.accdb
+*.nahb
+
+# --- Confidential documents --------------------------------------------------------------------------
+/docs/ip/
+
+# --- Internal planning documents and personal transfer scripts ---------------------------------------
+/prompt.md
+/migration/
+
+# --- Runtime data: chats, memories, workspaces, logs -------------------------------------------------
+/backend/var/
+.run/
+*.log
+
+# --- Generated study and test output -----------------------------------------------------------------
+*.dbl
+*.dss.log
+/gridwright-vision/out/
+/gridwright-vision/synth/
+/backend/tests/e2e/screenshots/
+test-results/
+playwright-report/
+
+# =====================================================================================================
+# Build and tool output
+# =====================================================================================================
+
+# --- Python ------------------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# --- Node / Angular ----------------------------------------------------------------------------------
+node_modules/
+/frontend/dist/
+/frontend/.angular/
+
+# --- Archives ----------------------------------------------------------------------------------------
+*.zip
+*.7z
+
+# --- Editors and operating systems -------------------------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Personal Claude Code settings (shared project settings stay in .claude/settings.json) -----------
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+**/.claude/scheduled_tasks.lock
+**/.claude/settings.local.json
+
+# SQLite database files (the default database lives in backend/var/, already ignored above)
+*.db
+*.db-wal
+*.db-shm

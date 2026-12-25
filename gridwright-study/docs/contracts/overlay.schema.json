@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/gridwright_study/overlay.schema.json",
+  "title": "StudyOverlay",
+  "description": "Values joined by feature id onto the main app's feeder GeoJSON (section:<id>, node:<id>, device uid). Markers carry geometry.",
+  "type": "object",
+  "required": [
+    "study_id",
+    "name",
+    "feeder",
+    "legend",
+    "values"
+  ],
+  "properties": {
+    "study_id": {
+      "type": "string"
+    },
+    "name": {
+      "enum": [
+        "voltage",
+        "loading",
+        "delta_voltage",
+        "delta_loading",
+        "losses",
+        "hosting_kw",
+        "placements",
+        "fault_margin",
+        "fault_current",
+        "unbalance",
+        "thd",
+        "interruptions",
+        "n1_unserved",
+        "voltage_dip",
+        "coordination",
+        "arc_flash",
+        "yearly_losses",
+        "island"
+      ]
+    },
+    "feeder": {
+      "type": "string"
+    },
+    "level": {
+      "type": "number",
+      "description": "Load level the values belong to (1.0 = peak)."
+    },
+    "hour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23
+    },
+    "legend": {
+      "$ref": "#/$defs/Legend"
+    },
+    "values": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "value"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(section:|node:|source:)?.+$"
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hatch": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "markers": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "FeatureCollection"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "geometry",
+              "properties"
+            ],
+            "properties": {
+              "properties": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "worst",
+                      "placement",
+                      "violation_new",
+                      "violation_cleared",
+                      "failing_device",
+                      "connection"
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "number"
+                  },
+                  "ref": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Legend": {
+      "type": "object",
+      "required": [
+        "kind",
+        "unit",
+        "stops"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "sequential",
+            "diverging",
+            "categorical"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "worse": {
+          "enum": [
+            "high",
+            "low",
+            "both",
+            "none"
+          ]
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

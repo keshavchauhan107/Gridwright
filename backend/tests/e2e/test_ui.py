@@ -1,0 +1,465 @@
+"""Browser end-to-end test: real backend + built Angular app + Chrome (Playwright).
+
+Skipped when Playwright, Chrome or the built frontend (``npm run build`` in frontend) is missing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import uvicorn
+
+from gridwright.config import PROJECT_DIR, Settings
+from gridwright.main import create_app
+from gridwright.store.memory import MemoryStore
+
+STATIC = PROJECT_DIR / "frontend" / "dist" / "gridwright" / "browser"
+playwright = pytest.importorskip("playwright.async_api")
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.skipif(not (STATIC / "index.html").is_file(), reason="frontend not built"),
+]
+
+
+HIERARCHY = "app-side-drawer app-layers-panel"  # left drawer (Hierarchy | Properties); collapses to a tab
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.fixture
+def server(test_settings: Settings, seeded_store: MemoryStore, tmp_path: Path) -> Iterator[str]:
+    port = _free_port()
+    settings = test_settings.model_copy(update={"static_dir": STATIC, "port": port})
+    config = uvicorn.Config(
+        create_app(settings, seeded_store, seed=False), host="127.0.0.1", port=port, log_level="warning"
+    )
+    srv = uvicorn.Server(config)
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 30
+    while not srv.started and time.time() < deadline:
+        time.sleep(0.1)
+    yield f"http://127.0.0.1:{port}"
+    srv.should_exit = True
+    thread.join(timeout=10)
+
+
+async def test_toolbar_map_and_chat(server: str) -> None:
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 1600, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(server, wait_until="networkidle")
+
+        # Map controls on the right; network tools in a bar (SLD-toolbar style) opened from its "Tools" chip; the
+        # left drawer (Hierarchy | Properties) collapses to an edge tab, like the assistant on the right
+        assert await page.locator("app-toolbar").count() == 0
+        # the map's toolbars are the SLD editor's: bottom tools (Select, Pan, Busbar, Junction, Place, Wire, Export, Undo)
+        # and the bottom-right view bar; Place opens the Library in the left drawer
+        bar = page.locator("app-map-toolbar")
+        await bar.locator("[data-tool='select'] button").wait_for(timeout=20000)
+        assert (
+            await bar.locator("[data-tool]").count() == 7
+        )  # select, pan, busbar, junction, place, wire, export
+        assert await page.locator("app-map-view-toolbar button").count() == 5
+        assert (
+            await page.locator(".tools button").count() == 6
+        )  # re-centre, reset, locate, import SLD, settings, validate
+        await page.locator("[data-testid=recenter]").click()
+        # the bottom toolbar folds into a "Tools" chip and comes back
+        await bar.locator("[data-testid=toolbar-collapse] button").click()
+        await bar.locator("[data-testid=toolbar-chip]").click()
+        await bar.locator("[data-tool='select'] button").wait_for()
+        await bar.locator("[data-tool='place'] button").click()
+        # exactly the Schematic view's library panel; a symbol with a map device arms its map tool
+        await page.locator("app-map-library sld-library-popover").wait_for()
+        await page.locator("app-map-library li[data-kind=fuse]").click()
+        await bar.locator("[data-sld-tool-hint]", has_text="Fuse").wait_for()
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("v")
+        await page.locator("app-side-drawer [data-tab=hierarchy]").click()
+        await page.locator(HIERARCHY).wait_for()
+        await page.locator("button[aria-label='Hide the side panel']").click()
+        await page.locator(".edge-tab.left", has_text="Network").click()
+        await page.locator("button[aria-label='Hide the side panel']").wait_for()
+        assert "layers visible" in (await page.locator(".status").inner_text())
+
+        # Chat: the welcome screen lists what the agent can do; a turn streams, the answer renders and the map
+        # focuses the feeder
+        assert await page.locator("app-welcome-screen li button").count() == 6
+        await page.fill(
+            "app-composer textarea",
+            "create a connectivity only feeder from RIVERSIDE GRID with 6 DTs named E2E ONE",
+        )
+        await page.keyboard.press("Enter")
+        await page.locator("app-user-message .bubble").first.wait_for()
+        answer_text = page.locator("app-assistant-message .text").last
+        await answer_text.wait_for(timeout=30000)
+        await asyncio.sleep(1.5)
+        assert "Created draft feeder" in await answer_text.inner_text()
+        assert "Schematic view" in (await page.locator(".status").inner_text())
+        assert "E2E ONE" in (await page.locator(".status .feeder").inner_text())
+
+        # Photo: picked, uploaded, previewed in the composer and shown in the sent message
+        await page.set_input_files("app-composer input[type=file]", files=[PHOTO])
+        await page.locator("app-composer li.ready").wait_for()
+        await page.locator("app-composer button.send").click()
+        await page.locator("app-user-message .photos img").first.wait_for()
+        await page.locator("app-assistant-message").nth(1).wait_for(timeout=30000)
+        assert await page.locator("app-composer li").count() == 0
+
+        # Sessions: the history drawer lists this chat; New chat returns to the welcome screen
+        await page.locator("app-thread-header button[aria-label='Chat history']").click()
+        await page.locator("app-thread-list .row.selected").wait_for()
+        await page.locator("app-chat-sidebar button.new").click()
+        await page.locator("app-welcome-screen").wait_for()
+        assert not errors, errors
+        await browser.close()
+
+
+async def test_hand_drawn_sld_review(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Upload a drawing, resolve what the review asks for by clicking, approve: the feeder opens."""
+    import os
+
+    from gridwright.sketch.detect import StaticDetector
+    from gridwright.sketch.service import SketchService
+    from tests.fixtures.sketches import feeder_sketch
+
+    sketch = feeder_sketch()
+    monkeypatch.setattr(SketchService, "detector", lambda self: StaticDetector(sketch.detections))
+    shots = os.environ.get("GRIDWRIGHT_E2E_SHOTS")
+
+    async def shot(page: object, name: str) -> None:
+        if shots:
+            await page.screenshot(path=str(Path(shots) / f"{name}.png"))  # type: ignore[attr-defined]
+
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 1700, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(server, wait_until="networkidle")
+
+        await page.locator(
+            ".tools button[title^='Import an SLD'], .tools button[data-tip^='Import an SLD']"
+        ).first.click()
+        await page.set_input_files(
+            "app-sketch-upload input[type=file]",
+            files=[{"name": "sld.png", "mimeType": "image/png", "buffer": sketch.png}],
+        )
+        await page.fill("app-sketch-upload .row input:not([type=number])", "E2E Sketch")
+        await shot(page, "1-upload")
+        await page.locator("app-sketch-upload button.primary").click()
+        review = page.locator("app-sketch-review")
+        await review.locator(".count.error").wait_for(timeout=30000)
+        assert await review.locator("svg.canvas").count() == 1  # the drawing, beside ...
+        viewer = review.locator("[data-testid=sketch-sld-viewer]")
+        await viewer.locator("[data-element-id]").first.wait_for(
+            timeout=15000
+        )  # ... the proposed SLD over it
+        assert await viewer.locator(".ole-underlay-layer image").count() == 1
+        assert await review.locator(".eq").count() == 9
+        assert await review.locator("button.btn.primary").is_disabled()
+        await shot(page, "2-review")
+
+        # DT-1: 250 kVA has no close library item; the planner enters 630 kVA
+        await review.locator(".finding.error", has_text="DT-1").click()
+        kva = (
+            review.locator(".attrs tr")
+            .filter(has=page.locator("th", has_text=re.compile("^kVA$")))
+            .locator("input")
+        )
+        await kva.fill("630")
+        await kva.press("Tab")
+        await review.locator(".attrs tr", has_text="Library equipment").locator(".badge.read").wait_for()
+        await shot(page, "3-equipment")
+        await review.locator("button.link", has_text="Back to the list").click()
+
+        # the capacitor's wire crosses the switch branch: the planner says they are joined
+        await review.locator(".finding.info", has_text="Lines cross").click()
+        await review.locator("button.mini", has_text="They are joined").click()
+        await review.locator("button.link", has_text="Back to the list").click()
+
+        # no capacitor in the library: remove it from the sketch
+        await review.locator(".finding.error", has_text="CAP").first.click()
+        await review.locator("button.btn.danger").click()
+        await review.locator("button.link", has_text=re.compile(r"Accept \d+ suggestions?")).click()
+        await review.locator(".count.error", has_text="0 to resolve").wait_for()
+        await review.locator("footer label.check", has_text="warnings").locator("input").check()
+        await shot(page, "4-ready")
+        await review.locator("button.btn.primary").click()
+        await review.wait_for(state="detached", timeout=30000)
+        await page.locator(".status .feeder", has_text="E2E SKETCH").wait_for(timeout=30000)
+        # the new feeder is in the hierarchy and is the only one ticked for the SLD view
+        sld_tab = page.locator("app-layers-panel .seg button", has_text="SLD")
+        assert (await sld_tab.inner_text()).split() == ["SLD", "1"]
+        await page.locator("app-sld-view .sld-host").wait_for()
+        assert await page.locator("app-sld-view .sld-viewer-pane").count() == 0
+        await asyncio.sleep(1)
+        await shot(page, "5-feeder")
+        assert not errors, errors
+        await browser.close()
+
+
+async def test_device_properties_and_equipment_picker(server: str, seeded_store: MemoryStore) -> None:
+    """Click a device: its properties panel edits equipment, type and state, and removes it."""
+    import os
+
+    from gridwright.domain.enums import EquipmentType
+    from gridwright.domain.equipment import Equipment
+
+    library = await seeded_store.library()
+    for id_, amps, kv in [
+        ("11KV_3P_630A", 630, 11.0),
+        ("33KV_3P_400A", 400, 33.0),
+        ("11KV_3P_200A", 200, 11.0),
+    ]:
+        library.add(Equipment(type=EquipmentType.SWITCH, id=id_, rated_current_a=amps, rated_kv=kv, phases=3))
+
+    shots = os.environ.get("GRIDWRIGHT_E2E_SHOTS")
+
+    async def shot(page: object, name: str) -> None:
+        if shots:
+            await page.screenshot(path=str(Path(shots) / f"props-{name}.png"))  # type: ignore[attr-defined]
+
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 1600, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        api = f"{server}/api/v1"
+        spec = {
+            "substation_code": "RVSD",
+            "name": "E2E Props",
+            "dt_count": 4,
+            "rmu_count": 2,
+            "mode": "schematic",
+        }
+        created = await page.request.post(f"{api}/feeders", data=spec)
+        assert created.ok, await created.text()
+        code = (await created.json())["feeder"]["code"]
+
+        await page.goto(server, wait_until="networkidle")
+        await page.locator("app-layers-panel .feeder button.open", has_text="E2E PROPS").click()
+        await page.locator(".status .feeder", has_text="E2E PROPS").wait_for()
+
+        async def click_device(type_: str) -> str:
+            """Select the first device of a type on the single-line diagram (a schematic feeder opens there),
+            check the editor's inspector shows its library properties, and open the full properties sheet;
+            returns its id."""
+            found = None
+            for _ in range(20):  # the diagram arrives after the status bar updates
+                found = await page.evaluate(
+                    """(type) => {
+                      const s = document.querySelector('app-sld-view .sld-host')?.sld;
+                      const e = s?.api.getDiagram().elements.find((x) => (x.ref || '').startsWith(type + ':'));
+                      if (!e) return null;
+                      s.api.setSelection([e.id]);
+                      return { id: e.ref.slice(type.length + 1) };
+                    }""",
+                    type_,
+                )
+                if found:
+                    break
+                await asyncio.sleep(0.5)
+            assert found, f"no {type_} rendered"
+            section = page.locator("app-sld-equipment-properties [data-role=device]")
+            await section.wait_for()
+            assert await section.get_attribute("data-ref") == f"{type_}:{found['id']}"
+            await section.locator("app-property-form").wait_for()
+            await page.locator("app-sld-equipment-properties .more").click()
+            return str(found["id"])
+
+        async def device(type_: str, id_: str) -> dict:  # type: ignore[type-arg]
+            r = await page.request.get(f"{api}/feeders/{code}/devices/{type_}/{id_}")
+            return await r.json() if r.ok else {}
+
+        sw = await click_device("switch")
+        sheet = page.locator("app-device-properties .sheet")
+        await sheet.wait_for()
+        assert "Switch" in (await sheet.locator(".kind").text_content() or "")
+        await shot(page, "1-panel")
+
+        # Library picker: searchable list grouped by kV; keyboard choose a different item
+        before = (await device("switch", sw))["device"]["equipment_id"]
+        await sheet.locator("app-equipment-picker .trigger").click()
+        pop = page.locator("app-device-properties .pop")
+        await pop.wait_for()
+        assert await pop.locator(".option").count() >= 2
+        assert await pop.locator(".group").count() >= 1
+        await shot(page, "2-picker")
+        await pop.locator("input").fill("zzz-no-such-item")
+        await pop.locator(".empty").wait_for()
+        await pop.locator("input").fill("")
+        target = await pop.locator(".option:not(.selected) .body .id").first.inner_text()
+        await pop.locator(".option", has_text=target).first.click()
+        await pop.wait_for(state="detached")
+        apply = sheet.locator("button.btn.primary")
+        assert (await apply.inner_text()).strip() == "Apply 1 change"
+        await apply.click()
+        await sheet.locator("button.btn.primary", has_text="No changes").wait_for()
+        after = (await device("switch", sw))["device"]["equipment_id"]
+        assert after == target != before
+
+        # Open the switch, then swap it for a fuse in place (same id, same section)
+        await sheet.locator(".seg button", has_text="Open").click()
+        await apply.click()
+        await sheet.locator(".badge.open").wait_for()
+        assert (await device("switch", sw))["device"]["state"] == "open"
+        await sheet.locator(".seg button", has_text="Fuse").click()
+        await sheet.locator("app-equipment-picker .trigger .id").wait_for()
+        await shot(page, "3-swap")
+        await apply.click()
+        await sheet.locator(".kind", has_text="Fuse").wait_for()
+        assert await device("switch", sw) == {}
+        swapped = await device("fuse", sw)
+        assert swapped["device"]["section_id"] and swapped["equipment"]["type"] == "fuse"
+
+        # Remove asks for confirmation, then the panel closes and the device is gone
+        await sheet.locator("button.btn.danger-ghost").click()
+        await sheet.locator("button.btn.danger").click()
+        await sheet.wait_for(state="detached")
+        assert await device("fuse", sw) == {}
+        assert await (await page.request.post(f"{api}/feeders/{code}/undo")).json()
+
+        assert not errors, errors
+        await browser.close()
+
+
+async def test_network_hierarchy_drives_map_and_sld(server: str) -> None:
+    """The Network hierarchy panel configures what each view draws: feeders grouped by where they can be drawn,
+    tri-state ticks, SLD-only feeders kept off the map, several SLDs on one canvas; the chat collapses."""
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 1600, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        api = f"{server}/api/v1"
+        names = ["E2E SLD A", "E2E SLD B"]
+        for name in names:
+            spec = {
+                "substation_code": "RVSD",
+                "name": name,
+                "dt_count": 3,
+                "rmu_count": 1,
+                "mode": "schematic",
+            }
+            created = await page.request.post(f"{api}/feeders", data=spec)
+            assert created.ok, await created.text()
+
+        await page.goto(server, wait_until="networkidle")
+        panel = page.locator(HIERARCHY)
+        groups = panel.locator(".group")
+        await groups.first.wait_for()
+        assert await panel.locator(".group > .row .title").all_inner_texts() == ["Map + SLD", "SLD only"]
+        both, sld_only = groups.nth(0), groups.nth(1)
+        group_box = lambda g: g.locator(":scope > .row .box")  # noqa: E731
+
+        # Map view: every georeferenced feeder starts ticked; SLD-only feeders cannot be ticked for the map
+        assert await group_box(both).get_attribute("aria-checked") == "true"
+        assert await group_box(sld_only).is_disabled()
+        assert await sld_only.locator(".feeder .box").first.is_disabled()
+
+        # Unticking one feeder leaves its ancestors partly ticked (dash), ticking it again completes them
+        first = both.locator(".feeder .box").first
+        await first.click()
+        await page.wait_for_function(
+            "document.querySelector('app-layers-panel .group .box')?.getAttribute('aria-checked') === 'mixed'"
+        )
+        await first.click()
+        await page.wait_for_function(
+            "document.querySelector('app-layers-panel .group .box')?.getAttribute('aria-checked') === 'true'"
+        )
+
+        # An SLD-only feeder opened from the map view opens on the SLD
+        await sld_only.locator(".feeder button.open", has_text=names[0]).click()
+        await page.locator(".segmented button.on", has_text="Schematic").wait_for()
+        assert not await group_box(sld_only).is_disabled()
+        assert await group_box(sld_only).get_attribute("aria-checked") == "mixed"
+
+        # Ticking the other one draws both diagrams side by side: the active one in the editor, the other in a
+        # read-only viewer pane
+        await sld_only.locator(".feeder", has_text=names[1]).locator(".box").click()
+        # one feeder open in the editor; the others behind a single "SLDs" chip whose strip shows a small preview
+        # of each ticked SLD feeder, one after another
+        await page.locator("[data-testid=sld-feeder-chips]").wait_for(timeout=20000)
+        assert "2" in await page.locator("[data-testid=sld-feeder-chips] b").inner_text()
+        await page.locator("[data-testid=sld-feeder-chips]").click()
+        chips = page.locator("[data-testid=sld-strip] .feeder-chip")
+        await chips.nth(1).wait_for(timeout=20000)
+        await page.locator("[data-testid=sld-strip] .thumb svg").nth(1).wait_for(timeout=20000)
+        assert (
+            await page.locator("[data-testid=sld-strip] sld-viewer").count() == 0
+        )  # stand-in pictures, no rendering
+        assert await group_box(sld_only).get_attribute("aria-checked") == "true"
+        assert await chips.count() == 2
+        first_code = await page.locator("app-sld-view .sld-host").get_attribute("data-feeder")
+        second = await page.locator("[data-testid=sld-strip] .feeder-chip:not(.on)").get_attribute(
+            "data-feeder"
+        )
+        assert first_code and second and first_code != second
+
+        # Clicking a chip opens that feeder in the editor
+        await page.locator(f".feeder-chip[data-feeder='{second}'] .open").click()
+        await page.locator(".status .feeder", has_text=second).wait_for()
+        await page.locator(f"app-sld-view .sld-host[data-feeder='{second}']").wait_for()
+        await page.locator(f".feeder-chip.on[data-feeder='{second}']").wait_for()
+
+        # Closing a preview unticks that feeder for the SLD (one left: no "SLDs" chip)
+        await page.locator(f".feeder-chip[data-feeder='{first_code}'] .close").click()
+        await page.locator("[data-testid=sld-feeder-chips]").wait_for(state="detached")
+        assert await group_box(sld_only).get_attribute("aria-checked") == "mixed"
+
+        # Back on the map, the SLD-only active feeder is not drawn there (the map has its own selection)
+        await page.locator(".segmented button", has_text="Map").click()
+        await page.locator(".status .feeder").wait_for(state="detached")
+
+        # The chat collapses to the right for a full-screen map and comes back from the edge tab
+        before = await page.evaluate("document.querySelector('.map-col').getBoundingClientRect().width")
+        await page.locator("app-thread-header button[aria-label='Hide the assistant']").click()
+        await page.locator(".chat-tab").wait_for()
+        assert await page.locator(".chat-tab .badge").count() == 0  # nothing running, nothing unread
+        full = await page.evaluate("document.querySelector('.map-col').getBoundingClientRect().width")
+        assert full > before
+        await page.locator(".chat-tab").click()
+        await page.locator(".chat-tab").wait_for(state="detached")
+        assert (
+            await page.evaluate("document.querySelector('.map-col').getBoundingClientRect().width") == before
+        )
+        assert not errors, errors
+        await browser.close()
+
+
+PHOTO = {
+    "name": "site.png",
+    "mimeType": "image/png",
+    # 1x1 transparent PNG
+    "buffer": bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+    ),
+}

@@ -1,0 +1,320 @@
+{
+  "$defs": {
+    "Circle": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "name"
+      ],
+      "title": "Circle",
+      "type": "object"
+    },
+    "DesignStatus": {
+      "enum": [
+        "draft",
+        "approved",
+        "imported"
+      ],
+      "title": "DesignStatus",
+      "type": "string"
+    },
+    "Division": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "circle_code": {
+          "title": "Circle Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "circle_code"
+      ],
+      "title": "Division",
+      "type": "object"
+    },
+    "Feeder": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "substation_code": {
+          "title": "Substation Code",
+          "type": "string"
+        },
+        "voltage_kv": {
+          "default": 11.0,
+          "title": "Voltage Kv",
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/$defs/NetworkMode",
+          "default": "geo"
+        },
+        "status": {
+          "$ref": "#/$defs/DesignStatus",
+          "default": "draft"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "substation_code"
+      ],
+      "title": "Feeder",
+      "type": "object"
+    },
+    "NetworkMode": {
+      "enum": [
+        "geo",
+        "schematic"
+      ],
+      "title": "NetworkMode",
+      "type": "string"
+    },
+    "SubDivision": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "division_code": {
+          "title": "Division Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "division_code"
+      ],
+      "title": "SubDivision",
+      "type": "object"
+    },
+    "Substation": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "sub_division_code": {
+          "title": "Sub Division Code",
+          "type": "string"
+        },
+        "voltage_primary_kv": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voltage Primary Kv"
+        },
+        "voltage_secondary_kv": {
+          "default": 11.0,
+          "title": "Voltage Secondary Kv",
+          "type": "number"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location"
+        },
+        "source_equipment_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Equipment Ids",
+          "type": "array"
+        },
+        "capacity_mva": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capacity Mva"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "sub_division_code"
+      ],
+      "title": "Substation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A complete hierarchy snapshot, as stored in a .nahb file.",
+  "properties": {
+    "circles": {
+      "items": {
+        "$ref": "#/$defs/Circle"
+      },
+      "title": "Circles",
+      "type": "array"
+    },
+    "divisions": {
+      "items": {
+        "$ref": "#/$defs/Division"
+      },
+      "title": "Divisions",
+      "type": "array"
+    },
+    "sub_divisions": {
+      "items": {
+        "$ref": "#/$defs/SubDivision"
+      },
+      "title": "Sub Divisions",
+      "type": "array"
+    },
+    "substations": {
+      "items": {
+        "$ref": "#/$defs/Substation"
+      },
+      "title": "Substations",
+      "type": "array"
+    },
+    "feeders": {
+      "items": {
+        "$ref": "#/$defs/Feeder"
+      },
+      "title": "Feeders",
+      "type": "array"
+    }
+  },
+  "title": "Hierarchy",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.2.0/hierarchy.schema.json"
+}

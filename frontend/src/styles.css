@@ -1,0 +1,36 @@
+:root {
+  --brand: #1a8754;
+  --line: #e6e8eb;
+  --muted: #6b7480;
+  --text: #1f2a37;
+  --danger: #e03131;
+  --surface-2: #f3f5f7;
+  --brand-soft: #f1f9f4;
+  --brand-line: #cfe5d8;
+  --brand-ink: #1d6f48;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: #1f2a37;
+  background: #fff;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* App-wide tooltip (core/tooltips.ts): a dark card with an arrow, shown for every element with a title. */
+.app-tip { position: fixed; z-index: 10000; display: none; max-width: 280px; padding: 7px 10px; border-radius: 8px;
+  background: #1f2a37; color: #fff; font: 500 12px/1.35 inherit; font-family: inherit; letter-spacing: .01em;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .25), 0 1px 3px rgba(15, 23, 42, .2); pointer-events: none;
+  opacity: 0; transform: translateY(-3px) scale(.98); transition: opacity .12s ease, transform .12s ease; }
+.app-tip.above { transform: translateY(3px) scale(.98); }
+.app-tip.on { opacity: 1; transform: none; }
+.app-tip::before { content: ''; position: absolute; left: calc(var(--arrow-x, 50%) - 5px); top: -5px; width: 10px; height: 10px;
+  background: #1f2a37; transform: rotate(45deg); border-radius: 2px; }
+.app-tip.above::before { top: auto; bottom: -5px; }
+.app-tip-head { display: block; }
+.app-tip-sub { display: block; margin-top: 2px; font-weight: 400; color: rgba(255, 255, 255, .72); }
+.app-tip.side { transform: translateX(-3px) scale(.98); }
+.app-tip.side.on { transform: none; }
+.app-tip.side::before { left: auto; right: -5px; top: calc(var(--arrow-y, 50%) - 5px); }

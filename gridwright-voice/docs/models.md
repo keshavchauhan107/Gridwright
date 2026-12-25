@@ -1,0 +1,157 @@
+# Models
+
+Which models Gridwright Voice runs, how to get them, and how they performed on this machine. The binding choice is the
+design's section 8 (`../../docs/voice-control.md`).
+
+## 1. The choice
+
+| Role | Model | Why |
+|---|---|---|
+| Speech-to-text | **Whisper via faster-whisper (CTranslate2)**. `GRIDWRIGHT_VOICE_MODEL=auto` → `large-v3-turbo` float16 on CUDA, `small` int8 on CPU | Multilingual (English, Hindi, Hinglish in one model), robust to accents, takes a vocabulary prompt; CTranslate2 int8 is the fastest mature CPU runtime with Windows wheels. MIT. |
+| Speech detection | **Silero VAD v6** (ONNX, bundled with faster-whisper, run by onnxruntime); energy detector as fallback | Ends utterances on pauses, ignores most noise; ~0.1 ms per 32 ms frame; no download. MIT. |
+| Text-to-speech (V3) | **Kokoro-82M** (`kokoro-onnx`, `tts` extra) | Apache 2.0, real time on a CPU; one short sentence per reply. Not used yet. |
+
+No language model runs here: understanding is the main app's job (catalogue first, then its agents).
+
+## 2. Whisper sizes
+
+| Model | Parameters | Download (CTranslate2) | Languages | Notes |
+|---|---|---|---|---|
+| `tiny` | 39 M | 78 MB (measured) | multilingual | Fastest; weakest on names and accents |
+| `base` | 74 M | 148 MB (measured) | multilingual | |
+| `small` | 244 M | 486 MB (measured) | multilingual | **CPU default** (`auto`) |
+| `medium` | 769 M | ~1.5 GB | multilingual | Allowed; too slow for commands on a laptop CPU |
+| `large-v3` | 1550 M | ~3.1 GB | multilingual | GPU only in practice |
+| `large-v3-turbo` | 809 M | ~1.6 GB | multilingual | **CUDA default** (`auto`): large-v3's encoder with 4 decoder layers, near large-v3 accuracy at several times the speed |
+| `distil-large-v3` | 756 M | ~1.5 GB | **English only** | Allowed by the design; do not use with `GRIDWRIGHT_VOICE_LANGUAGE=hi` or `auto` |
+
+`.en` variants (`tiny.en`, `base.en`, `small.en`) are English-only and not used: Hindi is a requirement.
+
+## 3. CPU and CUDA
+
+| | CPU | CUDA |
+|---|---|---|
+| `compute_type` (`auto`) | `int8` | `float16` |
+| Default model (`auto`) | `small` | `large-v3-turbo` |
+| Threads | `GRIDWRIGHT_VOICE_CPU_THREADS` (0 = up to 8; CTranslate2's own default of 4 was ~30 % slower here) | n/a |
+| Needs | nothing beyond the `stt` extra | an NVIDIA GPU with CUDA 12 and cuDNN 9 libraries on the path (CTranslate2 4.x) |
+| On this machine | the tested path | **not available** (no NVIDIA GPU) |
+
+Whisper always encodes a 30 s window, so one call costs about the same for a 1 s command as for a 10 s sentence;
+latency is set by the model and the hardware, not by the utterance.
+
+## 4. Getting models
+
+```
+uv run gridwright-voice models pull small        # into GRIDWRIGHT_VOICE_MODELS_DIR (default ~/.cache/gridvoice-models)
+uv run gridwright-voice models list              # what auto picks here, what is downloaded
+uv run gridwright-voice check                    # loads it and runs a test transcription
+```
+
+Downloads come from Hugging Face (`Systran/faster-whisper-*`, `mobiuslabsgmbh/faster-whisper-large-v3-turbo`) with
+telemetry off. The "unauthenticated requests" warning is harmless (no token is needed). With `GRIDWRIGHT_VOICE_PRELOAD=true`
+a missing model is downloaded at startup.
+
+Loading looks in `GRIDWRIGHT_VOICE_MODELS_DIR` first (`local_files_only`): a model that is there, with `model.bin`,
+`config.json` and `tokenizer.json`, loads without any request to huggingface.co, and the `model_loaded` log line says
+`source=cache` (`download` when it was fetched just now, `path` for a model directory given in `GRIDWRIGHT_VOICE_MODEL`).
+Before this, every start asked the hub for the current revision even with the files on disk, and an offline machine
+waited for that request to fail. A snapshot missing one of the three files (an interrupted download) counts as
+missing and is completed. `gridwright-voice models pull` always asks the hub, so it refreshes or completes a model; `check`
+prints whether the files were found locally before it loads them. Offline machines: copy the models folder, or set
+`GRIDWRIGHT_VOICE_MODEL` to the path of a CTranslate2 model directory.
+
+## 5. Decoding settings, and why
+
+| Setting | Value | Why |
+|---|---|---|
+| Temperature | 0, no fallback | The fallback re-decodes low-confidence audio up to 3 more times: one command went from 2.2 s to 4.5 s. Confidence goes to the main app as `avg_logprob` and `no_speech_prob` instead. |
+| Beam | 1 (`GRIDWRIGHT_VOICE_BEAM_SIZE`) for finals; always 1 for partials | Commands are short; beam search costs time for little gain here |
+| `condition_on_previous_text` | off | Each utterance is a separate command; carrying text over makes Whisper repeat the last one |
+| Whisper's own VAD | off | The stream is already cut by Silero |
+| `initial_prompt`, `hotwords` | from the client's `start` (or the upload form) | The vocabulary bias; see the measurements below |
+
+## 6. Measurements (2026-12-20)
+
+Setup: Intel Core i5-1235U (10 cores, 12 threads), Windows 11, no GPU, on AC power, Balanced plan. CTranslate2
+4.9.4, int8, 8 threads. Speech: 10 commands synthesised with Windows SAPI ("Microsoft David Desktop", US English),
+16 kHz mono, 1.5–3.1 s each (`tools/make_samples.ps1`). Vocabulary bias: `tools/vocabulary.py`, the catalogue's
+vocabulary plus "Ashbrook" and one generic sentence, deliberately without the test sentences. "20%" counts as
+"twenty percent" (the main app's normaliser has to map it).
+
+### Accuracy, file transcription (`gridwright-voice bench`)
+
+| Model | Without bias | With bias |
+|---|---|---|
+| `small` | 8/10 | **10/10** |
+| `base` | 7/10 | **10/10** |
+| `tiny` | 7/10 | **10/10** |
+
+Errors without the bias: every model wrote "buzz bar" (or "buzzbar") for "busbar"; `base` heard "begwantper" and
+`tiny` "Big One for" for "Ashbrook"; `small` and `tiny` heard "at a" for "add a". With the bias all of these were
+right in file mode.
+
+### Streaming, end to end (`gridwright-voice serve` + `tools/smoke_stream.py`)
+
+Real-time 40 ms PCM frames over `WS /v1/stream`, Silero VAD, defaults (`silence_ms` 500, `partial_interval_ms`
+600), with the bias. "Speech end → final" is from the end of speech in the clip to the arrival of the final, i.e.
+what the user waits after they stop talking.
+
+| Model | Correct | Speech end → final, median (min–max) | Service `latency_ms`, median | Partials |
+|---|---|---|---|---|
+| `small` (CPU default) | 9/10 (`add a` → "At a") | **2960 ms** (2849–3052) | 2334 ms | none: the engine (~2.3 s) is slower than the 600 ms interval, so they are skipped |
+| `base` | 10/10 | **1328 ms** (1264–1429) | 722 ms | none (~0.69 s per call > 600 ms) |
+| `tiny` | 10/10 | **999 ms** (929–1173) | 382 ms | 1–3 per command, e.g. "What if load?" → "What if load grows by" → "What if load grows by 20%" |
+
+Silero cut every clip into exactly one utterance (one `final` per clip, none split or lost). The events of a real
+engine with Silero are validated against the contract in `tests/test_real_model.py`. The ~600 ms between the service's `latency_ms` and what the user waits is the 500 ms of silence that ends
+an utterance plus up to one 40 ms frame and the VAD's 32 ms frames.
+
+### Inference time per call
+
+| Model | Quiet machine | Same machine under load (OneDrive sync, other jobs, thermal throttling) |
+|---|---|---|
+| `tiny` | 0.34–0.40 s | 0.5–2.0 s |
+| `base` | 0.69–0.75 s | 1.0–7.0 s |
+| `small` | 2.2–2.4 s | 3.6–9.7 s |
+
+The machine is shared, so separate runs of the same model differed by up to 3x; compare only numbers taken
+back to back. Threads for `small` (quiet): 4 → 3.2 s, 6 → 3.2 s, 8 → 2.3 s, 10 → 2.7 s, 12 → 2.3 s (noisy; 8 is
+the default). The first call after loading is slower (allocations), which is why the service warms up at startup.
+Loading takes 2–4 s for each of the three models.
+
+Cost of the vocabulary bias (`tools/ab_bias.py`, the two arms interleaved in one process): `tiny` 392 → 416 ms,
+`base` 1045 → 1198 ms, `small` 3581 → 3755 ms (medians, during a busy period); about 0–15 % more.
+
+### What this means
+
+- The vocabulary bias from the main app matters more than the model size: without it every model mangles "busbar";
+  with it even `tiny` got all ten right. The main app must always send `prompt` and `hotwords`.
+- `small` on this CPU makes the user wait ~3 s after each command, and live partials are off. `base` was as accurate
+  on these commands and answers in ~1.3 s. **Recommendation:** keep `auto` (`small`) as the design says for
+  accuracy on real voices, but set `GRIDWRIGHT_VOICE_MODEL=base` on this laptop if the wait feels long, and re-check with
+  real speakers before changing the default. On a GPU, `auto` → `large-v3-turbo` should answer in well under a
+  second (not measured: no GPU here).
+- Synthetic speech is clean, unaccented and noise-free. Real microphones, Indian English, Hindi and Hinglish will be
+  harder; an evaluation set with real speakers (V3 in the roadmap) is the honest next measurement. Hindi was not
+  measured (this machine's SAPI has only an English voice).
+
+## 7. Measuring
+
+From `gridwright-voice/` with the venv (see the README):
+
+```
+powershell -ExecutionPolicy Bypass -File tools/make_samples.ps1         # var/samples/*.wav
+uv run gridwright-voice bench var/samples/*.wav --runs 3 --model small --hotwords "busbar,feeder,..." --prompt "..."
+uv run python tools/ab_bias.py small var/samples/switch_to_schematic.wav var/samples/confirm.wav
+GRIDWRIGHT_VOICE_MODEL=small uv run gridwright-voice serve        # in another terminal
+uv run python tools/smoke_stream.py ws://127.0.0.1:8096/v1/stream var/samples/*.wav
+GRIDWRIGHT_VOICE_TEST_REAL=1 GRIDWRIGHT_VOICE_TEST_MODEL=small uv run pytest -q tests/test_real_model.py
+```
+
+## Change history
+
+| Date | Change |
+|---|---|
+| 2026-12-20 | First version with the V1 measurements (`tiny`, `base`, `small` on CPU; `large-v3-turbo` not downloaded: no GPU) |
+| 2026-12-20 | Review fix (F10): a cached model loads with no request to Hugging Face (`local_files_only` first, download only when missing or incomplete); `models pull` still asks the hub; `check` reports where the files were found |

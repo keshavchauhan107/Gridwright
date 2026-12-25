@@ -1,0 +1,180 @@
+# Symbol catalogue for hand-drawn single-line diagrams (docs/sld-sketch-import.md, step 1).
+#
+# Each symbol says what a drawn shape means electrically: the IEC CIM class, how the platform models it, how
+# many terminals it has and which attributes a planner must supply before the network can be approved.
+# Synonyms are the words planners write next to the shape ("VCB", "DT", "NOP"); the recogniser uses them.
+#
+#   platform:  breaker | switch | fuse | recloser | sectionalizer | transformer | cable | overhead_line |
+#              spot_load | shunt_capacitor   -> a platform DeviceType
+#              source    -> the feeder head (Source + head node)
+#              bus       -> a node (busbar); every wire touching it joins one ConnectivityNode
+#              rmu       -> a bus with one load-break switch per way (ring-in, ring-out, tee)
+#              generator -> a spot load carrying a DER attribute (no generator DeviceType yet)
+#              none      -> recognised but not part of the electrical model (earthing, meters, CTs, arresters);
+#                           with 2 terminals it sits in the line and passes it through (both sides one node)
+#   terminals: 1 or 2, or "many" (bus, RMU: one connection point per wire that touches it)
+#   required:  attributes that must be read, entered or accepted before approval (rule SKETCH-003)
+
+version: "2026.10.2"
+
+symbols:
+  source:
+    label: Grid / source
+    cim_class: EnergySource
+    platform: source
+    terminals: 1
+    required: [kv]
+    synonyms: [GRID, SOURCE, "S/S", SUBSTATION, "66/11", "33/11", INCOMER, "11KV BUS"]
+    description: Upstream supply - a circle with a sine wave, a substation box or an arrow labelled with the grid name.
+  busbar:
+    label: Busbar
+    cim_class: BusbarSection
+    platform: bus
+    terminals: many
+    required: []
+    synonyms: [BUS, BUSBAR, "B/B", HT BUS]
+    description: A long thick straight line that several wires join; box only the line itself, as a thin strip.
+  breaker:
+    label: Circuit breaker
+    cim_class: Breaker
+    platform: breaker
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [CB, VCB, OCB, ACB, BREAKER, "C.B.", "SF-6 CB", SF6, "33KV VCB"]
+    description: A small square (filled or open) in the line, often labelled CB or VCB.
+  disconnector:
+    label: Disconnector / isolator
+    cim_class: Disconnector
+    platform: switch
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [ISOLATOR, ISO, DISCONNECTOR, "AB SWITCH", GOS, DS, "L & E SWITCH"]
+    description: A short slanted blade between two contacts, no arc chute; operated off load.
+  load_break_switch:
+    label: Load-break switch
+    cim_class: LoadBreakSwitch
+    platform: switch
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [SWITCH, LBS, SW, "N/O", NOP, "N/C", TIE]
+    description: A slanted blade with a small circle or bar; NO / NOP marks a normally-open point.
+  fuse:
+    label: Fuse
+    cim_class: Fuse
+    platform: fuse
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [FUSE, DO, "D/O", "DO FUSE", HRC, FU]
+    description: A small rectangle with a line through it.
+  recloser:
+    label: Recloser
+    cim_class: Recloser
+    platform: recloser
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [RECLOSER, ACR, REC]
+    description: A breaker square marked R or ACR.
+  sectionaliser:
+    label: Sectionaliser
+    cim_class: Sectionaliser
+    platform: sectionalizer
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [SECTIONALISER, SECTIONALIZER, SEC]
+    description: A switch marked S or SEC.
+  transformer:
+    label: Distribution transformer
+    cim_class: PowerTransformer
+    platform: transformer
+    terminals: 2
+    required: [equipment_id]
+    synonyms: [DT, TR, TRF, XMER, TRANSFORMER, KVA, DTR, "T/F", MVA, "S/STN T/F"]
+    description: Two overlapping or touching circles (or a circle with a winding sign), usually labelled with kVA or MVA and a ratio such as 132/33 kV.
+  cable:
+    label: Underground cable
+    cim_class: ACLineSegment
+    platform: cable
+    terminals: 2
+    required: [equipment_id, length_m]
+    synonyms: [CABLE, UG, XLPE, "SQ MM", "SQMM", "MM2", "3C"]
+    description: A labelled line marked UG, XLPE or with a cross-section (e.g. 300 sq mm) and a length.
+  overhead_line:
+    label: Overhead line
+    cim_class: ACLineSegment
+    platform: overhead_line
+    terminals: 2
+    required: [equipment_id, length_m]
+    synonyms: [OH, OHL, LINE, DOG, RABBIT, WEASEL, ABC, HTABC]
+    description: A labelled line marked OH, a conductor name (DOG, RABBIT) or poles; carries a length.
+  load:
+    label: Load / consumer
+    cim_class: EnergyConsumer
+    platform: spot_load
+    terminals: 1
+    required: [kva]
+    synonyms: [LOAD, CONSUMER, HT CONSUMER, KW, KVA]
+    description: An arrow pointing away from the line, or a box labelled with a consumer and kW/kVA.
+  capacitor:
+    label: Capacitor bank
+    cim_class: LinearShuntCompensator
+    platform: shunt_capacitor
+    terminals: 1
+    required: [equipment_id]
+    synonyms: [CAP, CAPACITOR, KVAR]
+    description: Two parallel plates connected to the line, labelled kVAr.
+  generator:
+    label: Generator / DER
+    cim_class: SynchronousMachine
+    platform: generator
+    terminals: 1
+    required: [kva]
+    synonyms: [GEN, DG, "G", SOLAR, PV, DER]
+    description: A circle with G or a sine wave (generator), or a PV panel.
+  rmu:
+    label: Ring main unit
+    cim_class: LoadBreakSwitch
+    platform: rmu
+    terminals: many
+    required: [equipment_id]
+    synonyms: [RMU, CSS, "3 WAY", "4 WAY", RING MAIN UNIT]
+    description: A rectangle labelled RMU or CSS with several cables leaving it.
+  earth:
+    label: Earthing
+    cim_class: Ground
+    platform: none
+    terminals: 1
+    required: []
+    synonyms: [EARTH, GROUND, "E"]
+    description: Three shrinking horizontal lines; not part of the network model.
+  meter:
+    label: Meter
+    cim_class: Meter
+    platform: none
+    terminals: 1
+    required: []
+    synonyms: [METER, "M", ENERGY METER]
+    description: A circle labelled M hanging off the line; metering, not part of the network model.
+  current_transformer:
+    label: Current transformer (CT)
+    cim_class: CurrentTransformer
+    platform: none
+    terminals: 2
+    required: []
+    synonyms: [CT, CTS, "LINE CT", "T/F CTS", CTR]
+    description: A small coil, loop or pair of bumps drawn on the line itself, often with a ratio such as 300-150/5A. The line passes through it, so both sides are one node.
+  surge_arrester:
+    label: Lightning / surge arrester
+    cim_class: SurgeArrester
+    platform: none
+    terminals: 1
+    required: []
+    synonyms: [LA, "L.A.", ARRESTER, LIGHTNING ARRESTER, SA]
+    description: A small rectangle on a side branch from the line to earth, labelled LA; not part of the network model.
+  voltage_transformer:
+    label: Voltage transformer (PT / CVT)
+    cim_class: PotentialTransformer
+    platform: none
+    terminals: 1
+    required: []
+    synonyms: [PT, VT, CVT, "P.T."]
+    description: A capacitor stack or small winding on a side branch to earth, labelled PT, VT or CVT; not part of the network model.

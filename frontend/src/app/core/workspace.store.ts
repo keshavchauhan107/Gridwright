@@ -1,0 +1,868 @@
+import { Injectable,
+  Injector, computed, inject, signal } from '@angular/core';
+import { Subject, firstValueFrom } from 'rxjs';
+
+import { ApiService } from './api.service';
+import { FeatureCollection, Finding, Meta, StudyOverlay, StudyTable, TreeNode, UiAction, UiPanel, View } from './models';
+import { TOOLS, ToolDef } from './symbols';
+
+export type MapCommand =
+  | { kind: 'fit'; bbox: [number, number, number, number] }
+  | { kind: 'fly'; lonlat: [number, number]; zoom?: number }
+  | { kind: 'highlight'; ids: string[]; severity?: 'error' | 'warning' | 'info' }
+  /** One zoom step in (+1) or out (-1), or an absolute level (map zoom; a percentage in the Schematic view). */
+  | { kind: 'zoom'; step?: 1 | -1; level?: number }
+  /** Drop the selection and highlights on the map and in the single-line diagram. */
+  | { kind: 'clear_selection' };
+
+/** The map camera as the map view reports it (for the screen context). */
+export interface MapViewport {
+  center: [number, number];
+  zoom: number;
+  bbox: [number, number, number, number];
+}
+
+/** UI actions that only change what is shown: applying them does not refresh the feeder data or the diagram. */
+const VIEW_ONLY_ACTIONS = new Set<UiAction['type']>(['set_view', 'zoom', 'open_panel', 'close_panel', 'clear_selection', 'clear_route']);
+
+export interface Toast {
+  text: string;
+  tone: 'info' | 'error' | 'success';
+}
+
+/** Application state shared by the toolbar, the map and the chat (signals). */
+/** Tabs of the left drawer: the network hierarchy, the SLD editor's symbol library, and properties. */
+export type DrawerTab = 'hierarchy' | 'library' | 'properties';
+
+@Injectable({ providedIn: 'root' })
+export class WorkspaceStore {
+  private readonly api = inject(ApiService);
+
+  readonly meta = signal<Meta | null>(null);
+  readonly tree = signal<TreeNode[]>([]);
+  readonly view = signal<View>('geo');
+  readonly activeFeeder = signal<string | null>(null);
+  readonly activeGeojson = signal<FeatureCollection | null>(null);
+  readonly overview = signal<FeatureCollection | null>(null);
+  /**
+   * What each view draws, configured in the Network hierarchy panel: feeders ticked for the map and for the
+   * single-line diagram. A feeder can only be ticked for a view that can draw it (``canShow``).
+   */
+  readonly mapSelection = signal<Set<string>>(new Set());
+  readonly sldSelection = signal<Set<string>>(new Set());
+  readonly selection = computed(() => (this.view() === 'geo' ? this.mapSelection() : this.sldSelection()));
+  /** Devices and sections of the other ticked map feeders (the active one is ``activeGeojson``). */
+  readonly mapDetails = signal<FeatureCollection | null>(null);
+  readonly chatCollapsed = signal(readFlag(CHAT_KEY));
+  /** The left drawer (Network hierarchy | Properties), collapsed to an edge tab like the chat. */
+  readonly drawerCollapsed = signal(readFlag(DRAWER_KEY));
+  /** The search box (top left of the map/schematic) is open: the left edge chips move down to stay clear of it. */
+  readonly searchOpen = signal(false);
+  readonly drawerTab = signal<DrawerTab>('hierarchy');
+  /** The SLD editor's injector while the Schematic view shows one: the drawer renders the editor's library and
+   *  properties panels with it (they read the editor's store and context). */
+  readonly sldEditorInjector = signal<Injector | null>(null);
+  /** Something is selected in the SLD editor (the drawer shows a hint otherwise). */
+  readonly sldHasSelection = signal(false);
+  /** Properties tab shows the full device sheet (type swap, loads, remove) instead of the editor's panel. */
+  readonly fullDeviceSheet = signal(false);
+  /** The map's network toolbar (bottom centre), opened from its "Tools" chip. */
+  readonly mapToolbarOpen = signal(readFlag(MAP_TOOLBAR_KEY));
+  /** Map toolbar: Pan mode (clicks select nothing) and Place mode (the Library in the drawer picks the tool). */
+  readonly mapPan = signal(false);
+  readonly mapPlacing = signal(false);
+  /** The SLD editor's Place tool is on (its library is in use). */
+  readonly sldPlacing = signal(false);
+  /** The strip of open single-line diagrams (left "SLDs" chip) is shown. */
+  readonly sldStripOpen = signal(false);
+  /** A substation without a position waits for a click on the map (the assistant could not locate it). */
+  readonly placingSubstation = signal<{ code: string; name: string } | null>(null);
+  /** The bottom toolbar (map and SLD) folded into a "Tools" chip. */
+  readonly toolbarCollapsed = signal(readFlag(TOOLBAR_KEY));
+  /** Something is being placed (map Place / a map tool, or the SLD editor's Place): the Library chip and tab show. */
+  readonly placingNow = computed(() => (this.view() === 'geo' ? this.mapPlacing() || !!this.activeTool() : this.sldPlacing()));
+  /** Something is selected (a map device, or anything in the SLD): the Properties chip and tab show. */
+  readonly selectingNow = computed(() => (this.view() === 'geo' ? !!this.selected() : this.sldHasSelection() || !!this.selected()));
+  /** Drawer width in px, stretched by dragging its right edge (min 280, max 60 % of the window). */
+  readonly drawerWidth = signal(readNumber(DRAWER_WIDTH_KEY, 340));
+  readonly findings = signal<Finding[]>([]);
+  /** The findings panel is folded to its title bar. */
+  readonly findingsMinimised = signal(false);
+  /** What is selected in the single-line diagram, as network refs (`type` + `id`), for the screen context. */
+  readonly sldSelected = signal<{ type: string; id: string }[]>([]);
+  /** The last Gridwright Study whose overlay was drawn (kept after the overlay is cleared). */
+  readonly lastStudyId = signal<string | null>(null);
+  /** Bumped when the map stops moving (the screen context's map camera changed). */
+  readonly mapMoves = signal(0);
+  /** Reads the map camera; set by the map view while its MapLibre map exists. */
+  mapViewport: (() => MapViewport | null) | null = null;
+  /** Gridwright Study overlay drawn over the active feeder, and the overlays its study offers. */
+  readonly studyOverlay = signal<StudyOverlay | null>(null);
+  readonly studyOverlayNames = signal<string[]>([]);
+  readonly studyLevels = signal<number[]>([]);
+  /** The study's main table (shown in the legend; a row flies to its element). */
+  readonly studyTable = signal<StudyTable | null>(null);
+  readonly route = signal<[number, number][] | null>(null);
+  readonly activeTool = signal<ToolDef | null>(null);
+  readonly toast = signal<Toast | null>(null);
+  readonly equipmentChoice = signal<Record<string, string>>(readChoices());
+  readonly loading = signal(false);
+  readonly overviewLoading = signal(false);
+  /** Hand-drawn SLD being reviewed (sketch job id); the review panel covers the map while set. */
+  readonly sketchJob = signal<string | null>(null);
+  readonly sketchUploadOpen = signal(false);
+  /** Sketch job to build without review once read ("Build automatically" on upload). */
+  readonly sketchAutoBuild = signal<string | null>(null);
+  /** Device whose properties panel is open (type + id on the active feeder). */
+  readonly selected = signal<{ type: string; id: string } | null>(null);
+  /** What the SLD view reports for the footer: the feeder being edited and its save state (null outside it). */
+  readonly sldStatus = signal<{ feeder: string | null; state: 'saved' | 'pending' | 'saving' | 'error'; label: string } | null>(null);
+  /**
+   * In the Schematic view the SLD inspector shows the selected device's equipment properties; the full
+   * properties sheet (loads, attributes, type, removal) opens on request ("All properties…").
+   */
+  /** Bumped when the active feeder's network changed: the single-line diagram (Schematic view) reloads. */
+  readonly sldVersion = signal(0);
+  /**
+   * Bumped whenever the active feeder's network changed (commands, undo, a diagram save that changed the
+   * network): what shows network data (the properties panels) reloads. Unlike `sldVersion` it does not
+   * redraw the single-line diagram.
+   */
+  readonly networkVersion = signal(0);
+  readonly mapCommands = new Subject<MapCommand>();
+  /** Feeder to bring into view on the SLD canvas (several diagrams can share it). */
+  readonly sldFocus = new Subject<string>();
+
+  readonly feeders = computed(() => flatten(this.tree()).filter((n) => n.level === 'feeder'));
+  readonly substations = computed(() => flatten(this.tree()).filter((n) => n.level === 'substation'));
+  readonly visibleLayerCount = computed(() => this.selection().size);
+  readonly activeFeederNode = computed(() => this.feeders().find((f) => f.code === this.activeFeeder()) ?? null);
+
+  async init(): Promise<void> {
+    try {
+      this.meta.set(await firstValueFrom(this.api.meta()));
+    } catch {
+      this.notify('Cannot reach the Gridwright API. Is the backend running?', 'error');
+    }
+    await this.refreshTree();
+  }
+
+  async refreshTree(): Promise<void> {
+    this.geojsonCache.clear();
+    try {
+      this.tree.set(await firstValueFrom(this.api.tree()));
+      this.restoreSelection();
+      void this.syncMapDetails();
+      await this.loadOverview();
+    } catch {
+      /* reported by init */
+    }
+  }
+
+  /** Thin network lines of every georeferenced feeder (context layer). */
+  async loadOverview(): Promise<void> {
+    this.overviewLoading.set(true);
+    try {
+      this.overview.set(await firstValueFrom(this.api.overview()));
+    } catch {
+      this.overview.set(null);
+    } finally {
+      this.overviewLoading.set(false);
+    }
+  }
+
+  /**
+   * Show one feeder. The map (EPSG:4326) and the single-line diagram (SLD-GRID) are different documents in
+   * different coordinate systems: the map view loads the feeder's GeoJSON, the Schematic view draws its SLD
+   * document (SldViewComponent loads it when the active feeder or ``sldVersion`` changes).
+   */
+  /** A feeder just created (e.g. from an imported drawing): refresh the hierarchy, tick only it for the SLD view
+   *  (every other SLD feeder unticked) and open its single-line diagram. */
+  async openOnlyOnSld(code: string): Promise<void> {
+    await this.refreshTree();
+    this.sldSelection.set(new Set([code]));
+    this.saveSelection();
+    await this.focusFeeder(code, 'schematic', true, true);
+  }
+
+  /** Rename a feeder (its code stays); the hierarchy reloads. */
+  async renameFeeder(code: string, name: string): Promise<boolean> {
+    const clean = name.trim();
+    if (!clean) return false;
+    try {
+      await firstValueFrom(this.api.renameFeeder(code, clean));
+      await this.refreshTree();
+      this.notify(`Feeder renamed to ${clean}`, 'success');
+      return true;
+    } catch (err: any) {
+      this.notify(err?.error?.detail ?? 'The feeder could not be renamed', 'error');
+      return false;
+    }
+  }
+
+  async focusFeeder(code: string, view?: View, fit = true, fresh = false): Promise<void> {
+    const target = this.viewFor(code, view ?? this.view(), !!view);
+    this.view.set(target);
+    this.addToSelection(target, code);
+    if (this.activeFeeder() !== code) this.selected.set(null);
+    if (target === 'schematic') {
+      this.activeGeojson.set(null);
+      this.activeFeeder.set(code);
+      if (fresh) this.sldVersion.update((v) => v + 1);
+      if (fit) this.sldFocus.next(code);
+      return;
+    }
+    void this.syncMapDetails(code);
+    if (this.activeFeeder() !== code || this.activeGeojson()?.properties['view'] !== target) this.activeGeojson.set(null);
+    this.activeFeeder.set(code);
+    const key = `${code}|${target}`;
+    if (fresh) this.geojsonCache.delete(key);
+    const request = ++this.focusRequest;
+    this.loading.set(true);
+    try {
+      const fc = this.geojsonCache.get(key) ?? (await firstValueFrom(this.api.geojson(code, target)));
+      this.remember(key, fc);
+      if (request !== this.focusRequest) return; // a later click or view switch won
+      this.activeGeojson.set(fc);
+      if (fit && fc.bbox) this.mapCommands.next({ kind: 'fit', bbox: fc.bbox });
+      if (!fc.bbox && target === 'geo') this.notify(`${code} has no map coordinates; showing schematic`, 'info');
+      else if (!fc.bbox) this.notify(`${code} has no sections to draw yet`, 'info');
+    } catch {
+      if (request === this.focusRequest) this.notify(`Could not load feeder ${code}`, 'error');
+    } finally {
+      if (request === this.focusRequest) this.loading.set(false);
+    }
+  }
+
+  /**
+   * Switch Map / Schematic. The active feeder stays active when the new view can draw it; otherwise
+   * ``fallbackFeeder`` (e.g. the one in view) is shown, else just the feeders ticked for that view.
+   */
+  async setView(view: View, fallbackFeeder?: string | null): Promise<void> {
+    this.view.set(view);
+    const active = this.activeFeeder();
+    if (active && !this.canShow(active, view)) this.clearActive();
+    const code = this.activeFeeder() ?? fallbackFeeder ?? null;
+    if (code && this.canShow(code, view)) await this.focusFeeder(code, view);
+    else if (view === 'schematic' && !this.sldSelection().size) this.notify('Tick feeders in the Network hierarchy to draw their single-line diagrams', 'info');
+    else if (view === 'geo') void this.syncMapDetails();
+  }
+
+  // ------------------------------------------------------------------ what each view draws
+  /** Whether a view can draw a feeder: the map needs coordinates, an SLD needs a network (backend ``feeder_views``). */
+  canShow(code: string, view: View): boolean {
+    const f = this.feeders().find((n) => n.code === code);
+    if (!f) return true; // just created, the tree is not refreshed yet
+    return view === 'geo' ? (f.has_map ?? f.mode !== 'schematic') : (f.has_sld ?? true);
+  }
+
+  /** Tick or untick feeders for a view; feeders the view cannot draw are skipped. Returns the codes changed. */
+  setSelected(view: View, codes: string[], on: boolean): string[] {
+    const target = view === 'geo' ? this.mapSelection : this.sldSelection;
+    const next = new Set(target());
+    const changed = codes.filter((c) => this.canShow(c, view) && next.has(c) !== on);
+    for (const c of changed) {
+      if (on) next.add(c);
+      else next.delete(c);
+    }
+    if (!changed.length) return changed;
+    target.set(next);
+    this.saveSelection();
+    const active = this.activeFeeder();
+    if (!on && view === this.view() && active && changed.includes(active)) this.clearActive();
+    if (view === 'geo') void this.syncMapDetails();
+    return changed;
+  }
+
+  toggleFeeder(code: string): void {
+    this.setSelected(this.view(), [code], !this.selection().has(code));
+  }
+
+  /** Zoom the map to feeders (their overview lines). */
+  fitFeeders(codes: string[]): void {
+    const wanted = new Set(codes);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const f of this.overview()?.features ?? []) {
+      if (!wanted.has(f.properties['feeder'])) continue;
+      const points = (f.geometry.type === 'Point' ? [f.geometry.coordinates] : f.geometry.coordinates) as number[][];
+      for (const [x, y] of points) {
+        xs.push(x);
+        ys.push(y);
+      }
+    }
+    if (xs.length) this.mapCommands.next({ kind: 'fit', bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+  }
+
+  private addToSelection(view: View, code: string): void {
+    const target = view === 'geo' ? this.mapSelection : this.sldSelection;
+    if (target().has(code)) return;
+    target.set(new Set([...target(), code]));
+    this.saveSelection();
+  }
+
+  /** The view to show a feeder in: the wanted one if it can draw the feeder, else the other (with a note). */
+  private viewFor(code: string, wanted: View, explicit: boolean): View {
+    if (this.canShow(code, wanted)) return wanted;
+    const other: View = wanted === 'geo' ? 'schematic' : 'geo';
+    if (!this.canShow(code, other)) return wanted;
+    if (explicit || wanted === 'geo') {
+      const name = this.feeders().find((f) => f.code === code)?.name ?? code;
+      this.notify(wanted === 'geo' ? `${name} has no map coordinates; showing its SLD` : `${name} has no network to draw yet; showing the map`, 'info');
+    }
+    return other;
+  }
+
+  private clearActive(): void {
+    this.activeFeeder.set(null);
+    this.activeGeojson.set(null);
+    this.selected.set(null);
+  }
+
+  /** Load the devices of the ticked map feeders (all but the active one), unless too many are ticked. */
+  async syncMapDetails(active: string | null = this.activeFeeder()): Promise<void> {
+    const codes = [...this.mapSelection()].filter((c) => c !== active);
+    const request = ++this.detailRequest;
+    if (!codes.length || codes.length > MAP_DETAIL_LIMIT) {
+      this.mapDetails.set(null);
+      if (codes.length > MAP_DETAIL_LIMIT && !this.detailNoted) {
+        this.detailNoted = true;
+        this.notify(`${codes.length + 1} feeders ticked: showing their lines; devices appear for up to ${MAP_DETAIL_LIMIT} feeders`, 'info');
+      }
+      return;
+    }
+    this.detailNoted = false;
+    const collections = await Promise.all(codes.map(async (code) => {
+      const key = `${code}|geo`;
+      try {
+        const fc = this.geojsonCache.get(key) ?? (await firstValueFrom(this.api.geojson(code, 'geo')));
+        this.remember(key, fc);
+        return { code, fc };
+      } catch {
+        return null;
+      }
+    }));
+    if (request !== this.detailRequest) return;
+    const features = collections.flatMap((c) =>
+      c ? c.fc.features.map((f) => ({ ...f, properties: { ...f.properties, feeder: c.code } })) : []);
+    this.mapDetails.set({ type: 'FeatureCollection', features, bbox: null, properties: {} });
+  }
+
+  private restoreSelection(): void {
+    const stored = readSelection();
+    const pick = (view: View, codes: string[]) => new Set(codes.filter((c) => this.feeders().some((f) => f.code === c) && this.canShow(c, view)));
+    if (stored) {
+      this.mapSelection.set(pick('geo', stored.map));
+      this.sldSelection.set(pick('schematic', stored.sld));
+    } else if (!this.selectionRestored) {
+      // first visit: the map shows every georeferenced feeder (as before), the SLD view waits for a pick
+      this.mapSelection.set(new Set(this.feeders().filter((f) => this.canShow(f.code, 'geo')).map((f) => f.code)));
+    }
+    this.selectionRestored = true;
+  }
+
+  private saveSelection(): void {
+    try {
+      localStorage.setItem(SELECTION_KEY, JSON.stringify({ map: [...this.mapSelection()], sld: [...this.sldSelection()] }));
+    } catch { /* storage unavailable */ }
+  }
+
+  toggleToolbar(): void {
+    this.toolbarCollapsed.set(!this.toolbarCollapsed());
+    try {
+      localStorage.setItem(TOOLBAR_KEY, this.toolbarCollapsed() ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }
+
+  toggleMapToolbar(): void {
+    this.mapToolbarOpen.set(!this.mapToolbarOpen());
+    try {
+      localStorage.setItem(MAP_TOOLBAR_KEY, this.mapToolbarOpen() ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }
+
+  toggleDrawer(): void {
+    this.drawerCollapsed.set(!this.drawerCollapsed());
+    try {
+      localStorage.setItem(DRAWER_KEY, this.drawerCollapsed() ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }
+
+  /** Show the drawer on a tab (expanding it when collapsed). */
+  openDrawer(tab: DrawerTab): void {
+    this.drawerTab.set(tab);
+    if (this.drawerCollapsed()) this.toggleDrawer();
+  }
+
+  setDrawerWidth(px: number): void {
+    const max = Math.max(DRAWER_MIN_PX, Math.min(DRAWER_MAX_PX, (typeof window === 'undefined' ? 1600 : window.innerWidth) * 0.6));
+    this.drawerWidth.set(Math.round(Math.min(Math.max(px, DRAWER_MIN_PX), max)));
+  }
+
+  saveDrawerWidth(): void {
+    try {
+      localStorage.setItem(DRAWER_WIDTH_KEY, String(this.drawerWidth()));
+    } catch { /* storage unavailable */ }
+  }
+
+  toggleChat(): void {
+    this.chatCollapsed.set(!this.chatCollapsed());
+    try {
+      localStorage.setItem(CHAT_KEY, this.chatCollapsed() ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }
+
+  /** Recently shown feeders per view, so switching Map / Schematic back and forth is instant. */
+  private readonly geojsonCache = new Map<string, FeatureCollection>();
+  private focusRequest = 0;
+  private detailRequest = 0;
+  private detailNoted = false;
+  private selectionRestored = false;
+
+  private remember(key: string, fc: FeatureCollection): void {
+    this.geojsonCache.delete(key);
+    this.geojsonCache.set(key, fc);
+    while (this.geojsonCache.size > MAP_DETAIL_LIMIT + 8) this.geojsonCache.delete(this.geojsonCache.keys().next().value!);
+  }
+
+  /**
+   * A diagram save changed the network of `code` (docs/sld-document.md §5). The SLD view already holds the
+   * re-rendered diagram, so only the map data and the properties are refreshed: no `sldVersion` bump, which
+   * would make the SLD view reload the document it just received.
+   */
+  networkChanged(code: string): void {
+    for (const key of [...this.geojsonCache.keys()]) if (key.startsWith(`${code}|`)) this.geojsonCache.delete(key);
+    this.networkVersion.update((v) => v + 1);
+  }
+
+  async reloadActive(): Promise<void> {
+    this.networkVersion.update((v) => v + 1);
+    const code = this.activeFeeder();
+    if (code) await this.focusFeeder(code, this.view(), false, true);
+    else this.sldVersion.update((v) => v + 1);
+  }
+
+  selectTool(tool: ToolDef | null): void {
+    if (tool && tool.behaviour !== 'substation' && !this.activeFeeder()) {
+      this.notify('Select or create a feeder first (ask the assistant or pick one from the layers panel).', 'info');
+    }
+    this.activeTool.set(this.activeTool()?.id === tool?.id ? null : tool);
+  }
+
+  /** Equipment the tool will place: the planner's choice for this tool, else the utility's typical item. */
+  equipmentFor(tool: ToolDef): string | undefined {
+    return this.equipmentChoice()[tool.id] ?? (tool.equipmentRole ? this.meta()?.typical_equipment?.[tool.equipmentRole] : undefined);
+  }
+
+  setEquipment(tool: ToolDef, equipmentId: string, persist = true): void {
+    const next = { ...this.equipmentChoice(), [tool.id]: equipmentId };
+    this.equipmentChoice.set(next);
+    if (!persist) return;
+    try {
+      localStorage.setItem(EQUIPMENT_KEY, JSON.stringify(next));
+    } catch { /* storage unavailable */ }
+  }
+
+  async applyCommands(commands: Record<string, unknown>[], summary: string): Promise<boolean> {
+    const code = this.activeFeeder();
+    if (!code) return false;
+    try {
+      await firstValueFrom(this.api.commands(code, commands, summary));
+      await this.reloadActive();
+      this.notify(summary, 'success');
+      return true;
+    } catch (err: any) {
+      this.notify(err?.error?.detail ?? 'The edit was rejected', 'error');
+      return false;
+    }
+  }
+
+  async undo(): Promise<void> {
+    const code = this.activeFeeder();
+    if (!code) return;
+    try {
+      await firstValueFrom(this.api.undo(code));
+      await this.reloadActive();
+      this.notify('Undone', 'success');
+    } catch (err: any) {
+      this.notify(err?.error?.detail ?? 'Nothing to undo', 'info');
+    }
+  }
+
+  async validateActive(): Promise<void> {
+    const code = this.activeFeeder();
+    if (!code) return;
+    const report = await firstValueFrom(this.api.validate(code));
+    this.findings.set(report.findings);
+    this.notify(`${report.counts['error']} errors, ${report.counts['warning']} warnings`, 'info');
+  }
+
+  /** Draw a Gridwright Study overlay on the map: open the feeder, colour it, list the violations, fly to the worst point. */
+  async showStudyOverlay(studyId: string, name: string | null, level: number | null, feeder?: string, lonlat?: [number, number] | null): Promise<void> {
+    try {
+      const result = await firstValueFrom(this.api.study(studyId));
+      const overlay = name ?? result['primary_overlay'] ?? 'voltage';
+      const code = feeder ?? result['feeder'];
+      if (code && (this.activeFeeder() !== code || this.view() !== 'geo')) await this.focusFeeder(code, 'geo', !lonlat);
+      // an overlay may exist at other load levels only (hosting at light load, power flow at peak): use its own then
+      const levels: number[] | undefined = result['overlay_levels_by_name']?.[overlay];
+      const useLevel = level !== null && level !== undefined && (!levels || levels.includes(level)) ? level : null;
+      const data = await firstValueFrom(this.api.studyOverlay(studyId, overlay, useLevel));
+      this.studyOverlay.set(data);
+      this.lastStudyId.set(studyId);
+      this.studyOverlayNames.set(Object.keys(result['overlays'] ?? {}).sort());
+      this.studyLevels.set(result['overlay_levels'] ?? []);
+      this.studyTable.set((result['table'] as StudyTable | undefined) ?? null);
+      const findings = (('delta' in result) ? result['violations_new'] : result['violations']) ?? [];
+      this.findings.set(findings as Finding[]);
+      if (lonlat) this.mapCommands.next({ kind: 'fly', lonlat, zoom: 16 });
+    } catch {
+      this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
+    }
+  }
+
+  clearStudyOverlay(): void {
+    this.studyOverlay.set(null);
+    this.studyOverlayNames.set([]);
+    this.studyLevels.set([]);
+    this.studyTable.set(null);
+  }
+
+  /** A study table row: fly to its element and outline it. */
+  showStudyRow(row: { ref?: string | null; lonlat?: [number, number] | null }): void {
+    if (row.lonlat) this.mapCommands.next({ kind: 'fly', lonlat: row.lonlat, zoom: 17 });
+    if (row.ref) this.mapCommands.next({ kind: 'highlight', ids: [row.ref], severity: 'warning' });
+  }
+
+  /** Execute UI actions sent by the agents. */
+  async applyActions(actions: UiAction[]): Promise<void> {
+    // view-only actions (voice: views, panels, zoom) leave the data alone; anything else may follow an agent's edit
+    const refresh = actions.some((a) => !VIEW_ONLY_ACTIONS.has(a.type));
+    if (refresh) {
+      this.geojsonCache.clear(); // the agent may have edited feeders before acting
+      this.sldVersion.update((v) => v + 1);
+    }
+    for (const action of actions) {
+      switch (action.type) {
+        case 'refresh_hierarchy':
+          await this.refreshTree();
+          break;
+        case 'focus_feeder':
+          if (action.feeder) await this.focusFeeder(action.feeder, action.view);
+          break;
+        case 'fly_to':
+          if (action.lonlat) this.mapCommands.next({ kind: 'fly', lonlat: action.lonlat, zoom: typeof action.zoom === 'number' ? action.zoom : undefined });
+          break;
+        case 'set_view':
+          if (action.view === 'geo' || action.view === 'schematic') await this.setView(action.view);
+          break;
+        case 'zoom':
+          this.zoom(action.zoom ?? 'in');
+          break;
+        case 'open_panel':
+          if (action.panel && action.panel !== 'all') this.openPanel(action.panel);
+          break;
+        case 'close_panel':
+          if (action.panel) this.closePanel(action.panel);
+          break;
+        case 'clear_selection':
+          this.clearSelection();
+          break;
+        case 'clear_route':
+          this.route.set(null);
+          break;
+        case 'show_route':
+          this.route.set(action.coordinates ?? null);
+          break;
+        case 'show_findings':
+          this.findings.set(action.findings ?? []);
+          break;
+        case 'download':
+          if (action.url) window.open(action.url, '_blank');
+          break;
+        case 'open_sketch':
+          if (action.sketch) this.sketchJob.set(action.sketch);
+          break;
+        case 'show_overlay':
+          if (action.study_id) await this.showStudyOverlay(action.study_id, action.overlay ?? null, action.level ?? null, action.feeder, action.lonlat);
+          break;
+        case 'clear_overlay':
+          this.clearStudyOverlay();
+          break;
+        case 'place_substation':
+          if (action.code) {
+            this.selectTool(null);
+            this.placingSubstation.set({ code: action.code, name: action.name ?? action.code });
+            if (this.view() !== 'geo') this.view.set('geo');
+            this.notify(`Click on the map where ${action.name ?? action.code} is (Esc to skip)`, 'info');
+          }
+          break;
+      }
+    }
+    if (refresh && this.view() === 'geo') void this.syncMapDetails();
+  }
+
+  /**
+   * Zoom the view: a step in or out, `fit` (the selected device, else the active feeder, else the ticked feeders;
+   * the Schematic view fits the open diagram) or an absolute level (map zoom; a percentage in the Schematic view).
+   * A level may arrive as a numeric string; anything else is ignored.
+   */
+  zoom(to: NonNullable<UiAction['zoom']> | string): void {
+    if (to === 'in' || to === 'out') {
+      this.mapCommands.next({ kind: 'zoom', step: to === 'in' ? 1 : -1 });
+    } else if (to === 'fit') {
+      this.fitView();
+    } else {
+      const level = typeof to === 'number' ? to : to.trim() ? Number(to) : Number.NaN;
+      if (Number.isFinite(level)) this.mapCommands.next({ kind: 'zoom', level });
+    }
+  }
+
+  private fitView(): void {
+    const code = this.activeFeeder();
+    if (this.view() === 'schematic') {
+      if (code) this.sldFocus.next(code);
+      return;
+    }
+    const fc = this.activeGeojson();
+    const sel = this.selected();
+    if (fc && sel) {
+      const points = fc.features
+        .filter((f) => f.properties['layer'] === 'device' && f.properties['type'] === sel.type && String(f.properties['id']) === sel.id)
+        .flatMap((f) => (f.geometry.type === 'Point' ? [f.geometry.coordinates as number[]] : (f.geometry.coordinates as number[][])));
+      if (points.length) {
+        const xs = points.map((p) => p[0]);
+        const ys = points.map((p) => p[1]);
+        this.mapCommands.next({ kind: 'fit', bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+        return;
+      }
+    }
+    if (fc?.bbox) this.mapCommands.next({ kind: 'fit', bbox: fc.bbox });
+    else if (code) void this.focusFeeder(code, 'geo', true);
+    else this.fitFeeders([...this.mapSelection()]);
+  }
+
+  /** Open a panel (hierarchy and layers are the drawer's Network tab). */
+  openPanel(panel: UiPanel): void {
+    switch (panel) {
+      case 'chat':
+        if (this.chatCollapsed()) this.toggleChat();
+        break;
+      case 'drawer':
+        if (this.drawerCollapsed()) this.toggleDrawer();
+        break;
+      case 'hierarchy':
+      case 'layers':
+        this.openDrawer('hierarchy');
+        break;
+      case 'properties':
+        if (!this.selectingNow()) this.notify('Select a device on the map or in the diagram to see its properties', 'info');
+        this.openDrawer('properties');
+        break;
+      case 'search':
+        this.searchOpen.set(true);
+        break;
+      case 'findings':
+        if (!this.findings().length) this.notify('No findings to show. Ask to validate the feeder first.', 'info');
+        this.findingsMinimised.set(false);
+        break;
+      case 'map_toolbar':
+        if (!this.mapToolbarOpen()) this.toggleMapToolbar();
+        break;
+    }
+  }
+
+  /** Close a panel; `all` closes everything but the assistant (where the voice controls are). */
+  closePanel(panel: UiPanel | 'all'): void {
+    switch (panel) {
+      case 'chat':
+        if (!this.chatCollapsed()) this.toggleChat();
+        break;
+      case 'drawer':
+      case 'hierarchy':
+      case 'layers':
+        if (!this.drawerCollapsed()) this.toggleDrawer();
+        break;
+      case 'properties':
+        if (this.drawerTab() === 'properties') {
+          this.drawerTab.set('hierarchy');
+          if (!this.drawerCollapsed()) this.toggleDrawer();
+        }
+        break;
+      case 'search':
+        this.searchOpen.set(false);
+        break;
+      case 'findings':
+        this.findings.set([]); // as the panel's close button
+        break;
+      case 'map_toolbar':
+        if (this.mapToolbarOpen()) this.toggleMapToolbar();
+        break;
+      case 'all':
+        for (const p of ['drawer', 'search', 'findings', 'map_toolbar'] as const) this.closePanel(p);
+        this.sldStripOpen.set(false);
+        break;
+    }
+  }
+
+  /** Empty the map and diagram selection and close the properties panel. */
+  clearSelection(): void {
+    this.selected.set(null);
+    this.sldSelected.set([]);
+    this.mapCommands.next({ kind: 'clear_selection' });
+    if (this.drawerTab() === 'properties') this.drawerTab.set('hierarchy');
+  }
+
+  /** Feeders an export is about: the open feeder, else every feeder ticked for the current view. */
+  exportFeeders(): string[] {
+    const active = this.activeFeeder();
+    if (active) return [active];
+    return [...(this.view() === 'geo' ? this.mapSelection() : this.sldSelection())];
+  }
+
+  /** Save the GeoJSON of the open feeder, else of every ticked map feeder (one FeatureCollection). */
+  async downloadGeojson(): Promise<void> {
+    const codes = this.exportFeeders();
+    if (!codes.length) return this.notify('Tick or open a feeder to export', 'info');
+    try {
+      const own = this.activeGeojson();
+      const parts = codes.length === 1 && own ? [own] : await Promise.all(codes.map((c) => firstValueFrom(this.api.geojson(c, 'geo', true))));
+      const fc = { type: 'FeatureCollection', features: parts.flatMap((p) => p.features), properties: { feeders: codes } };
+      saveBlob(new Blob([JSON.stringify(fc)], { type: 'application/geo+json' }), `${codes.length === 1 ? codes[0] : `${codes.length}-feeders`}.geojson`);
+      this.notify(`GeoJSON of ${codes.length === 1 ? codes[0] : `${codes.length} feeders`} saved`, 'success');
+    } catch (err: any) {
+      this.notify(err?.error?.detail ?? 'The GeoJSON could not be exported', 'error');
+    }
+  }
+
+  /** Save a .nahb file of the open feeder, else of every ticked feeder of the current view. */
+  async downloadNahb(): Promise<void> {
+    const codes = this.exportFeeders();
+    if (!codes.length) return this.notify('Tick or open a feeder to export', 'info');
+    try {
+      const blob = await firstValueFrom(this.api.exportNahb(codes));
+      saveBlob(blob, `${codes.length === 1 ? codes[0] : `${codes.length}-feeders`}.nahb`);
+      this.notify(`${codes.length === 1 ? codes[0] : `${codes.length} feeders`} exported as .nahb`, 'success');
+    } catch (err: any) {
+      this.notify((await problemText(err)) ?? 'The .nahb file could not be exported', 'error');
+    }
+  }
+
+  /** Merge a .nahb file into the workspace; feeders that already exist are replaced only after a confirmation. */
+  async importNahbFile(file: File): Promise<void> {
+    if (!/\.nahb$/i.test(file.name)) return this.notify('Choose a .nahb file', 'error');
+    try {
+      let result;
+      try {
+        result = await firstValueFrom(this.api.importNahb(file, file.name));
+      } catch (err: any) {
+        const clashes: string[] = err?.error?.details?.feeders ?? [];
+        if (err?.status !== 400 || !clashes.length) throw err;
+        const ok = window.confirm(`${clashes.length} feeder(s) in this file already exist (${clashes.slice(0, 5).join(', ')}${clashes.length > 5 ? ', ...' : ''}). Replace them?`);
+        if (!ok) return;
+        result = await firstValueFrom(this.api.importNahb(file, file.name, true));
+      }
+      await this.refreshTree();
+      this.networkVersion.update((v) => v + 1);
+      this.notify(`Imported ${result.feeders} feeder(s) and ${result.diagrams} diagram(s) from ${file.name}`, 'success');
+    } catch (err: any) {
+      this.notify((await problemText(err)) ?? 'The .nahb file could not be imported', 'error');
+    }
+  }
+
+  notify(text: string, tone: Toast['tone'] = 'info'): void {
+    this.toast.set({ text, tone });
+    setTimeout(() => {
+      if (this.toast()?.text === text) this.toast.set(null);
+    }, 4500);
+  }
+
+  readonly tools = TOOLS;
+}
+
+const EQUIPMENT_KEY = 'gridplan.equipment';
+const SELECTION_KEY = 'gridplan.selection.v1';
+const CHAT_KEY = 'gridplan.chatCollapsed';
+const DRAWER_KEY = 'gridplan.drawerCollapsed';
+const MAP_TOOLBAR_KEY = 'gridplan.mapToolbarOpen';
+const TOOLBAR_KEY = 'gridplan.toolbarCollapsed';
+const DRAWER_WIDTH_KEY = 'gridplan.drawerWidth';
+const DRAWER_MIN_PX = 280;
+const DRAWER_MAX_PX = 900;
+/** Ticked map feeders whose devices are loaded; beyond this the map shows their lines only. */
+export const MAP_DETAIL_LIMIT = 20;
+
+function readSelection(): { map: string[]; sld: string[] } | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
+    return raw && Array.isArray(raw.map) && Array.isArray(raw.sld) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function readNumber(key: string, fallback: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readChoices(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(EQUIPMENT_KEY) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+export function flatten(nodes: TreeNode[]): TreeNode[] {
+  return nodes.flatMap((n) => [n, ...flatten(n.children)]);
+}
+
+/**
+ * The refs a validation finding names, as drawn on the map and in the SLD: devices `<type>:<id>`, sections
+ * `section:<id>`, nodes `node:<id>`. A conductor (`cable:` / `overhead_line:`) is its section (same id).
+ */
+export function findingRefs(ids: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const id of ids) {
+    const i = id.indexOf(':');
+    const type = i > 0 ? id.slice(0, i) : '';
+    out.add(id);
+    if (type === 'cable' || type === 'overhead_line') out.add(`section:${id.slice(i + 1)}`);
+  }
+  return [...out];
+}
+
+function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/** The message of an API problem, also when the body came back as a Blob (file downloads). */
+async function problemText(err: any): Promise<string | null> {
+  const body = err?.error;
+  if (body instanceof Blob) {
+    try {
+      return JSON.parse(await body.text())?.detail ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return body?.detail ?? null;
+}

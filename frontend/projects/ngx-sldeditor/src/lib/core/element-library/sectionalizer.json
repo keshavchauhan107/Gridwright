@@ -1,0 +1,43 @@
+{
+  "id": "sectionalizer",
+  "name": "Sectionalizer",
+  "category": "protection",
+  "description": "Automatic line sectionalizer: counts upstream recloser operations and opens while the line is dead.",
+  "keywords": [
+    "sectionaliser",
+    "SEC",
+    "line sectionalizer"
+  ],
+  "viewBox": "-12 -32 36 64",
+  "width": 36,
+  "height": 64,
+  "svg": "<line x1=\"0\" y1=\"-30\" x2=\"0\" y2=\"-10\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"/><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"30\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"/><line x1=\"0\" y1=\"0\" x2=\"-8\" y2=\"-13\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"/><line x1=\"-3\" y1=\"-10\" x2=\"3\" y2=\"-10\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"/><rect x=\"8\" y=\"-11\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"black\" stroke-width=\"0.8\"/><text x=\"11.6\" y=\"-2.6\" font-family=\"Liberation Sans, Arial, sans-serif\" font-size=\"8\" fill=\"#000000\">S</text>",
+  "terminals": [
+    {
+      "id": "t1",
+      "x": 0,
+      "y": -30,
+      "orientation": "n"
+    },
+    {
+      "id": "t2",
+      "x": 0,
+      "y": 30,
+      "orientation": "s"
+    }
+  ],
+  "state": [
+    {
+      "name": "open",
+      "type": "boolean",
+      "default": false,
+      "label": "Open"
+    }
+  ],
+  "diagramTypes": [
+    "sld"
+  ],
+  "source": {
+    "kind": "inline"
+  }
+}
