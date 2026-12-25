@@ -1,0 +1,377 @@
+import { HttpClient } from '@angular/common/http';
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { Observable, of, throwError } from 'rxjs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiService } from '../../core/api.service';
+import { ChatService } from '../../core/chat.service';
+import type { PendingAction, VoiceDecision } from '../../core/models';
+import { WorkspaceStore } from '../../core/workspace.store';
+import { ClosedInfo, EngineUnavailable, SessionOptions, StreamEvent } from './gridwright-voice-session';
+import { GRID_VOICE_SESSION, STALE_AFTER_SEND_MS, VoiceSession } from './voice-controller';
+import { VoiceService, VoiceStatus } from './voice.service';
+
+/** A Gridwright Voice stream session the test drives (events in, stop/close observed). */
+class FakeSession implements VoiceSession {
+  static all: FakeSession[] = [];
+  readonly stopped: { discard?: boolean }[] = [];
+  closed = 0;
+  openError: Error | null = null;
+
+  constructor(readonly opts: SessionOptions) {
+    FakeSession.all.push(this);
+  }
+  async open(): Promise<void> {
+    if (this.openError) throw this.openError;
+  }
+  sendContext(): void {}
+  stop(opts: { discard?: boolean } = {}): boolean {
+    this.stopped.push(opts);
+    return true; // the server closes later
+  }
+  close(): void {
+    this.closed++;
+  }
+  emit(e: StreamEvent): void {
+    this.opts.onEvent(e);
+  }
+  serverClose(info: Partial<ClosedInfo> = {}): void {
+    this.opts.onClosed({ code: 1000, reason: '', unavailable: false, requested: true, timedOut: false, ...info });
+  }
+}
+
+/** The Web Speech API, driven by the test (hear). */
+class FakeRecognition {
+  static last: FakeRecognition | null = null;
+  lang = '';
+  continuous = false;
+  interimResults = false;
+  maxAlternatives = 1;
+  onresult: ((e: unknown) => void) | null = null;
+  onerror: ((e: unknown) => void) | null = null;
+  onend: (() => void) | null = null;
+  started = 0;
+  aborted = 0;
+
+  constructor() {
+    FakeRecognition.last = this;
+  }
+  start(): void {
+    this.started++;
+  }
+  abort(): void {
+    this.aborted++;
+  }
+  hear(transcript: string, isFinal = true): void {
+    this.onresult?.({ resultIndex: 0, results: [{ 0: { transcript }, isFinal }] });
+  }
+}
+
+const GRID_VOICE: VoiceStatus = { engine: 'gridwright-voice', configured: true, reachable: true, language: 'en', model: 'base' };
+const BROWSER: VoiceStatus = { engine: 'browser', configured: false, reachable: false };
+const chat = (text: string): VoiceDecision => ({ kind: 'chat', tier: 3, text, normalised: text, chat_text: text, model: null });
+const ui = (text: string, say: string): VoiceDecision => ({ kind: 'ui', text, actions: [{ type: 'zoom', zoom: 'in' }], say });
+const control = (text: string, c: VoiceDecision['control']): VoiceDecision => ({ kind: 'control', text, control: c });
+/** A router like the catalogue's for the phrases these tests say. */
+const catalogue = (body: { text: string }): Observable<VoiceDecision> => {
+  const t = body.text.toLowerCase().replace(/[.!?]$/, '');
+  if (t === 'dictation off' || t === 'stop dictation') return of(control(body.text, 'dictate_off'));
+  if (t === 'stop listening' || t === 'mic off') return of(control(body.text, 'stop'));
+  if (t === 'zoom in') return of(ui(body.text, 'Zoom in'));
+  return of(chat(body.text));
+};
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+
+describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
+  let status: VoiceStatus;
+  let router: (body: { text: string }) => Observable<VoiceDecision>;
+  let routed: string[];
+  let makeSession: (o: SessionOptions) => FakeSession;
+  const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t) };
+  const chatService = {
+    threadId: signal<string | null>('t1'),
+    streaming: signal(false),
+    pending: signal<PendingAction[]>([]),
+    send: vi.fn(async () => undefined),
+    loadThreads: vi.fn(async () => undefined),
+    stop: vi.fn(),
+    decide: vi.fn(async () => undefined),
+    newChat: vi.fn(),
+  };
+
+  function setup(opts: { status: VoiceStatus; mode?: 'command' | 'dictate' }) {
+    status = { ...opts.status };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ApiService, useValue: {} },
+        {
+          provide: HttpClient,
+          useValue: {
+            get: () => of(status),
+            post: (_url: string, body: { text: string }) => {
+              routed.push(body.text);
+              return router(body);
+            },
+          },
+        },
+        { provide: ChatService, useValue: chatService },
+        { provide: GRID_VOICE_SESSION, useValue: async (o: SessionOptions) => makeSession(o) },
+      ],
+    });
+    const voice = TestBed.inject(VoiceService);
+    const store = TestBed.inject(WorkspaceStore);
+    const commands: unknown[] = []; // ui actions carried out (zoom goes through the map command channel)
+    store.mapCommands.subscribe((c) => commands.push(c));
+    voice.setMode(opts.mode ?? 'command');
+    voice.attach(composer);
+    return { voice, store, commands };
+  }
+
+  beforeEach(() => {
+    globalThis.localStorage?.clear();
+    vi.stubGlobal('SpeechRecognition', FakeRecognition);
+    // canStream(): a WebSocket (jsdom has one) and getUserMedia; the fake session never asks for the microphone
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => Promise.reject(new Error('no mic in tests')) }, configurable: true });
+    FakeSession.all = [];
+    FakeRecognition.last = null;
+    composer.text = '';
+    routed = [];
+    router = catalogue;
+    makeSession = (o) => new FakeSession(o);
+    chatService.pending.set([]);
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe('Gridwright Voice: stop and flush (F4)', () => {
+    it('after stop the stream is finishing; a final arriving meanwhile is carried out; the server close ends it', async () => {
+      const { voice, store, commands } = setup({ status: GRID_VOICE });
+      await voice.start();
+      expect(voice.engine()).toBe('gridwright-voice');
+      expect(voice.listening()).toBe(true);
+      const session = FakeSession.all[0];
+      voice.stop();
+      expect(session.stopped).toEqual([{ discard: false }]);
+      expect(voice.listening()).toBe(false);
+      expect(voice.finishing()).toBe(true);
+      session.emit({ type: 'partial', text: 'zoom' }); // after stop: not shown
+      expect(voice.partial()).toBe('');
+      session.emit({ type: 'final', text: 'zoom in', decision: ui('zoom in', 'Zoom in') });
+      expect(store.toast()).toEqual({ text: 'Zoom in', tone: 'success' });
+      expect(voice.recognised()).toBe('Zoom in');
+      expect(commands).toEqual([{ kind: 'zoom', step: 1 }]);
+      session.serverClose();
+      expect(voice.finishing()).toBe(false);
+      expect(session.closed).toBe(0);
+    });
+
+    it('a second stop (the mic button) during the wait closes at once; a timed-out wait is reported', async () => {
+      const { voice, store } = setup({ status: GRID_VOICE });
+      await voice.start();
+      const first = FakeSession.all[0];
+      voice.toggle(); // stop
+      expect(voice.finishing()).toBe(true);
+      voice.toggle(); // again: give the last words up
+      expect(first.closed).toBe(1);
+      expect(voice.finishing()).toBe(false);
+      first.serverClose();
+      expect(store.toast()).toBeNull();
+
+      await voice.start();
+      const second = FakeSession.all[1];
+      voice.stop();
+      second.serverClose({ timedOut: true });
+      expect(store.toast()).toEqual({ text: 'The last words were not recognised in time', tone: 'error' });
+      expect(voice.finishing()).toBe(false);
+    });
+
+    it('a low-confidence final (none with say) only shows a toast', async () => {
+      const { voice, store } = setup({ status: GRID_VOICE });
+      chatService.pending.set([{ id: 'a1' } as PendingAction]);
+      await voice.start();
+      FakeSession.all[0].emit({
+        type: 'final', text: 'yes',
+        decision: { kind: 'none', text: 'yes', say: 'Did you say "yes"?', low_confidence: true, control: 'confirm', command_id: 'control.confirm' },
+      });
+      expect(store.toast()).toEqual({ text: 'Did you say "yes"?', tone: 'info' });
+      expect(chatService.decide).not.toHaveBeenCalled();
+      expect(voice.recognised()).toBeNull();
+    });
+  });
+
+  describe('dictate mode and a sent message (F7)', () => {
+    it('Gridwright Voice: a send resets and stops; finals of that session are discarded, its controls still act', async () => {
+      const { voice, store, commands } = setup({ status: GRID_VOICE, mode: 'dictate' });
+      await voice.start();
+      const session = FakeSession.all[0];
+      session.emit({ type: 'partial', utterance_id: 'u1', text: 'hello' });
+      expect(composer.text).toBe('hello'); // the words appear in the composer as they are spoken
+      expect(voice.partial()).toBe(''); // and not in the voice line
+      session.emit({ type: 'partial', utterance_id: 'u1', text: 'hello wor' });
+      session.emit({ type: 'final', utterance_id: 'u1', text: 'hello world', decision: chat('hello world') });
+      expect(composer.text).toBe('hello world'); // the final replaces its partial words
+      session.emit({ type: 'final', utterance_id: 'u2', text: 'zoom in', decision: ui('zoom in', 'Zoom in') }); // no partials
+      expect(composer.text).toBe('hello world zoom in'); // dictate mode types, it does not act
+      expect(commands).toEqual([]);
+      session.emit({ type: 'partial', utterance_id: 'u3', text: 'and the' });
+      expect(composer.text).toBe('hello world zoom in and the');
+      // the composer sends what is shown: emit, messageSent(), then the draft is emptied
+      voice.messageSent();
+      composer.setDraft('');
+      expect(session.stopped).toEqual([{ discard: true }]);
+      expect(voice.listening()).toBe(false);
+      expect(voice.finishing()).toBe(true);
+      session.emit({ type: 'partial', utterance_id: 'u3', text: 'and the last' }); // after the send: ignored
+      expect(composer.text).toBe('');
+      session.emit({ type: 'final', utterance_id: 'u3', text: 'and the last words', decision: chat('and the last words') });
+      session.emit({ type: 'final', text: 'and more', decision: ui('and more', 'x') });
+      expect(composer.text).toBe(''); // stale: said before the send
+      session.emit({ type: 'final', text: 'stop listening', decision: control('stop listening', 'stop') });
+      expect(session.closed).toBe(1); // "stop listening" during the wait closes at once
+      session.serverClose({ timedOut: true });
+      expect(store.toast()).toBeNull(); // nothing lost that was wanted
+    });
+
+    it('browser engine: every final is routed; dictate_off and stop act, everything else is typed, a failed route types', async () => {
+      const { voice, commands } = setup({ status: BROWSER, mode: 'dictate' });
+      await voice.start();
+      expect(voice.engine()).toBe('browser');
+      expect(voice.listening()).toBe(true);
+      const rec = FakeRecognition.last!;
+      rec.hear('zoom', false);
+      expect(composer.text).toBe('zoom'); // in progress: in the composer as it is spoken
+      expect(voice.partial()).toBe(''); // not in the voice line
+      rec.hear('Zoom in.');
+      expect(composer.text).toBe('Zoom in.'); // settled: stays while /voice/route answers
+      await flush();
+      expect(composer.text).toBe('Zoom in.'); // typed, not carried out
+      expect(commands).toEqual([]);
+      rec.hear('dictation', false);
+      expect(composer.text).toBe('Zoom in. dictation');
+      rec.hear('dictation off');
+      expect(composer.text).toBe('Zoom in. dictation off');
+      await flush();
+      expect(voice.mode()).toBe('command');
+      expect(composer.text).toBe('Zoom in.'); // the control's words are removed
+      expect(voice.listening()).toBe(true); // the same recogniser goes on in command mode
+      expect(FakeRecognition.last).toBe(rec);
+      rec.hear('zoom', false);
+      expect(composer.text).toBe('Zoom in.'); // command mode: the voice line, not the composer
+      expect(voice.partial()).toBe('zoom');
+      rec.hear('zoom in');
+      await flush();
+      expect(commands).toEqual([{ kind: 'zoom', step: 1 }]); // command mode: carried out, not typed
+      expect(composer.text).toBe('Zoom in.');
+      voice.setMode('dictate');
+      router = () => throwError(() => new Error('500'));
+      rec.hear('plain words');
+      await flush();
+      expect(composer.text).toBe('Zoom in. plain words'); // no router: still typed
+      router = catalogue;
+      rec.hear('stop listening');
+      expect(composer.text).toBe('Zoom in. plain words stop listening');
+      await flush();
+      expect(composer.text).toBe('Zoom in. plain words'); // removed again
+      expect(voice.listening()).toBe(false);
+      expect(rec.aborted).toBe(1);
+      expect(voice.recognised()).toBe('Stopped listening');
+      expect(routed).toEqual(['Zoom in.', 'dictation off', 'zoom in', 'plain words', 'stop listening']);
+    });
+
+    it('browser engine: a final whose route was in flight at the send is dropped (1.5 s after a send)', async () => {
+      let now = 1_000_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      const { voice } = setup({ status: BROWSER, mode: 'dictate' });
+      await voice.start();
+      const rec = FakeRecognition.last!;
+      let answer = null as ((d: VoiceDecision) => void) | null;
+      router = () => new Observable<VoiceDecision>((sub) => {
+        answer = (d) => {
+          sub.next(d);
+          sub.complete();
+        };
+      });
+      rec.hear('the last words');
+      expect(answer).not.toBeNull();
+      expect(composer.text).toBe('the last words'); // shown (and so part of the message that is sent)
+      voice.messageSent(); // Enter while /voice/route is in flight
+      composer.setDraft('');
+      expect(voice.listening()).toBe(false);
+      now += 400;
+      answer!(chat('the last words'));
+      await flush();
+      expect(composer.text).toBe(''); // not typed into the emptied composer
+      // a sentence routed after the window is typed again
+      now += STALE_AFTER_SEND_MS;
+      router = catalogue;
+      await voice.start();
+      FakeRecognition.last!.hear('new words');
+      await flush();
+      expect(composer.text).toBe('new words');
+    });
+
+    it('the mode button: words in progress leave the composer when dictation is switched off', async () => {
+      const { voice } = setup({ status: BROWSER, mode: 'dictate' });
+      await voice.start();
+      const rec = FakeRecognition.last!;
+      composer.setDraft('Note:');
+      rec.hear('hello', false);
+      expect(composer.text).toBe('Note: hello');
+      voice.setMode('command');
+      expect(composer.text).toBe('Note:');
+      expect(voice.partial()).toBe('hello');
+      voice.setMode('dictate');
+      rec.hear('hello world', false);
+      expect(composer.text).toBe('Note: hello world');
+      voice.stop(); // words still in progress stay as typed
+      expect(composer.text).toBe('Note: hello world');
+    });
+  });
+
+  describe('status errors and failed streams (F2)', () => {
+    it('Gridwright Voice configured but loading or unauthorised: the toast says why, browser speech is used', async () => {
+      const { voice, store } = setup({ status: { engine: 'browser', configured: true, reachable: true, error: 'loading' } });
+      await voice.start();
+      expect(store.toast()).toEqual({ text: 'Gridwright Voice is loading the speech model; using browser speech for now', tone: 'info' });
+      expect(voice.engine()).toBe('browser');
+      expect(voice.listening()).toBe(true);
+      expect(FakeSession.all).toEqual([]);
+      voice.stop();
+      status.error = 'unauthorised';
+      await voice.start();
+      expect(store.toast()).toEqual({ text: "Gridwright Voice rejected the app's API key; using browser speech", tone: 'info' });
+      voice.stop();
+      status.error = null;
+      status.engine = 'gridwright-voice';
+      await voice.start();
+      expect(voice.engine()).toBe('gridwright-voice'); // back once the status says so
+      expect(FakeSession.all).toHaveLength(1);
+    });
+
+    it("a stream that fails before ready shows the server's reason, else the generic text", async () => {
+      const { voice, store } = setup({ status: GRID_VOICE });
+      let error: Error = new EngineUnavailable('Invalid API key', true, 'unauthorised');
+      makeSession = (o) => Object.assign(new FakeSession(o), { openError: error });
+      await voice.start();
+      expect(store.toast()).toEqual({ text: "Gridwright Voice rejected the app's API key; using browser speech", tone: 'info' });
+      expect(voice.engine()).toBe('browser');
+      expect(voice.listening()).toBe(true); // browser speech took over
+      voice.stop();
+      error = new EngineUnavailable('The Gridwright Voice stream closed (1008 busy).', true, 'engine_unavailable');
+      status.engine = 'gridwright-voice'; // the status still offers it: tried again
+      await voice.start();
+      expect(store.toast()).toEqual({ text: 'The Gridwright Voice stream closed (1008 busy); using browser speech', tone: 'info' });
+      voice.stop();
+      error = new EngineUnavailable('Gridwright Voice did not answer in time');
+      await voice.start();
+      expect(store.toast()).toEqual({ text: 'Gridwright Voice is not available; using browser speech', tone: 'info' });
+    });
+  });
+});

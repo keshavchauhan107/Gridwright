@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/contracts/gridwright_voice/transcription.schema.json",
+  "title": "Gridwright Voice transcription response (POST /v1/audio/transcriptions)",
+  "description": "OpenAI-compatible response bodies. response_format=json gives Json, verbose_json gives Verbose; response_format=text returns text/plain and is not covered here. Version 2026-12-20.",
+  "oneOf": [
+    { "$ref": "#/$defs/Json" },
+    { "$ref": "#/$defs/Verbose" }
+  ],
+  "$defs": {
+    "Json": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": { "text": { "type": "string" } }
+    },
+    "Verbose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "language", "duration", "text", "segments", "model", "latency_ms"],
+      "properties": {
+        "task": { "const": "transcribe" },
+        "language": { "type": "string", "description": "Whisper language code (OpenAI gives the English name)." },
+        "duration": { "type": "number", "minimum": 0, "description": "Seconds of audio." },
+        "text": { "type": "string" },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "start", "end", "text", "avg_logprob", "no_speech_prob", "compression_ratio"],
+            "properties": {
+              "id": { "type": "integer", "minimum": 0 },
+              "start": { "type": "number", "minimum": 0 },
+              "end": { "type": "number", "minimum": 0 },
+              "text": { "type": "string" },
+              "avg_logprob": { "type": "number" },
+              "no_speech_prob": { "type": "number", "minimum": 0, "maximum": 1 },
+              "compression_ratio": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "model": { "type": "string", "description": "Gridwright Voice extension: the model that ran." },
+        "latency_ms": { "type": "number", "minimum": 0, "description": "Gridwright Voice extension: inference time." }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message"],
+      "properties": {
+        "error": {
+          "enum": ["unauthorised", "invalid_request", "bad_audio", "too_large", "engine_unavailable", "transcription_failed"]
+        },
+        "message": { "type": "string" },
+        "details": {}
+      },
+      "description": "Body of every 4xx/5xx from this service (401, 400, 413, 422, 500, 503)."
+    }
+  }
+}

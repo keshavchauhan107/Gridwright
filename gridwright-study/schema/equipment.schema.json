@@ -1,0 +1,157 @@
+{
+  "$defs": {
+    "Equipment": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/EquipmentType"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "rated_kv": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rated/level voltage in kV (LL, or LN for 1P)",
+          "title": "Rated Kv"
+        },
+        "phases": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phases"
+        },
+        "rated_current_a": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rated Current A"
+        },
+        "rated_kva": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rated Kva"
+        },
+        "params": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "raw": {
+          "additionalProperties": true,
+          "title": "Raw",
+          "type": "object"
+        },
+        "source": {
+          "default": "cyme",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "title": "Equipment",
+      "type": "object"
+    },
+    "EquipmentType": {
+      "description": "Catalogue of the equipment library. Values are stable identifiers used in files and APIs.",
+      "enum": [
+        "cable",
+        "cable_conductor",
+        "cable_insulation",
+        "cable_concentric_neutral",
+        "overhead_line",
+        "overhead_line_unbalanced",
+        "conductor",
+        "spacing",
+        "transformer",
+        "fuse",
+        "breaker",
+        "switch",
+        "recloser",
+        "sectionalizer",
+        "source",
+        "shunt_capacitor",
+        "regulator",
+        "other"
+      ],
+      "title": "EquipmentType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "An indexed collection of equipment, keyed by (type, id).",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/Equipment"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "title": "EquipmentLibrary",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.2.0/equipment.schema.json"
+}

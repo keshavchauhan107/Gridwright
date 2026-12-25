@@ -1,0 +1,63 @@
+<app-thread-header
+  [agentName]="agentName"
+  [title]="chat.messages().length ? title() : ''"
+  [historyOpen]="historyOpen()"
+  (toggleHistory)="toggleHistory()"
+  (newChat)="newChat()"
+  (collapse)="store.toggleChat()"
+/>
+
+@if (historyOpen()) {
+  <div class="backdrop" (click)="historyOpen.set(false)"></div>
+  <app-chat-sidebar class="sidebar" (selected)="openThread($event)" (newChat)="newChat()" (closed)="historyOpen.set(false)" />
+}
+
+<div class="scroll-area" #scroller (scroll)="onScroll()">
+  @if (chat.opening()) {
+    <div class="ambient" role="status">
+      <app-dot-matrix-loader label="Loading the conversation" />
+      <span>Loading the conversation…</span>
+    </div>
+  } @else if (!chat.messages().length) {
+    <app-welcome-screen [title]="agentName" [description]="description" [starters]="starters" (start)="startWith($event)" />
+  } @else {
+    <div class="messages">
+      @for (m of chat.messages(); track m.id) {
+        @if (m.role === 'user') {
+          <app-user-message [message]="m" />
+        } @else {
+          <app-assistant-message
+            [message]="m"
+            [showFollowUps]="m === lastAssistant() && !chat.streaming()"
+            (followUp)="send($event)"
+            (uiAction)="chat.handleUiAction($event)"
+          />
+        }
+      }
+      @for (a of chat.pending(); track a.id) {
+        <app-approval-card [action]="a" (decide)="chat.decide(a, $event)" />
+      }
+      @if (chat.streaming()) {
+        <app-message-loading [status]="chat.status()" [todos]="chat.todos()" [steps]="chat.liveSteps()" />
+      }
+    </div>
+  }
+</div>
+
+@if (!atBottom()) {
+  <button type="button" class="to-latest" aria-label="Scroll to the latest message" (click)="scrollToLatest()">
+    <app-icon name="down" />
+  </button>
+}
+
+<app-composer
+  [streaming]="chat.streaming()"
+  placeholder="Ask about the network, type / for commands, or add a photo"
+  (send)="submit($event)"
+  (stop)="chat.stop()"
+  (rejected)="notify($event)"
+/>
+
+@if (dragging()) {
+  <div class="drop-zone" aria-hidden="true"><app-icon name="image" /> Drop photos to add them to your message</div>
+}

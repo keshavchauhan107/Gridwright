@@ -1,0 +1,844 @@
+# Gridwright - network creation rule book (machine-readable source).
+#
+# This file is the single source of rule *metadata*: statement, rationale, evidence from the training data,
+# standard references, the CIM classes and equipment types a rule constrains, and the parameters it reads.
+# Rule *logic* lives in code (rules/checks.py, rules/cim.py, rules/cim_practice.py) and binds by rule id.
+# Parameter *values* default to gridwright.rules.base.RuleParams (some are learned from the design profile);
+# operators override them per rule in the database (table rule_definition), never here.
+#
+# On startup the rule book is synchronised into the database; validation then reads the effective rule
+# book (enabled flag, severity and parameter overrides) from there. docs/rulebook.md is generated from it:
+#   uv run gridwright rulebook export --out ../docs/rulebook.md
+# Bump `version` whenever a rule is added, removed or its statement changes.
+
+id: gridplan-network-rulebook
+version: "2026.12.1"
+title: Network creation rule book
+description: >-
+  Rules every feeder created, edited or imported by Gridwright is validated against. They come
+  from the IEC Common Information Model (what makes a network model valid and exchangeable), from published
+  distribution practice, and from what the reference networks in the training data consistently do (the CYME
+  feeders in NET.mdb and the 65 CIM feeders in training data/CIM).
+
+sources:
+  iec61970-301:
+    title: IEC 61970-301 Energy management system API - Common Information Model (CIM) base
+    url: https://webstore.iec.ch/en/publication/74467
+  iec61968-11:
+    title: IEC 61968-11 Common Information Model (CIM) extensions for distribution
+    url: https://webstore.iec.ch/en/publication/32554
+  iec61968-13:
+    title: IEC 61968-13 Common Distribution Power System Model (CDPSM) profiles
+    url: https://cimhub.readthedocs.io/en/latest/CDPSM.html
+  cim17:
+    title: CIM17 class reference (Netbeheer Nederland model browser)
+    url: https://modellen.netbeheernederland.nl/tc57cim/cim17/schema/class/Terminal.html
+  qocdc:
+    title: ENTSO-E Quality of CGMES Datasets and Calculations for System Operations, edition 3.2 (2020)
+    url: https://eepublicdownloads.entsoe.eu/clean-documents/CIM_documents/Grid_Model_CIM/QUALITY_OF_CGMES_DATASETS_AND_CALCULATIONS_3.2.pdf
+  cimhub:
+    title: CIMHub / GridAPPS-D CIM profile documentation (CDPSM)
+    url: https://cimhub.readthedocs.io/en/latest/CDPSM.html
+  opendss-cim:
+    title: EPRI OpenDSS - Common Information Model (CIM100) export
+    url: https://opendss.epri.com/CommonInformationModelCIM100.html
+  ansi-c84.1:
+    title: ANSI C84.1 Electric Power Systems and Equipment - Voltage Ratings (Range A +/-5 %)
+    url: https://rd.usda.gov/sites/default/files/UEP_Bulletin_1724D-113.pdf
+  ieee1547:
+    title: IEEE 1547-2018 Interconnection and interoperability of distributed energy resources
+    url: https://standards.ieee.org/ieee/1547/5915/
+  ieee-c57.12.20:
+    title: IEEE C57.12.20 Overhead-type distribution transformers 500 kVA and smaller
+    url: https://standards.ieee.org/ieee/C57.12.20/3215
+  is1180:
+    title: IS 1180 Outdoor type oil-immersed distribution transformers up to and including 2500 kVA, 33 kV
+    url: https://www.services.bis.gov.in/php/BIS_2.0/bisconnect/standard_review/Standard_review/Isdetails?ID=MTg2OTg%3D
+  sandc-200-t76:
+    title: S&C Electric Technical Paper 200-T76 - recloser and fuse coordination
+    url: https://www.sandc.com/globalassets/sac-electric/documents/public---documents/sales-manual-library---external-view/technical-paper-200-t76.pdf
+  sandc-350-115:
+    title: S&C Electric Data Bulletin 350-115 - transformer fuse selection tables
+    url: https://www.sandc.com/globalassets/sac-electric/documents/public---documents/sales-manual-library---external-view/data-bulletin-350-115.pdf
+  cyme-training:
+    title: CYME training data (training data/NET.mdb, EQP.mdb), learned design profile
+  cim-training:
+    title: CIM training data (training data/CIM, 65 radial feeders, 53 768 terminal rows)
+  iec60617:
+    title: IEC 60617 Graphical symbols for diagrams (junction dot, crossing without connection)
+    url: https://webstore.iec.ch/en/publication/2723
+  sketch-import:
+    title: Gridwright - hand-drawn SLD import specification (docs/sld-sketch-import.md)
+
+parameters:
+  nominal_kv: {unit: kV, description: Feeder nominal line-to-line voltage; taken from the feeder record when it has one}
+  max_conductor_length_3p_m: {unit: m, description: Longest three-phase conductor length of a feeder (learned envelope)}
+  max_transformers: {unit: count, description: Most transformers on one feeder (learned envelope)}
+  max_installed_kva: {unit: kVA, description: Most installed transformer capacity on one feeder (learned envelope)}
+  max_firm_kva: {unit: kVA, description: Firm capacity of a feeder (connected load limit)}
+  max_dts_per_protective_device: {unit: count, description: Most transformers one fuse or recloser may protect}
+  fuse_ratio_min: {unit: x FLC, description: Smallest transformer fuse rating as a multiple of full-load current}
+  fuse_ratio_max: {unit: x FLC, description: Largest transformer fuse rating as a multiple of full-load current}
+  phase_imbalance_pct: {unit: "%", description: Largest single-phase transformer kVA spread across phases}
+  dt_loading_warn_pct: {unit: "%", description: Transformer loading planning target}
+  dt_loading_max_pct: {unit: "%", description: Transformer loading limit}
+  demand_factor: {unit: ratio, description: Factor applied to connected kVA to estimate peak demand}
+  geo_length_tolerance_pct: {unit: "%", description: Allowed difference between stored and drawn conductor length}
+  geo_length_tolerance_m: {unit: m, description: Allowed absolute difference between stored and drawn length}
+  max_voltage_drop_pct: {unit: "%", description: Largest voltage drop from the source (ANSI C84.1 Range A is 5 %)}
+  feeder_code_pattern: {unit: regex, description: Pattern feeder codes must match}
+  lv_max_kv: {unit: kV, description: Secondary voltage at or below which a transformer is a distribution transformer}
+  standard_transformer_kva: {unit: kVA, description: Preferred transformer ratings (IEEE C57.12 and IS 1180)}
+  fuse_series_ratio_min: {unit: ratio, description: Smallest upstream-to-downstream fuse rating ratio}
+  line_r_min_ohm_per_km: {unit: ohm/km, description: Smallest plausible positive-sequence resistance of a line type}
+  line_x_min_ohm_per_km: {unit: ohm/km, description: Smallest plausible positive-sequence reactance of a line type}
+  capacitor_v_min_pu: {unit: pu, description: Lowest allowed capacitor switch-on voltage}
+  capacitor_v_max_pu: {unit: pu, description: Highest allowed capacitor switch-off voltage}
+  capacitor_max_reactive_ratio: {unit: ratio, description: Largest installed kvar as a multiple of the feeder reactive demand}
+  der_max_dt_ratio: {unit: ratio, description: Largest DER rating behind a transformer as a multiple of its kVA}
+  sketch_min_confidence: {unit: "0-1", description: Lowest confidence at which a proposed connection read from a sketch may be approved without confirmation}
+
+rules:
+  # ======================================================================== topology
+  - id: TOPO-001
+    title: Single source at the head node
+    category: topology
+    severity: error
+    statement: A feeder has exactly one head node that exists in the network and carries the source.
+    rationale: >-
+      Radial distribution planning, load flow and protection all assume one energising point. In CIM the
+      Feeder's NormalHeadTerminal and the EnergySource (a Thevenin equivalent of the upstream grid) mark it.
+    evidence: Every one of the 65 CIM feeders has exactly one circuit-head breaker and one external-grid source.
+    references:
+      - {source: cim17, clause: Feeder.NormalHeadTerminal, Feeder.NormalEnergizingSubstation}
+      - {source: cimhub, clause: "EnergySource as the feeder's Thevenin source (Fig. 1, 22)"}
+      - {source: qocdc, clause: EnergySourceVoltage}
+    cim_classes: [EnergySource, Feeder, ConnectivityNode]
+
+  - id: TOPO-002
+    title: Feeder is connected
+    category: topology
+    severity: error
+    statement: Every node and section is physically connected to the head node (through closed or open sections).
+    rationale: An island cannot be supplied, cannot be traced and is usually a drawing error.
+    evidence: All 65 CIM feeders form one connected component.
+    references:
+      - {source: qocdc, clause: "SmallTopologicalIsland, DisconnectedTerminal"}
+    cim_classes: [ConnectivityNode, Terminal]
+
+  - id: TOPO-003
+    title: Radial in normal state
+    category: topology
+    severity: error
+    statement: Loops may only be closed through normally-open switches.
+    rationale: >-
+      Distribution feeders are operated radially; meshes are broken by normally-open points so that protection
+      grades from the source and fault current has one path.
+    evidence: >-
+      Ignoring switch states the CIM feeders contain 104 independent loops; most are broken by normally-open
+      switches, and the 19 loops closed in the normal state (on 10 feeders) are reported.
+    references:
+      - {source: iec61970-301, clause: "Wires: Switch.normalOpen"}
+      - {source: sandc-200-t76}
+    cim_classes: [Switch, ConnectivityNode]
+
+  - id: TOPO-004
+    title: Unique ids and valid references
+    category: topology
+    severity: error
+    statement: Node, section and device ids are unique and every reference points to an existing element.
+    rationale: Identity (IdentifiedObject.mRID) and referential integrity are preconditions for any exchange or analysis.
+    references:
+      - {source: qocdc, clause: "IDuniqueness, DanglingReference"}
+      - {source: cim17, clause: IdentifiedObject.mRID}
+    cim_classes: [IdentifiedObject]
+
+  - id: TOPO-005
+    title: Dead ends terminate properly
+    category: topology
+    severity: warning
+    statement: A dead-end section should end in a transformer, a load, a capacitor or an open point.
+    rationale: A conductor ending in nothing is either unfinished design work or a missing open point.
+    references:
+      - {source: qocdc, clause: CNTerminals (dead-end ConnectivityNodes)}
+    cim_classes: [ConnectivityNode, Terminal]
+
+  - id: TOPO-006
+    title: Equipment is energised
+    category: topology
+    severity: warning
+    statement: Transformers and loads must be reachable from the source through closed sections.
+    rationale: De-energised customers in the normal state mean a wrong open point or a missing connection.
+    references:
+      - {source: iec61970-301, clause: "Equipment.normallyInService"}
+    cim_classes: [Equipment]
+
+  - id: TOPO-007
+    title: End devices face the source
+    category: topology
+    severity: warning
+    statement: >-
+      A device at the from- or to-end of an energised section is fed from the upstream node: its normal
+      feeding node (or, when unset, the section's from-node) is the node towards the source.
+    rationale: >-
+      Device locations (from-end fuse, to-end transformer), CIM Terminal.sequenceNumber 1 on the source side
+      and every upstream/downstream trace depend on a consistent orientation. A reversed section puts a
+      from-end fuse on the load side of its transformer.
+    evidence: >-
+      The CIM export orients every terminal (upstream and downstream node) and the hierarchy level grows along
+      every edge. Validation reports end devices fed from their load side on 24 of the 65 CIM feeders and on
+      28 of the 63 CYME feeders (CYME keeps the feeding side per device in NormalFeedingNodeId).
+    references:
+      - {source: cim17, clause: "Terminal.sequenceNumber (numbering starts with 1)"}
+      - {source: qocdc, clause: "TerminalSeqNum, TerminalSeqNumOrder"}
+      - {source: cim-training, clause: upstream_connectivitynodeid / downstream_connectivitynodeid}
+    cim_classes: [Terminal, ConnectivityNode]
+
+  - id: TOPO-008
+    title: Only loads and DER beyond a distribution transformer
+    category: topology
+    severity: error
+    statement: >-
+      Downstream of a distribution transformer (secondary at or below lv_max_kv) there are only loads and
+      distributed generation; medium-voltage conductors, switchgear and transformers belong upstream.
+    rationale: >-
+      The transformer changes the BaseVoltage. MV equipment on its secondary would be energised at low voltage,
+      which is a modelling error (wrong BaseVoltage) or a wrongly placed transformer.
+    evidence: >-
+      All 6 851 loads, 3 877 inverter-based generators and 9 generators in the CIM data connect to a
+      transformer secondary node, and nothing else does. Two CYME feeders have an overhead line beyond a
+      transformer and are reported.
+    references:
+      - {source: qocdc, clause: "CEBaseVoltage, InconsistentTnBaseVoltage"}
+      - {source: cimhub, clause: "each PowerTransformerEnd references its own BaseVoltage (Fig. 22)"}
+      - {source: cim-training, clause: "-999999 secondary nodes"}
+    cim_classes: [PowerTransformer, PowerTransformerEnd, BaseVoltage, EnergyConsumer]
+    equipment_types: [transformer]
+    parameters: [lv_max_kv]
+
+  - id: TIE-001
+    title: Open points tie to another feeder
+    category: topology
+    severity: warning
+    statement: A normally-open switch should connect to another feeder (or close a documented loop).
+    rationale: An open point that leads nowhere offers no back-feed and is usually a misplaced switch.
+    evidence: >-
+      All 570 tie cables in the CIM data are normally open and named FROM$TO after the two circuits they join.
+    references:
+      - {source: cim17, clause: Switch.normalOpen}
+      - {source: cim-training, clause: TIE_CABLE}
+    cim_classes: [Switch, Feeder]
+
+  # ======================================================================== phase
+  - id: PH-001
+    title: Phase continuity
+    category: phase
+    severity: error
+    statement: A section's phases must be a subset of the phases of the section feeding it.
+    rationale: A phase that is not present upstream cannot be energised downstream.
+    evidence: >-
+      83 discontinuities on 27 CIM feeders, after the importer gives transformer-location cabinets (exported
+      with a generic ABC phase) the phases of their feeding section.
+    references:
+      - {source: iec61968-13, clause: "ACLineSegmentPhase, SwitchPhase"}
+      - {source: cim17, clause: "Terminal.phases (PhaseCode)"}
+    cim_classes: [Terminal, PhaseCode]
+
+  - id: PH-002
+    title: Single-phase load balance
+    category: phase
+    severity: warning
+    statement: Single-phase transformer kVA should be balanced across phases A, B and C.
+    rationale: Unbalance raises neutral current, losses and voltage unbalance at the substation.
+    evidence: >-
+      The CIM feeders spread single-phase transformers evenly (A 286, B 275, C 257 single-phase connections).
+    references:
+      - {source: cyme-training}
+      - {source: cim-training, clause: xfrmr_connected_phase}
+    cim_classes: [PowerTransformer, PhaseCode]
+    equipment_types: [transformer]
+    parameters: [phase_imbalance_pct]
+
+  # ======================================================================== voltage
+  - id: VOLT-001
+    title: Conductor voltage rating
+    category: voltage
+    severity: error
+    statement: >-
+      Cables and lines must be rated at least for the phase-to-neutral voltage of the feeder. Single-core
+      cables rated for U0/U are valid on three-phase sections (laid three per circuit).
+    rationale: Insulation below the system voltage fails.
+    references:
+      - {source: qocdc, clause: BranchBaseVoltage}
+    cim_classes: [ACLineSegment, BaseVoltage, WireInfo]
+    equipment_types: [cable, overhead_line]
+    parameters: [nominal_kv]
+
+  - id: VOLT-002
+    title: Transformer matches feeder voltage
+    category: voltage
+    severity: error
+    statement: Transformer primary voltage and phase count must match the section it is connected to.
+    rationale: A primary winding for another voltage class gives the wrong secondary voltage or fails.
+    evidence: >-
+      In the CIM data 16.34 kV and 16 kV primaries sit on 17.28 kV feeders and 4.16/4 kV primaries on 4.16 kV
+      feeders; 754 transformers with 24.9 kV primaries are flagged by this rule as data findings.
+    references:
+      - {source: qocdc, clause: "PowerTransformerEndRatedU, BranchBaseVoltage"}
+    cim_classes: [PowerTransformerEnd, BaseVoltage]
+    equipment_types: [transformer]
+    parameters: [nominal_kv]
+
+  # ======================================================================== protection
+  - id: PROT-001
+    title: Feeder breaker at the source
+    category: protection
+    severity: error
+    statement: The feeder must start with a circuit breaker (or recloser) within the first two sections from the source.
+    rationale: The feeder-head breaker clears faults anywhere on the feeder and is the last backup protection.
+    evidence: Every CIM feeder starts with a circuit-head breaker directly at the source node.
+    references:
+      - {source: sandc-200-t76}
+      - {source: cim-training, clause: CIRCUIT HEAD BREAKER}
+    cim_classes: [Breaker, Feeder]
+    equipment_types: [breaker]
+
+  - id: PROT-002
+    title: Transformers are protected
+    category: protection
+    severity: error
+    statement: >-
+      Every transformer needs a dedicated fuse, breaker or recloser upstream: one that protects at most a few
+      transformers, not only the feeder breaker.
+    rationale: A transformer fault must not trip the whole feeder.
+    evidence: >-
+      All 5 107 overhead transformers in the CIM data have their own cutout fuse directly upstream. The 962
+      transformers reported on 54 CIM feeders are mostly pad-mounted units whose internal fuses the export does
+      not model.
+    references:
+      - {source: sandc-350-115}
+      - {source: cim-training, clause: CUTOUT}
+    cim_classes: [Fuse, PowerTransformer]
+    equipment_types: [fuse, transformer]
+    parameters: [max_dts_per_protective_device]
+
+  - id: PROT-003
+    title: Fuse sized for its transformers
+    category: protection
+    severity: warning
+    statement: A transformer fuse should be rated between fuse_ratio_min and fuse_ratio_max times the full-load current it protects.
+    rationale: >-
+      Too small a fuse blows on inrush and cold-load pickup; too large a fuse does not protect the transformer.
+      The 1.5x-3x band is utility practice (no primary standard states it); manufacturers publish exact links per
+      kVA and kV in their fuse tables.
+    evidence: >-
+      Reported on 13 of the 63 CYME feeders. On 57 CIM feeders nearly every cutout is reported because the export
+      gives all cutouts a generic 50 A rating.
+    references:
+      - {source: sandc-350-115, clause: transformer fuse selection tables}
+      - {source: cyme-training}
+    cim_classes: [Fuse, SwitchInfo, PowerTransformerEnd]
+    equipment_types: [fuse, transformer]
+    parameters: [fuse_ratio_min, fuse_ratio_max]
+
+  - id: PROT-004
+    title: Switchgear rated for the load
+    category: protection
+    severity: error
+    statement: Breakers, switches and reclosers must be rated above the estimated current through them.
+    rationale: Overloaded switchgear overheats and cannot interrupt.
+    references:
+      - {source: iec61968-11, clause: SwitchInfo.ratedCurrent}
+    cim_classes: [Switch, SwitchInfo]
+    equipment_types: [breaker, switch]
+    parameters: [demand_factor]
+
+  - id: PROT-005
+    title: No fuse upstream of a recloser or breaker
+    category: protection
+    severity: warning
+    statement: >-
+      Reclosers, breakers and sectionalisers are not placed downstream of a fuse; fuses protect laterals and
+      transformers below the interrupting devices.
+    rationale: >-
+      Coordination grades from the source: breaker, then reclosers, then lateral fuses, then transformer fuses.
+      A fuse upstream of a recloser cannot be saved by fast reclosing and blows before the recloser acts.
+    evidence: >-
+      Of the 56 reclosers and fault interrupters in the CIM data, 55 have no fuse between them and the source;
+      one CYME feeder has 4 breakers downstream of a fuse.
+    references:
+      - {source: sandc-200-t76, clause: recloser - fuse coordination}
+      - {source: cim-training, clause: "AUTOMATIC_RECLOSER, VAC_FAULT_INTERRUPTER"}
+    cim_classes: [Recloser, Breaker, Fuse]
+    equipment_types: [recloser, breaker, fuse]
+
+  - id: PROT-006
+    title: Fuse ratings decrease downstream
+    category: protection
+    severity: warning
+    statement: >-
+      A fuse is rated at most as high as the nearest fuse upstream of it (ratio at least fuse_series_ratio_min),
+      so the fuse closest to a fault blows first.
+    rationale: Series fuses coordinate only when the downstream (protecting) link is smaller than the upstream (protected) link.
+    evidence: >-
+      Engineering practice. On the CIM data it reports 34 feeders, because the export gives cutouts a generic
+      50 A rating that exceeds the 15-40 A branch fuses above them.
+    references:
+      - {source: sandc-200-t76}
+    cim_classes: [Fuse, SwitchInfo]
+    equipment_types: [fuse]
+    parameters: [fuse_series_ratio_min]
+
+  # ======================================================================== equipment
+  - id: EQP-001
+    title: Equipment exists in the library
+    category: equipment
+    severity: error
+    statement: Every device references an equipment id that exists in the equipment library.
+    rationale: Ratings and impedances come from the datasheet (AssetInfo); without it nothing can be calculated.
+    references:
+      - {source: iec61968-11, clause: "AssetInfo, PowerSystemResource.AssetDatasheet"}
+      - {source: qocdc, clause: DanglingReference}
+    cim_classes: [AssetInfo]
+
+  - id: EQP-002
+    title: No placeholder equipment
+    category: equipment
+    severity: warning
+    statement: Placeholder ids (DEFAULT, NA, XMER, 0/0 kV transformers) should be replaced by real catalogue items.
+    rationale: Placeholders import cleanly but carry no usable ratings.
+    references:
+      - {source: cyme-training}
+    cim_classes: [AssetInfo]
+
+  - id: EQP-003
+    title: Standard transformer ratings
+    category: equipment
+    severity: warning
+    statement: Transformers use a preferred kVA rating (standard_transformer_kva).
+    rationale: Standard sizes are stocked, interchangeable and have published fuse tables.
+    evidence: >-
+      The CYME feeders use preferred ratings only (with 990 kVA, an Indian utility size). The CIM data uses the
+      IEEE ratings 10-2 500 kVA for almost all units; 43 non-standard ratings (banks such as 87.5 or 125 kVA)
+      are reported on 51 feeders.
+    references:
+      - {source: ieee-c57.12.20}
+      - {source: is1180}
+      - {source: cim-training, clause: xfrmrassetinfo_normalmva}
+    cim_classes: [TransformerTankInfo, PowerTransformer]
+    equipment_types: [transformer]
+    parameters: [standard_transformer_kva]
+
+  - id: EQP-004
+    title: Line impedance is plausible
+    category: equipment
+    severity: warning
+    statement: >-
+      A line or cable type has positive-sequence resistance and reactance above line_r_min_ohm_per_km and
+      line_x_min_ohm_per_km, and zero-sequence resistance at least its positive-sequence resistance. (X0 may be
+      below X1 for screened cables and is not checked.)
+    rationale: >-
+      Near-zero impedances are placeholders that hide voltage drop and short-circuit current; the zero-sequence
+      return path (neutral, screen or earth) only adds resistance.
+    evidence: >-
+      694 conductor rows in the CIM data carry r = x = 0.00001 ohm/km (bus jumpers and placeholders); they are
+      reported on 59 CIM feeders. The CYME library passes.
+    references:
+      - {source: qocdc, clause: "ACLineSegmentR, ACLineSegmentX (EQ_BRANCH_X_LIMIT)"}
+      - {source: iec61968-13, clause: PerLengthSequenceImpedance}
+    cim_classes: [ACLineSegment, WireInfo]
+    equipment_types: [cable, overhead_line]
+    parameters: [line_r_min_ohm_per_km, line_x_min_ohm_per_km]
+
+  # ======================================================================== loading
+  - id: LOAD-001
+    title: Conductor ampacity
+    category: loading
+    severity: error
+    statement: Estimated peak current must not exceed the cable or line rating.
+    rationale: Overloaded conductors anneal, sag or fail thermally.
+    references:
+      - {source: iec61968-11, clause: WireInfo.ratedCurrent}
+    cim_classes: [ACLineSegment, WireInfo]
+    equipment_types: [cable, overhead_line]
+    parameters: [demand_factor]
+
+  - id: LOAD-002
+    title: Transformer loading
+    category: loading
+    severity: warning
+    statement: Connected load on a transformer should stay below dt_loading_max_pct of its rating (dt_loading_warn_pct is the planning target).
+    rationale: Transformer life is set by insulation temperature; planning leaves headroom for growth.
+    references:
+      - {source: cyme-training}
+    cim_classes: [PowerTransformer, EnergyConsumer]
+    equipment_types: [transformer]
+    parameters: [dt_loading_warn_pct, dt_loading_max_pct, demand_factor]
+
+  - id: LOAD-003
+    title: Feeder capacity envelope
+    category: loading
+    severity: warning
+    statement: Installed transformer kVA and connected load stay within the feeder envelope.
+    rationale: Larger feeders exceed the substation bay rating and lose the ability to transfer load.
+    references:
+      - {source: cyme-training, clause: learned design profile}
+    cim_classes: [Feeder, EnergyConsumer]
+    parameters: [max_installed_kva, max_firm_kva]
+
+  - id: ENV-001
+    title: Feeder size envelope
+    category: loading
+    severity: warning
+    statement: Three-phase conductor length and transformer count stay within the learned envelope.
+    rationale: Long, heavily tapped feeders have poor voltage and reliability.
+    references:
+      - {source: cyme-training, clause: learned design profile}
+    cim_classes: [Feeder]
+    parameters: [max_conductor_length_3p_m, max_transformers]
+
+  - id: VD-001
+    title: Voltage drop
+    category: loading
+    severity: warning
+    statement: Voltage drop from the source to any node stays within max_voltage_drop_pct (needs a load-flow result).
+    rationale: Customers must be supplied within the service voltage range.
+    references:
+      - {source: ansi-c84.1, clause: Range A (+/-5 %)}
+    cim_classes: [ACLineSegment, BaseVoltage]
+    parameters: [max_voltage_drop_pct]
+
+  # ======================================================================== compensation and DER
+  - id: CAP-001
+    title: Capacitor control settings are consistent
+    category: compensation
+    severity: error
+    statement: >-
+      A switched capacitor bank switches on below and off above its thresholds: v_on_pu < v_off_pu, both within
+      capacitor_v_min_pu and capacitor_v_max_pu.
+    rationale: Inverted or out-of-range thresholds make a bank hunt (switch on and off repeatedly) or never act.
+    evidence: All 193 switched capacitor banks in the CIM data switch on at 0.95-1.017 pu and off at 1.033-1.054 pu.
+    references:
+      - {source: qocdc, clause: "VoltageLimitsConsistency (high limit above low limit)"}
+      - {source: ansi-c84.1, clause: Range A}
+      - {source: cim-training, clause: "shunt_v_thr_on, shunt_v_thr_off"}
+    cim_classes: [LinearShuntCompensator]
+    equipment_types: [shunt_capacitor]
+    parameters: [capacitor_v_min_pu, capacitor_v_max_pu]
+
+  - id: CAP-002
+    title: Capacitors do not over-compensate
+    category: compensation
+    severity: warning
+    statement: >-
+      Installed capacitor kvar stays within capacitor_max_reactive_ratio times the feeder's reactive demand at
+      the planning load.
+    rationale: Over-compensation drives the feeder leading, raising voltage at light load.
+    evidence: >-
+      Reported on 45 CIM feeders, partly because 3 208 of the 6 851 exported loads carry no P or Q.
+    references:
+      - {source: ansi-c84.1}
+    cim_classes: [LinearShuntCompensator, EnergyConsumer]
+    equipment_types: [shunt_capacitor]
+    parameters: [capacitor_max_reactive_ratio]
+
+  - id: DER-001
+    title: DER within transformer rating
+    category: der
+    severity: warning
+    statement: >-
+      Distributed generation behind a distribution transformer is rated at most der_max_dt_ratio times the
+      transformer's kVA.
+    rationale: >-
+      Reverse power above the transformer rating overloads it and raises secondary voltage; IEEE 1547 sets the
+      interconnection requirements, the utility sets the hosting limit.
+    evidence: >-
+      Behind the 1 850 CIM transformers with DER the median DER is 23 % of the transformer rating; 63
+      transformers on 24 feeders carry more DER than their rating and are reported.
+    references:
+      - {source: ieee1547}
+      - {source: cim-training, clause: "SGEN, GEN"}
+    cim_classes: [PowerTransformer, EnergyConsumer, PowerElectronicsConnection, SynchronousMachine]
+    equipment_types: [transformer]
+    parameters: [der_max_dt_ratio]
+
+  - id: DER-002
+    title: DER ratings are complete
+    category: der
+    severity: error
+    statement: >-
+      A PV, battery or generator device states its active power rating (attribute kw > 0); a battery also its
+      energy capacity (kwh > 0) and a state-of-charge window inside 0-100 % with the minimum below the maximum.
+      A kVA rating, when given, is not below the kW rating; a power factor is within -1..1 and not 0; a PV control
+      mode is fixed_pf, volt_var or volt_watt; a battery dispatch mode is discharge, charge, idle or schedule (24
+      hourly kW values).
+    rationale: >-
+      DER carry their ratings as device attributes, not library records; a study cannot model a DER without
+      them (the Gridwright Study service skips a DER with no kW rating and reports it).
+    references:
+      - {source: ieee1547}
+      - {source: iec61970-301, clause: "PowerElectronicsConnection.ratedS, BatteryUnit.ratedE"}
+    cim_classes: [PowerElectronicsConnection, BatteryUnit, SynchronousMachine]
+
+  - id: DER-003
+    title: DER is energised
+    category: der
+    severity: warning
+    statement: PV, battery and generator devices must be reachable from the source through closed sections.
+    rationale: >-
+      A DER on a de-energised part of the feeder produces nothing in the normal state (anti-islanding trips it)
+      and usually means a wrong open point or a missing connection.
+    references:
+      - {source: ieee1547, clause: "8.1 Unintentional islanding"}
+      - {source: iec61970-301, clause: "Equipment.normallyInService"}
+    cim_classes: [PowerElectronicsConnection, SynchronousMachine]
+
+  # ======================================================================== geo
+  - id: GEO-001
+    title: Georeferenced nodes
+    category: geo
+    severity: error
+    statement: In geo mode every node has WGS84 coordinates.
+    rationale: A map network without coordinates cannot be drawn, routed or measured.
+    references:
+      - {source: iec61968-11, clause: "Location, PositionPoint"}
+    cim_classes: [Location, PositionPoint]
+
+  - id: GEO-002
+    title: Lengths match geometry
+    category: geo
+    severity: warning
+    statement: A conductor's stored length is within geo_length_tolerance_pct (or geo_length_tolerance_m) of its drawn geometry.
+    rationale: Length drives impedance; a drawn route and a stored length that disagree hide errors.
+    references:
+      - {source: iec61970-301, clause: Conductor.length}
+    cim_classes: [Location, Conductor]
+    parameters: [geo_length_tolerance_pct, geo_length_tolerance_m]
+
+  # ======================================================================== naming
+  - id: NAME-001
+    title: Feeder naming convention
+    category: naming
+    severity: info
+    statement: Feeder codes follow <SS>-<kV>KV-<6 digits> and names are upper-case.
+    rationale: Codes are the planner's search key across systems.
+    references:
+      - {source: cyme-training}
+    cim_classes: [IdentifiedObject, Feeder]
+    parameters: [feeder_code_pattern]
+
+  - id: HIER-001
+    title: Valid hierarchy
+    category: hierarchy
+    scope: hierarchy
+    severity: error
+    statement: Codes are unique per level and every entity references an existing parent.
+    rationale: The circle > division > sub-division > substation > feeder tree is how planners navigate.
+    references:
+      - {source: cim17, clause: "GeographicalRegion, SubGeographicalRegion, Substation.Region"}
+    cim_classes: [GeographicalRegion, SubGeographicalRegion, Substation]
+
+  # ======================================================================== CIM conformance
+  - id: CIM-001
+    title: Series equipment joins two connectivity nodes
+    category: cim
+    severity: error
+    statement: >-
+      Series ConductingEquipment (ACLineSegment, Switch, PowerTransformer) has two Terminals on two different
+      ConnectivityNodes; shunt equipment (EnergyConsumer, EnergySource, LinearShuntCompensator) has exactly one.
+    rationale: Terminal cardinality is what makes topology processing possible.
+    references:
+      - {source: qocdc, clause: "TerminalCount1, TerminalCount2, SwitchTerminals"}
+      - {source: cim17, clause: "Terminal.ConductingEquipment [1], Terminal.ConnectivityNode [0..1]"}
+    cim_classes: [Terminal, ConnectivityNode, ConductingEquipment]
+
+  - id: CIM-002
+    title: No isolated connectivity nodes
+    category: cim
+    severity: warning
+    statement: A ConnectivityNode exists to join Terminals; a node no Terminal connects to should be removed.
+    rationale: Isolated nodes are leftovers of edits and confuse tracing.
+    references:
+      - {source: qocdc, clause: CNTerminals}
+    cim_classes: [ConnectivityNode, Terminal]
+
+  - id: CIM-003
+    title: Line segments have a length
+    category: cim
+    severity: error
+    statement: Conductor.length is positive for every ACLineSegment.
+    rationale: Impedance is per-length impedance times length; CDPSM requires length in all four line models.
+    references:
+      - {source: cimhub, clause: "Conductor.length required (Fig. 2)"}
+      - {source: iec61970-301, clause: Conductor.length}
+    cim_classes: [ACLineSegment, Conductor]
+
+  - id: CIM-004
+    title: One line segment per section
+    category: cim
+    severity: warning
+    statement: >-
+      An ACLineSegment is one conductor run between two terminals; a section carrying several conductors maps
+      to series segments of unknown order and should be split.
+    rationale: Order matters for voltage drop and for placing devices between the segments.
+    references:
+      - {source: iec61970-301, clause: "Wires: ACLineSegment"}
+    cim_classes: [ACLineSegment]
+
+  - id: CIM-005
+    title: Datasheets carry current ratings
+    category: cim
+    severity: warning
+    statement: WireInfo.ratedCurrent and SwitchInfo.ratedCurrent are present for every line and switch datasheet.
+    rationale: Without ratings, loading and protection checks are blind.
+    references:
+      - {source: iec61968-11, clause: "WireInfo.ratedCurrent, SwitchInfo.ratedCurrent"}
+    cim_classes: [WireInfo, SwitchInfo, AssetInfo]
+
+  - id: CIM-006
+    title: Transformers have two rated ends
+    category: cim
+    severity: error
+    statement: >-
+      A two-winding PowerTransformer has PowerTransformerEnd 1 (high voltage) and 2 (low voltage), each with
+      ratedU, and ratedS; end 1 is the higher voltage.
+    rationale: Per-unit conversion and short-circuit calculation need both rated voltages.
+    references:
+      - {source: qocdc, clause: "PowerTransformerEndRatedU, PTTerminalConsistency"}
+      - {source: cimhub, clause: "highest ratedU end is endNumber 1 (Fig. 6, 25)"}
+    cim_classes: [PowerTransformer, PowerTransformerEnd, TransformerEndInfo]
+
+  - id: CIM-007
+    title: Only switches are normally open
+    category: cim
+    severity: error
+    statement: >-
+      normalOpen is an attribute of Switch and its subclasses (Breaker, LoadBreakSwitch, Fuse, Recloser,
+      Sectionaliser); a line, transformer or load cannot be open.
+    rationale: Opening non-switching equipment has no physical meaning and breaks exchange.
+    references:
+      - {source: cim17, clause: Switch.normalOpen}
+      - {source: qocdc, clause: SwitchOpenVsConnected}
+    cim_classes: [Switch]
+
+  - id: CIM-008
+    title: Energy source matches the base voltage
+    category: cim
+    severity: error
+    statement: The EnergySource at the feeder head and the feeder's equipment share one BaseVoltage.
+    rationale: A source at another voltage than its feeder is a unit or data error.
+    references:
+      - {source: qocdc, clause: "NominalVoltage, CEBaseVoltage, EnergySourceVoltage"}
+    cim_classes: [EnergySource, BaseVoltage]
+
+  - id: CIM-009
+    title: Terminal phases within the section
+    category: cim
+    severity: error
+    statement: Terminal.phases of equipment on a section is a subset of the phases the section carries.
+    rationale: Equipment cannot connect to a phase conductor that is not there.
+    references:
+      - {source: cim17, clause: "Terminal.phases (if missing, ABC is assumed)"}
+      - {source: iec61968-13, clause: "a 3-phase load on a 2-phase line is a modelling error"}
+    cim_classes: [Terminal, PhaseCode]
+
+  - id: CIM-010
+    title: Winding connections match the vector group
+    category: cim
+    severity: warning
+    statement: >-
+      A three-phase transformer's winding connections (PowerTransformerEnd.connectionKind) agree with its vector
+      group: D/d is delta, Y/y and YN/yn are wye (YN grounded).
+    rationale: The vector group is derived from connectionKind and phaseAngleClock; a contradiction gives a wrong phase shift and earthing.
+    evidence: >-
+      2 508 Dyn1 transformers in the CIM data have a grounded-wye secondary as expected; 247 records labelled
+      Dyn with a delta secondary (27 datasheets) are reported.
+    references:
+      - {source: iec61968-13, clause: "PowerTransformerEnd.connectionKind, phaseAngleClock, vectorGroup"}
+      - {source: qocdc, clause: WindingConnectionAngle}
+    cim_classes: [PowerTransformerEnd, PowerTransformer]
+    equipment_types: [transformer]
+
+  # ======================================================================== hand-drawn SLD import (scope: sketch)
+  - id: SKETCH-001
+    title: No open recognition issue
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: >-
+      Every issue found while reading a hand-drawn SLD (lines meeting in an unclear knot, a symbol with more wires
+      than terminals, the vision model and the traced lines disagreeing) is resolved by the planner before the
+      network is approved. Each issue keeps its own severity; informational ones never block.
+    rationale: >-
+      Recognition is evidence, not truth. An unresolved ambiguity would otherwise become a wrong connection in a
+      network that downstream studies (load flow, short circuit) trust.
+    references:
+      - {source: sketch-import, clause: "Principles 1 and 3; step 5"}
+    cim_classes: [Terminal, ConnectivityNode]
+  - id: SKETCH-002
+    title: Proposed connections are confirmed
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: >-
+      A connection the system only proposed (near miss, symbols drawn touching, seen by the vision model only) is
+      confirmed or rejected by the planner when its confidence is below `sketch_min_confidence`; above it the
+      connection is reported as a warning.
+    rationale: Never present an uncertain AI-generated connection as verified electrical connectivity.
+    references:
+      - {source: sketch-import, clause: "Principle 1; step 3 fusion"}
+    cim_classes: [Terminal, ConnectivityNode]
+    parameters: [sketch_min_confidence]
+  - id: SKETCH-003
+    title: Required ratings are known
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: >-
+      Each piece of equipment has the attributes its symbol requires (library equipment, conductor length, load
+      kVA, source voltage). A value the system suggested is reported as a warning until the planner accepts it;
+      a missing value is an error.
+    rationale: >-
+      Load flow, short-circuit and capacity studies need ratings; a silently defaulted rating looks like data but
+      is a guess.
+    references:
+      - {source: sketch-import, clause: "Principle 3; step 4 equipment matching"}
+      - {source: iec61968-11, clause: "AssetInfo"}
+    cim_classes: [AssetInfo, ACLineSegment, EnergyConsumer, EnergySource]
+  - id: SKETCH-004
+    title: Every symbol has a CIM class
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: Every recognised symbol is mapped to a catalogue type and therefore to a CIM class.
+    rationale: An unclassified symbol cannot be modelled; guessing its type changes the network's electrical behaviour.
+    references:
+      - {source: iec60617, clause: "Graphical symbols for diagrams"}
+      - {source: sketch-import, clause: "Step 1 symbol catalogue"}
+    cim_classes: [Equipment]
+  - id: SKETCH-005
+    title: Unconnected equipment is intended
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: >-
+      Equipment that cannot be reached from the source through active connections is either connected by the
+      planner or marked as intentionally disconnected (spare equipment, a boundary, a future extension).
+      Normally-open points are not a reason: they are traversed for this check.
+    rationale: >-
+      Isolated equipment on a sketch usually means a missed or mis-read wire, but disconnected equipment can be
+      legitimate; the planner decides, the system never rejects or connects it on its own.
+    references:
+      - {source: sketch-import, clause: "Step 5 validation and review policy"}
+    cim_classes: [ConnectivityNode, Terminal]
+  - id: SKETCH-006
+    title: One source feeds the sketch
+    category: sketch
+    scope: sketch
+    severity: error
+    statement: Exactly one source (grid / substation bus symbol) is drawn, so the feeder head and the direction of supply are known.
+    rationale: Orientation of every section, protection order and load flow depend on where the supply comes from.
+    references:
+      - {source: iec61970-301, clause: "EnergySource; Feeder.NormalHeadTerminal"}
+      - {source: sketch-import, clause: "Step 4 orientation"}
+    cim_classes: [EnergySource, Feeder]

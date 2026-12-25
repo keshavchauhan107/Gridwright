@@ -1,0 +1,391 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, InjectionToken, computed, effect, inject, signal, untracked } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+import { API } from '../../core/api.service';
+import { ChatService } from '../../core/chat.service';
+import type { ScreenContext, VoiceDecision } from '../../core/models';
+import { WorkspaceStore } from '../../core/workspace.store';
+import { VoiceInput } from '../chat/composer/voice-input';
+import type { ClosedInfo, EngineUnavailable, GridVoiceSession, SessionOptions, StreamEvent } from './gridwright-voice-session';
+import { LiveDraft } from './live-draft';
+import { buildScreenContext } from './screen-context';
+import { VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
+import { VoiceService, fallbackNotice, hasBrowserSpeech } from './voice.service';
+
+/** Screen changes are sent to the stream at most this often. */
+const CONTEXT_DEBOUNCE_MS = 400;
+/**
+ * After the composer sent a message in dictate mode, a decision that would type into the (emptied) draft is dropped
+ * when it arrives within this time: its words were said before or while the message went out (browser speech's
+ * /voice/route call that was in flight at the send). Gridwright Voice finals are judged by their session instead.
+ */
+export const STALE_AFTER_SEND_MS = 1500;
+
+/** What the controller uses of a GridVoiceSession (tests pass a fake). */
+export type VoiceSession = Pick<GridVoiceSession, 'open' | 'stop' | 'close' | 'sendContext'>;
+
+/** How a decision is applied: the phrase as routed, its Gridwright Voice utterance, whether its session was stopped by a send. */
+export interface ApplyOptions {
+  said?: string;
+  utterance?: string;
+  stale?: boolean;
+}
+
+/** Makes the stream session; the default loads the capture and stream code lazily, tests provide a fake. */
+export const GRID_VOICE_SESSION = new InjectionToken<(opts: SessionOptions) => Promise<VoiceSession>>('GridVoiceSession', {
+  providedIn: 'root',
+  factory: () => async (opts) => new (await import('./gridwright-voice-session')).GridVoiceSession(opts),
+});
+
+/**
+ * The voice engines and what a recognised sentence does (docs/voice-control.md §3, §6, §7.1). Loaded lazily by
+ * VoiceService the first time the mic is used; the Gridwright Voice capture and stream code is a further lazy chunk.
+ *
+ * - `gridwright-voice`: WS /voice/stream (start → ready, PCM16 frames, `context` when the screen changes, `stop`); each
+ *   `final` event carries the decision. After `stop` the stream stays open until the server has sent the last finals
+ *   ("Finishing…"); a second stop gives them up. If the engine is unavailable the browser engine takes over.
+ * - `browser`: the Web Speech API (composer/voice-input.ts). Every settled phrase is routed through POST /voice/route
+ *   with the screen context, in both modes, and the decision is carried out like a Gridwright Voice final.
+ *
+ * In dictate mode the words appear in the composer as they are spoken (LiveDraft: in-progress words after what was
+ * typed, replaced by the settled phrase; a control's or a stale final's words are removed). A send stops listening;
+ * finals of words said before the send are discarded, not typed.
+ */
+@Injectable({ providedIn: 'root' })
+export class VoiceController {
+  private readonly http = inject(HttpClient);
+  private readonly store = inject(WorkspaceStore);
+  private readonly chat = inject(ChatService);
+  private readonly voice = inject(VoiceService);
+  private readonly createSession = inject(GRID_VOICE_SESSION);
+
+  readonly listening = computed(() => this.streaming() || !!this.browser()?.listening());
+  /** `stop` was sent to Gridwright Voice; the stream is open until the server has sent the last finals and closes it. */
+  readonly finishing = signal(false);
+  /** Words being recognised right now, for the voice line (in dictate mode they are in the composer instead). */
+  readonly partial = computed(() => {
+    if (this.voice.mode() === 'dictate') return '';
+    const browser = this.browser();
+    return browser ? browser.interim() : this.streamPartial();
+  });
+
+  private readonly streaming = signal(false);
+  private readonly streamPartial = signal('');
+  private readonly browser = signal<VoiceInput | null>(null);
+  private session: VoiceSession | null = null;
+  /** Dictation into the composer, live. */
+  private readonly live = new LiveDraft(() => this.voice.composer);
+  /** The decision being applied right now (its phrase's live words are replaced by what it types, or removed). */
+  private applying: { phrase: string; utterance?: string; typed: boolean } | null = null;
+  /** Sessions stopped by a send in dictate mode: their remaining finals were said before the send and are dropped. */
+  private readonly stoppedBySend = new WeakSet<VoiceSession>();
+  /** When the composer last sent a message in dictate mode (0 = never). */
+  private sentAt = 0;
+  /** Bumped by stop(): a start still on its way (status, stream, microphone) is dropped. */
+  private startTicket = 0;
+  private contextTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastContext = '';
+
+  constructor() {
+    // While Gridwright Voice listens, send the screen context when it changes (debounced; the latest one routes).
+    effect(() => {
+      if (!this.streaming()) return;
+      const context = buildScreenContext(this.store);
+      untracked(() => this.queueContext(context));
+    });
+  }
+
+  async start(): Promise<void> {
+    if (this.listening() || this.voice.connecting()) return;
+    if (this.finishing()) this.stopSession(false); // a new start gives the previous session's last words up
+    const ticket = ++this.startTicket;
+    this.voice.connecting.set(true);
+    try {
+      await this.voice.statusReady;
+      // Gridwright Voice is configured but was down (or failed): it may be back
+      const known = this.voice.status();
+      if (this.voice.engine() === 'browser' && (known?.configured || known?.engine === 'gridwright-voice')) await this.voice.loadStatus();
+      if (ticket !== this.startTicket) return; // stopped while waiting
+      if (this.voice.engine() === 'gridwright-voice' && (await this.startGridVoice(ticket))) return;
+    } finally {
+      this.voice.connecting.set(false);
+    }
+    if (ticket !== this.startTicket) return;
+    // Gridwright Voice is configured and reachable but cannot be used right now: say why before browser speech is used
+    const status = this.voice.status();
+    if (status?.configured && status.engine === 'browser' && status.error) this.store.notify(fallbackNotice(status.error), 'info');
+    this.startBrowser();
+  }
+
+  /**
+   * Stop listening. With Gridwright Voice the last utterance is still flushed and carried out: the stream stays open
+   * ("Finishing…") until the server closes it; stop() again during that wait closes it at once.
+   */
+  stop(): void {
+    this.startTicket++;
+    this.voice.connecting.set(false);
+    this.stopSession(false);
+    this.stopBrowser();
+  }
+
+  /**
+   * The composer sent a message in dictate mode: stop listening, and drop what was still being recognised (the open
+   * utterance is reset on the server; finals that still arrive from this session, or within STALE_AFTER_SEND_MS from
+   * browser speech, were said before the send and are not typed into the emptied composer).
+   */
+  messageSent(): void {
+    this.sentAt = Date.now();
+    this.live.reset(); // the words shown went out with the message; the composer empties the draft itself
+    this.startTicket++;
+    this.voice.connecting.set(false);
+    this.stopSession(true);
+    this.stopBrowser();
+  }
+
+  /** The mode changed: words in progress leave the composer when dictation is off (they show in the voice line). */
+  modeChanged(): void {
+    if (this.voice.mode() !== 'dictate') this.live.interim('');
+  }
+
+  /** Route a sentence (browser speech, or a Gridwright Voice final without a decision) and carry it out. */
+  async route(text: string, opts: ApplyOptions = {}): Promise<void> {
+    const said = text.trim();
+    if (!said) return;
+    let decision: VoiceDecision;
+    try {
+      decision = await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/route`, {
+        text: said, context: buildScreenContext(this.store), thread_id: this.chat.threadId(),
+      }));
+    } catch {
+      decision = chatFallback(said); // no router (older server): the assistant reads it, dictation types it
+    }
+    this.apply(decision, { ...opts, said });
+  }
+
+  /**
+   * Carry out a decision in the current mode. `said` is the phrase as routed (in dictate mode its words are already
+   * in the composer): a decision that types replaces them, any other removes them. `stale`: the decision comes from
+   * a session stopped by a send.
+   */
+  apply(decision: VoiceDecision, opts: ApplyOptions = {}): void {
+    const phrase = (opts.said ?? decision.text ?? '').trim();
+    if (this.isStale(decision, !!opts.stale)) {
+      this.live.drop(phrase, opts.utterance);
+      return;
+    }
+    const applying = { phrase, utterance: opts.utterance, typed: false };
+    this.applying = applying;
+    try {
+      const label = applyDecision(decision, this.voice.mode(), this.target);
+      if (!applying.typed) this.live.drop(phrase, opts.utterance); // a control, noise: its words go
+      if (label) this.voice.showRecognised(label);
+    } finally {
+      this.applying = null;
+    }
+  }
+
+  /** In dictate mode, words that were said before the composer sent its message must not be typed after it. */
+  private isStale(decision: VoiceDecision, fromStoppedSession: boolean): boolean {
+    if (this.voice.mode() !== 'dictate' || !typesIntoDraft(decision, 'dictate')) return false;
+    return fromStoppedSession || Date.now() - this.sentAt < STALE_AFTER_SEND_MS;
+  }
+
+  // ------------------------------------------------------------------ Gridwright Voice
+  /** True when Gridwright Voice took over (listening, or the mic failed: told already); false to fall back to browser speech. */
+  private async startGridVoice(ticket: number): Promise<boolean> {
+    const context = buildScreenContext(this.store);
+    const language = this.voice.status()?.language;
+    let session!: VoiceSession;
+    try {
+      session = await this.createSession({
+        url: streamUrl(),
+        start: { context, thread_id: this.chat.threadId(), ...(language ? { language } : {}) },
+        onEvent: (e) => this.onStreamEvent(session, e),
+        onClosed: (info) => this.onStreamClosed(session, info),
+      });
+    } catch {
+      if (ticket !== this.startTicket) return true;
+      return this.fallBack(fallbackNotice());
+    }
+    this.session = session;
+    try {
+      await session.open();
+    } catch (err) {
+      if (this.session === session) this.session = null;
+      if (ticket !== this.startTicket) return true; // stopped meanwhile: nothing to report
+      if (err instanceof Error && err.name === 'MicError') {
+        this.store.notify(err.message, 'error');
+        return true;
+      }
+      // the server said why (an error before ready: unauthorised, busy, the proxy's message), else the generic text
+      const failure = err as Partial<EngineUnavailable> | null;
+      return this.fallBack(failure?.upstream ? fallbackNotice(failure.code, failure.message) : fallbackNotice());
+    }
+    if (ticket !== this.startTicket) {
+      // the mic button was pressed again while connecting
+      session.close();
+      if (this.session === session) this.session = null;
+      return true;
+    }
+    this.lastContext = JSON.stringify(context);
+    this.streaming.set(true);
+    return true;
+  }
+
+  private fallBack(notice: string): false {
+    this.store.notify(notice, 'info');
+    this.voice.engine.set('browser');
+    return false;
+  }
+
+  /**
+   * Stop the stream session. The first stop asks the server to flush (the socket stays open while it does); a stop
+   * during that wait closes the socket at once. `discard`: the composer sent its message (dictate mode).
+   */
+  private stopSession(discard: boolean): void {
+    const session = this.session;
+    if (!session) return;
+    if (this.finishing()) {
+      this.finishing.set(false);
+      session.close();
+      return;
+    }
+    const wasStreaming = this.streaming();
+    this.streaming.set(false);
+    this.streamPartial.set('');
+    if (!wasStreaming) {
+      session.close(); // still connecting: nothing to flush
+      return;
+    }
+    if (discard) this.stoppedBySend.add(session);
+    this.finishing.set(session.stop({ discard }));
+  }
+
+  /** A session's events; a stopped session still delivers its last finals (flushed on stop) until the server closes. */
+  private onStreamEvent(session: VoiceSession, e: StreamEvent): void {
+    const current = this.session === session && this.streaming();
+    switch (e.type) {
+      case 'partial':
+        if (!current) break;
+        this.streamPartial.set(e.text ?? '');
+        if (this.voice.mode() === 'dictate') this.live.interim(e.text ?? '', e.utterance_id); // the words appear as spoken
+        break;
+      case 'final': {
+        if (current) this.streamPartial.set('');
+        const opts: ApplyOptions = { stale: this.stoppedBySend.has(session), utterance: e.utterance_id };
+        if (e.decision) this.apply(e.decision, { ...opts, said: e.text });
+        else if (e.text?.trim()) void this.route(e.text, opts);
+        break;
+      }
+      case 'error':
+        if (e.code !== 'engine_unavailable') this.store.notify(e.message || 'Gridwright Voice reported an error', 'error');
+        break;
+    }
+  }
+
+  private onStreamClosed(session: VoiceSession, info: ClosedInfo): void {
+    if (this.session !== session) return;
+    this.session = null;
+    const wasListening = this.streaming();
+    this.streaming.set(false);
+    this.finishing.set(false);
+    this.streamPartial.set('');
+    this.live.keep(); // partial words that never got their final stay as typed
+    if (info.unavailable) {
+      // the speech service went away: carry on with the browser's speech recognition
+      this.voice.engine.set('browser');
+      this.store.notify(fallbackNotice(), 'info');
+      if (wasListening) this.startBrowser();
+    } else if (info.timedOut) {
+      if (!this.stoppedBySend.has(session)) this.store.notify('The last words were not recognised in time', 'error');
+    } else if (!info.requested && wasListening) {
+      this.store.notify(`Voice input stopped${info.reason ? ` (${info.reason})` : ''}`, 'error');
+    }
+  }
+
+  private queueContext(context: ScreenContext): void {
+    if (this.contextTimer) clearTimeout(this.contextTimer);
+    this.contextTimer = setTimeout(() => {
+      this.contextTimer = null;
+      const json = JSON.stringify(context);
+      if (json === this.lastContext || !this.session || !this.streaming()) return;
+      this.lastContext = json;
+      this.session.sendContext(context);
+    }, CONTEXT_DEBOUNCE_MS);
+  }
+
+  // ------------------------------------------------------------------ browser speech
+  /**
+   * The Web Speech API, in either mode: each settled phrase is routed (POST /voice/route) and carried out for the
+   * mode in force when it settles, as a Gridwright Voice final would be. In dictate mode the words in progress appear in the
+   * composer (LiveDraft) and the settled phrase stays there until its decision replaces or removes it; in command
+   * mode they show in the voice line.
+   */
+  private startBrowser(): void {
+    if (!hasBrowserSpeech()) {
+      this.store.notify('Voice input is not available in this browser. Use Chrome or Edge.', 'error');
+      return;
+    }
+    const dictating = () => this.voice.mode() === 'dictate';
+    const input: VoiceInput = new VoiceInput({
+      // with base '' and no kept segments, `text` receives exactly the words in progress
+      text: (words) => this.live.interim(dictating() ? words : ''),
+      base: () => '',
+      error: (message) => this.browserError(input, message),
+      segment: (said) => {
+        if (dictating()) this.live.hold(said); // stays in the composer while the decision is fetched
+        void this.route(said);
+        return false; // the recogniser never writes the draft itself
+      },
+    });
+    this.browser.set(input);
+    input.toggle();
+  }
+
+  private stopBrowser(): void {
+    const browser = this.browser();
+    if (!browser) return;
+    browser.stop();
+    this.browser.set(null);
+    this.live.keep(); // words still in progress stay as typed
+  }
+
+  private browserError(input: VoiceInput, message: string): void {
+    this.store.notify(message, 'error');
+    if (this.browser() === input) this.browser.set(null);
+  }
+
+  // ------------------------------------------------------------------ what decisions act on
+  private readonly target: VoiceTarget = {
+    applyActions: (actions) => this.store.applyActions(actions),
+    notify: (text, tone) => this.store.notify(text, tone),
+    chatBusy: () => this.chat.streaming(),
+    sendChat: (text, model) => void this.chat.send(text, [], { model }).then(() => void this.chat.loadThreads()),
+    stopListening: () => this.voice.stop(),
+    cancelTurn: () => {
+      if (!this.chat.streaming()) return false;
+      this.chat.stop();
+      return true;
+    },
+    decideApproval: (approve) => {
+      const oldest = this.chat.pending()[0];
+      if (!oldest) return false;
+      void this.chat.decide(oldest, approve);
+      return true;
+    },
+    setMode: (mode) => this.voice.setMode(mode),
+    newChat: () => this.chat.newChat(),
+    openHelp: () => this.voice.openHelp(),
+    dictate: (text) => {
+      const applying = this.applying;
+      if (applying) applying.typed = true;
+      this.live.settle(text, applying?.phrase ?? text, applying?.utterance); // replaces the phrase's live words
+    },
+  };
+}
+
+/** Same origin: ws:// on http, wss:// on https. */
+function streamUrl(): string {
+  return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${API}/voice/stream`;
+}

@@ -1,0 +1,57 @@
+{
+  "root": "Stack",
+  "components": {
+    "Stack": {
+      "signature": "Stack(children: (Card | Metrics | Table | Findings | BarChart | LineChart | Callout | Sources | Actions | FeederForm)[])",
+      "description": "Root container; stacks its children vertically."
+    },
+    "Card": {
+      "signature": "Card(title: string, children: (Metrics | Table | Findings | BarChart | LineChart | Callout | Sources | Actions)[], subtitle?: string)",
+      "description": "Titled panel grouping related content, e.g. one feeder."
+    },
+    "Metrics": {
+      "signature": "Metrics(items: {label: string, value: string | number, unit?: string, tone?: \"ok\" | \"warn\" | \"bad\"}[])",
+      "description": "Row of key figures (label, value, unit). Tone colours a value ok, warn or bad."
+    },
+    "Table": {
+      "signature": "Table(columns: string[], rows: (string | number)[][], feederColumn?: number)",
+      "description": "Compact table. Keep to at most 6 columns and 15 rows."
+    },
+    "Findings": {
+      "signature": "Findings(items: {rule: string, severity: \"error\" | \"warning\" | \"info\", message: string, fixable?: boolean}[], feeder?: string, more?: number)",
+      "description": "Validation findings with rule id and severity."
+    },
+    "BarChart": {
+      "signature": "BarChart(title: string, labels: string[], values: number[], unit?: string, limit?: number)",
+      "description": "Horizontal bar chart for a few labelled values, with an optional limit line."
+    },
+    "LineChart": {
+      "signature": "LineChart(title: string, labels: string[], series: {name: string, values: number[], axis?: \"left\" | \"right\"}[], unit?: string, unit2?: string)",
+      "description": "Line chart over a sequence (e.g. 24 hours), several series, optional second axis."
+    },
+    "Callout": {
+      "signature": "Callout(text: string, tone?: \"info\" | \"ok\" | \"warn\" | \"bad\")",
+      "description": "One highlighted sentence: a warning, a note or a next step."
+    },
+    "Sources": {
+      "signature": "Sources(items: {title: string, url: string, excerpt?: string, published?: string}[], label?: string)",
+      "description": "Collapsed list of web sources (title, link, excerpt) from web_search results; only URLs a tool returned."
+    },
+    "Actions": {
+      "signature": "Actions(buttons: (Button | MapButton)[])",
+      "description": "Row of buttons."
+    },
+    "Button": {
+      "signature": "Button(label: string, message: string, variant?: \"primary\" | \"secondary\")",
+      "description": "Button that sends a follow-up message to the assistant."
+    },
+    "MapButton": {
+      "signature": "MapButton(label: string, feeder: string, view?: \"geo\" | \"schematic\")",
+      "description": "Button that shows a feeder on the map without sending a message."
+    },
+    "FeederForm": {
+      "signature": "FeederForm(substation?: string, destination?: string)",
+      "description": "Form to plan a new feeder (substation, destination, DTs, RMUs, mode)."
+    }
+  }
+}

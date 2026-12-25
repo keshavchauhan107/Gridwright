@@ -1,0 +1,1163 @@
+/* ==========================================================================
+   Canvas rules — ported verbatim from the React original (src/styles.css,
+   everything after its Tailwind token block). These define behaviour as much
+   as looks: which terminals show for which tool, hit pads, hover/selection
+   highlights, runtime alarm colours. Change looks through tokens instead.
+   ========================================================================== */
+
+/* The root fills its container. `<OneLineEditor>` / `<OneLineViewer>`
+   default their className to `h-full w-full`, but in the library build every
+   Tailwind utility is scoped as a DESCENDANT of `.ole-root` (`.ole-root
+   .h-full`), so on the root itself those classes match nothing and the
+   component mounted at zero height. `:where()` keeps this at zero
+   specificity: any class or inline style the host puts on the root wins. */
+:where(.ole-root) {
+  width: 100%;
+  height: 100%;
+}
+
+/* Portaled overlays (tooltips, the hover label) mount on <body>, outside the
+   editor, so they need their own `.ole-root` for the scoped utilities and
+   tokens to reach them. But utilities only match DESCENDANTS of `.ole-root`,
+   and the rule above would stretch the wrapper over the whole page: so the
+   wrapper is an empty zero-size box and the styled overlay is its child. */
+.ole-root.ole-portal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  /* `fixed` makes the wrapper a stacking context: lift it, not just the child. */
+  z-index: 100;
+}
+
+/* iOS: disable pull-to-refresh + over-scroll bounce so canvas pans don't
+   flash the browser chrome. Also kill the iOS tap-highlight rectangle and
+   the system text-selection callout that fires on long-press. Scoped to the
+   editor root so embedding hosts keep their own scroll/tap behavior. */
+.ole-root {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+/* Editor-specific exposes the live canvas scale to children for stroke-width
+   compensation. Also disables text selection on the diagram surface.
+   `--ole-label-font-size` is the document's structural-label type size
+   (`DiagramMeta.labelFontSize`); AnnotationLayer overrides it on the label
+   group, this declaration is the 7px default for everything else. */
+.ole-canvas-root {
+  --canvas-scale: 1;
+  --ole-label-font-size: 7px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Glass panel — used by floating chrome (top bar, toolbars, side panels).
+   Chrome text is not selectable to keep drags/clicks crisp; inputs and
+   textareas opt back in below. */
+.ole-glass {
+  background-color: color-mix(in oklch, var(--card) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ole-glass input,
+.ole-glass textarea,
+.ole-glass [contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Library SVG symbols hardcode `stroke="black"` / `fill="black"` from their
+   QElectroTech origin. Rewrite those to `currentColor` via attribute selectors
+   so symbols honor the active theme without mutating the JSON. Applies to
+   palette/outline thumbnails (`.ole-symbol`) AND canvas-rendered elements
+   (`.ole-element`). */
+.ole-symbol,
+.ole-element {
+  color: var(--foreground);
+}
+.ole-symbol [stroke='black'],
+.ole-symbol [stroke='#000'],
+.ole-symbol [stroke='#000000'],
+.ole-element [stroke='black'],
+.ole-element [stroke='#000'],
+.ole-element [stroke='#000000'] {
+  stroke: currentColor;
+}
+.ole-symbol [fill='black'],
+.ole-symbol [fill='#000'],
+.ole-symbol [fill='#000000'],
+.ole-element [fill='black'],
+.ole-element [fill='#000'],
+.ole-element [fill='#000000'] {
+  fill: currentColor;
+}
+
+/* Canvas SVG. The grid lives in <pattern>; this just paints the canvas surface. */
+.ole-canvas-svg {
+  background-color: var(--canvas-bg);
+  touch-action: none;
+}
+
+/* Grid toggle: hide the dot-grid background while keeping the surface. The
+   grid is rendered as the <svg>'s first direct <rect> (see CanvasSvg). */
+.ole-canvas-root.hide-grid .ole-canvas-svg > rect {
+  display: none;
+}
+
+/* Terminals — hidden by default. The wire/place tools (and select-mode
+   selection) reveal them via dedicated rules below. We color them with
+   --selection (teal) instead of --foreground so the dots stand out from
+   the diagram's own black strokes; hollow = unconnected, filled = connected. */
+.ole-terminal {
+  display: none;
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: r 80ms ease-out;
+}
+.ole-terminal[data-connected='true'] {
+  fill: var(--selection);
+}
+.ole-terminal[data-active='true'] {
+  stroke: var(--selection);
+  stroke-width: 4;
+  fill: var(--selection);
+}
+.ole-canvas-root.tool-wire .ole-terminal {
+  display: inline;
+  pointer-events: auto;
+}
+.ole-canvas-root.tool-wire .ole-terminal:hover {
+  r: 5;
+  stroke: var(--selection);
+  cursor: crosshair;
+}
+/* Place tool reveals terminals so users can drag-from-terminal to place
+   a new element pre-connected to that point. */
+.ole-canvas-root.tool-place .ole-terminal {
+  display: inline;
+  pointer-events: auto;
+}
+.ole-canvas-root.tool-place .ole-terminal:hover {
+  r: 5;
+  stroke: var(--selection);
+  cursor: copy;
+}
+
+/* In select mode, terminals on the currently-selected element(s) are
+   visible so the user can grab one and drag-connect to another terminal
+   without switching to the wire tool. */
+.ole-terminal[data-on-selected='true'] {
+  display: inline;
+  pointer-events: auto;
+}
+.ole-terminal[data-on-selected='true']:hover {
+  r: 5;
+  stroke: var(--selection);
+  cursor: crosshair;
+}
+
+/* Terminal-number glyphs (pin digits, e.g. the breaker's "1"/"2") — split
+   from the symbol artwork at library build time. Hidden in normal viewing
+   (they read as noise at diagram zoom, and rotate with the symbol); revealed
+   together with the terminal dots while wiring / placing / selected. Exports
+   never include them (buildExportSvg / DXF only emit `LibraryEntry.svg`). */
+.ole-terminal-labels {
+  display: none;
+  pointer-events: none;
+}
+.ole-canvas-root.tool-wire .ole-terminal-labels,
+.ole-canvas-root.tool-place .ole-terminal-labels,
+.ole-element[data-selected='true'] .ole-terminal-labels {
+  display: inline;
+}
+
+/* Structural annotations — element ID + showOnCanvas params painted next
+   to each symbol by AnnotationLayer. White halo (paint-order: stroke) keeps
+   the text readable when it crosses wires or symbols. */
+
+/* Baseline ink for the whole label layer, so `currentColor` below has a
+   defined value to fall back to. Stated here rather than relied upon from an
+   ancestor: nothing else in the tree sets `color`, so without this a label
+   with no ink class would resolve `currentColor` against the UA default. */
+.ole-annotation-layer {
+  color: var(--foreground);
+}
+.ole-annotation-text {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--ole-label-font-size, 7px);
+  /* `currentColor`, not `var(--foreground)` directly, so an `.ole-ink-*` class
+     on an individual label can override it — which is how a wire label picks
+     up its wire's colour. An explicit `fill` here would win over the ink class
+     and silently do nothing, which is exactly what it did on first attempt:
+     the class was present in the DOM and the text stayed theme-ink. */
+  fill: currentColor;
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* An element's structural label block can be dragged off the library's
+   anchor (stored as `Element.labelOffset`) so a long description clears the
+   wiring. `fill: transparent` is hittable where `none` is not — same trick as
+   `.ole-element-hit` — and the faint hover wash is the only hint that the
+   text is grabbable at all. */
+.ole-element-label-hit {
+  fill: transparent;
+}
+/* Only the select tool moves labels — and read-only mode attaches nothing but
+   the pan tool — so both affordances are keyed off `data-tool`. Otherwise a
+   viewer of a shared link gets a move cursor over text they cannot move. */
+.ole-canvas-root[data-tool='select'] .ole-element-label {
+  pointer-events: auto;
+  cursor: move;
+}
+.ole-canvas-root[data-tool='select'] .ole-element-label:hover .ole-element-label-hit {
+  fill: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+/* Free text annotations — independent notes the user dropped via the text
+   tool. Idle annotations are non-interactive on the body itself; the wrapping
+   group's hit-rect (transparent) catches clicks for select / drag. */
+.ole-free-annotation-text {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  fill: currentColor;
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  user-select: none;
+  pointer-events: none;
+}
+.ole-free-annotation-hit {
+  pointer-events: auto;
+  cursor: move;
+}
+.ole-free-annotation-halo {
+  fill: none;
+  stroke: var(--selection);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* Shape annotations (rect / ellipse / line / table). Ink flows through
+   `currentColor` rather than `var(--foreground)` directly: the group carries
+   `color`, so `.ole-ink-*` recolours a whole shape in one declaration, and an
+   uncoloured shape still resolves to theme ink because `.ole-ann` sets
+   `color: var(--foreground)`. Selection recolors strokes via [data-selected]. */
+.ole-ann,
+.ole-free-annotation {
+  color: var(--foreground);
+}
+.ole-ann-fill {
+  fill: currentColor;
+  opacity: 0.05;
+  pointer-events: none;
+}
+/* No `stroke-width` here on purpose: these shapes carry a user-chosen weight
+   as an SVG presentation attribute, and a CSS declaration ALWAYS beats one, so
+   stating it here silently pinned every shape at 1 no matter what the property
+   panel said. The component's `strokeW()` already defaults to 1, so the
+   hairline default is unchanged. (Same trap as `fill` on .ole-annotation-text,
+   which pinned label colour until it became `currentColor`.) */
+.ole-ann-rect-border {
+  fill: none;
+  stroke: currentColor;
+  pointer-events: none;
+}
+.ole-ann-line {
+  fill: none;
+  stroke: currentColor;
+  pointer-events: none;
+}
+.ole-ann-arrow {
+  fill: currentColor;
+  stroke: none;
+  pointer-events: none;
+}
+/* Fat invisible outline band = the grab/select target for rects and lines.
+   `pointer-events: stroke` keeps a rect's interior click-transparent so a
+   group frame never blocks selecting the elements inside it. */
+.ole-ann-shape-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: move;
+}
+.ole-ann-label {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  fill: currentColor;
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  user-select: none;
+  pointer-events: auto;
+  cursor: move;
+}
+.ole-ann-table-bg {
+  fill: var(--canvas-bg);
+  pointer-events: auto;
+  cursor: move;
+}
+.ole-ann-table-grid {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.5;
+  pointer-events: none;
+}
+.ole-ann-table-border {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  pointer-events: none;
+}
+.ole-ann-table-text {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  fill: currentColor;
+  user-select: none;
+  pointer-events: none;
+}
+.ole-ann[data-selected='true'] .ole-ann-rect-border,
+.ole-ann[data-selected='true'] .ole-ann-line,
+.ole-ann[data-selected='true'] .ole-ann-table-border {
+  stroke: var(--selection);
+}
+.ole-ann[data-selected='true'] .ole-ann-arrow {
+  fill: var(--selection);
+}
+
+/* ---- Named ink palette ---------------------------------------------------
+   One class per `DiagramColor`, setting `color` only. Every drawable already
+   paints with `currentColor` (wires and buses always did; symbols get there
+   via the black→currentColor rewrite above; annotations were converted with
+   this change), so a single declaration recolours a whole object — symbol
+   strokes and fills included — without any per-shape plumbing.
+
+   Values track NAMED_COLORS in lib/colors.ts; the dark variants are lifted so
+   they stay legible on the dark canvas, which is the entire reason the palette
+   is a closed set of names rather than free hex. `default` deliberately has no
+   class: an uncoloured object keeps the DOM it had before colours existed. */
+.ole-ink-red {
+  color: #c0392b;
+}
+.ole-ink-blue {
+  color: #1f6feb;
+}
+.ole-ink-green {
+  color: #197d3f;
+}
+.ole-ink-amber {
+  color: #b45309;
+}
+.ole-ink-gray {
+  color: #6b7280;
+}
+.dark .ole-ink-red,
+.ole-root.dark .ole-ink-red {
+  color: #ff6b6b;
+}
+.dark .ole-ink-blue,
+.ole-root.dark .ole-ink-blue {
+  color: #58a6ff;
+}
+.dark .ole-ink-green,
+.ole-root.dark .ole-ink-green {
+  color: #4ade80;
+}
+.dark .ole-ink-amber,
+.ole-root.dark .ole-ink-amber {
+  color: #fbbf24;
+}
+.dark .ole-ink-gray,
+.ole-root.dark .ole-ink-gray {
+  color: #9ca3af;
+}
+/* Phase colours (IEC 60445) — conductor presets for circuit diagrams. A
+   green-yellow object is green; a green-yellow WIRE also gets yellow stripes
+   (`.ole-pe-stripe`, values from PE_STRIPE in lib/colors.ts). */
+.ole-ink-brown {
+  color: #8b4513;
+}
+.ole-ink-green-yellow {
+  color: #197d3f;
+}
+.dark .ole-ink-brown,
+.ole-root.dark .ole-ink-brown {
+  color: #c9814b;
+}
+.dark .ole-ink-green-yellow,
+.ole-root.dark .ole-ink-green-yellow {
+  color: #4ade80;
+}
+.ole-pe-stripe {
+  fill: none;
+  stroke: #e6b800;
+  pointer-events: none;
+}
+.dark .ole-pe-stripe,
+.ole-root.dark .ole-pe-stripe {
+  stroke: #fde047;
+}
+/* PE chip swatch in the wire inspector: green and yellow halves. */
+.ole-pe-swatch {
+  background: linear-gradient(90deg, #197d3f 50%, #e6b800 50%);
+}
+.dark .ole-pe-swatch,
+.ole-root.dark .ole-pe-swatch {
+  background: linear-gradient(90deg, #4ade80 50%, #fde047 50%);
+}
+/* A selected / hovered PE wire shows the selection colour, not stripes. */
+.ole-pe-stripe[data-selected='true'],
+.ole-wire-hit:hover + .ole-wire + .ole-pe-stripe {
+  display: none;
+}
+
+/* Resize / vertex grips for the selected annotation. Strips (table column /
+   row borders) are invisible but grab the cursor. */
+.ole-annotation-handle {
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: auto;
+}
+.ole-annotation-handle:hover {
+  fill: var(--selection);
+}
+/* Health-check markers (canvas only, never exported). */
+.ole-health-marker {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ole-health-marker circle {
+  fill: #f59e0b;
+  stroke: var(--canvas-bg);
+  stroke-width: 1.5;
+}
+.ole-health-marker[data-severity='error'] circle {
+  fill: #dc2626;
+}
+.ole-health-marker text {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 7.5px;
+  font-weight: 700;
+  fill: #fff;
+  pointer-events: none;
+}
+.ole-health-marker:hover circle {
+  stroke: var(--selection);
+}
+/* Notes (open wire ends and the like): a quiet hollow dot, drawn only while
+   the checks panel is open, so a drawing is not peppered with them. */
+.ole-health-note circle {
+  fill: var(--canvas-bg);
+  stroke: #94a3b8;
+  stroke-width: 1.5;
+}
+/* The issue picked in the panel: a ring that pulses twice, then stays. */
+.ole-health-focus {
+  fill: none;
+  stroke: var(--selection);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  animation: ole-health-pulse 0.7s ease-out 2;
+}
+@keyframes ole-health-pulse {
+  from {
+    stroke-opacity: 0.2;
+    stroke-width: 6;
+  }
+  to {
+    stroke-opacity: 1;
+    stroke-width: 2;
+  }
+}
+/* Load roll-up figure beside a bus / transformer. Sized like element labels
+   (10-25 walkthrough: the 7px version was hard to read at fit zoom). */
+.ole-health-figure {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  fill: #0e7490;
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 3px;
+}
+.dark .ole-health-figure {
+  fill: #67e8f9;
+}
+.ole-health-figure[data-over='true'] {
+  fill: #b45309;
+}
+.dark .ole-health-figure[data-over='true'] {
+  fill: #fbbf24;
+}
+/* The checks panel is read while working on the drawing behind it, and
+   the glass blur made its small text swim over busy diagrams: opaque. */
+.ole-health-panel {
+  background-color: var(--card);
+}
+.ole-health-panel input[type='checkbox'] {
+  accent-color: var(--primary);
+}
+/* Live percentage while dragging a symbol-size grip. */
+.ole-element-scale-readout {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 9px;
+  fill: var(--selection);
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+.ole-annotation-handle-strip {
+  fill: transparent;
+  stroke: none;
+}
+.ole-annotation-handle-strip:hover {
+  fill: var(--selection);
+  opacity: 0.25;
+}
+
+/* Drag-to-draw ghost published by the rect / line / table tools. */
+.ole-ann-draft rect,
+.ole-ann-draft line {
+  fill: none;
+  stroke: var(--selection);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.ole-ann-draft-badge {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 10px;
+  fill: var(--selection);
+  stroke: none;
+}
+
+/* Hover an element → reveal its terminals (others stay hidden). The
+   useHoverHighlight hook tags the cursor's element with .ole-hover-element-host
+   and its terminals with .ole-hover-terminal-on; CSS finishes the look. */
+.ole-terminal.ole-hover-terminal-on {
+  display: inline;
+}
+/* Recolor the hovered element's strokes to selection blue — same affordance
+   as wire hover, so users see "this is what you'd be selecting" before
+   committing the click. */
+.ole-element.ole-hover-element-host [stroke='black'],
+.ole-element.ole-hover-element-host [stroke='#000'],
+.ole-element.ole-hover-element-host [stroke='#000000'] {
+  stroke: var(--selection);
+}
+.ole-element.ole-hover-element-host [fill='black'],
+.ole-element.ole-hover-element-host [fill='#000'],
+.ole-element.ole-hover-element-host [fill='#000000'] {
+  fill: var(--selection);
+}
+
+/* Connectivity hover: only the members of the hovered node light up.
+   Other wires/terminals stay untouched — dimming everything-else proved too
+   noisy on small diagrams. */
+.ole-wire.ole-hover-node-on,
+.ole-terminal.ole-hover-node-on {
+  stroke: var(--selection);
+}
+.ole-terminal.ole-hover-node-on[data-connected='true'] {
+  fill: var(--selection);
+}
+
+/* Selection halo — non-scaling stroke so the box stays 1.5px regardless
+   of zoom; rect uses the library's viewBox in element-local coords and
+   inherits the element's transform. */
+.ole-selection-rect {
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* Wire preview during the wire tool. Anchor stays solid, line is dashed. */
+.ole-wire-preview-line {
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.ole-wire-preview-anchor {
+  fill: var(--selection);
+  stroke: none;
+}
+/* Drop-target indicator during the wire drag — solid dot inside a halo
+   ring so the user sees exactly where a release will land. */
+.ole-wire-preview-target-ring {
+  fill: color-mix(in oklch, var(--selection) 25%, transparent);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+/* Hollow dashed ring = releasing here mints a new junction (empty space or
+   a tap onto an existing wire). */
+.ole-wire-preview-target-ring[data-create='true'] {
+  fill: none;
+  stroke-dasharray: 3 2;
+}
+.ole-wire-preview-target-dot {
+  fill: var(--selection);
+  stroke: var(--canvas-bg);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Busbar preview during the busbar tool. Thicker stroke matches the actual
+   bus rendering; endpoints rounded for a clear "draw line" affordance. */
+.ole-busbar-preview-line {
+  stroke: var(--selection);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 6 4;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.ole-busbar-preview-anchor {
+  fill: var(--selection);
+  stroke: none;
+}
+
+/* Place ghost during the place tool — shape inherits library colors and
+   stroke widths so the ghost visually equals the eventual element. */
+
+/* Bus stretch handles. Visible grips at each end of a selected stretchable
+   element; cursor hints the drag axis. */
+.ole-bus-handle {
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.ole-bus-handle:hover {
+  fill: var(--selection);
+}
+
+/* Wire path edit handles. Vertex = filled corner grip; midpoint = smaller
+   hollow grip that drags a segment perpendicular to its axis (inserts two
+   new corners). Cursor is set inline based on the locked axis. */
+.ole-wire-handle {
+  vector-effect: non-scaling-stroke;
+  pointer-events: auto;
+}
+.ole-wire-vertex {
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+}
+.ole-wire-vertex:hover {
+  fill: var(--selection);
+}
+.ole-wire-midpoint {
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.ole-wire-midpoint-group:hover .ole-wire-midpoint {
+  opacity: 1;
+  fill: var(--selection);
+}
+.ole-wire-midpoint-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+/* Marquee selection box — translucent fill + dashed selection-color stroke. */
+.ole-marquee {
+  fill: color-mix(in oklch, var(--selection) 8%, transparent);
+  stroke: var(--selection);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* Buses inherit `currentColor` so they track light/dark theme like wires. */
+.ole-bus-layer {
+  color: var(--foreground);
+}
+
+/* Junctions — free-standing point connection nodes. A wider transparent circle
+   always catches clicks, but the visible dot follows the schematic solder-dot
+   convention: shown at rest only where 3+ conductors meet (`data-solder`).
+   Corners / pass-throughs stay hidden until the user needs them (see reveal
+   rules below), so the canvas isn't peppered with unnecessary dots. */
+.ole-junction-layer {
+  color: var(--foreground);
+}
+.ole-junction-dot {
+  fill: var(--foreground);
+  stroke: none;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+/* Electrically-required solder dot (3+ conductors) — always visible; it carries
+   the "these wires are joined" meaning that disambiguates a tap from a crossover. */
+.ole-junction[data-solder='true'] .ole-junction-dot {
+  opacity: 1;
+}
+/* Reveal a hidden junction when the user might act on it: pointer over the
+   junction, over a connected wire (same node → .ole-hover-node-on), or when
+   it's selected / part of the selected node. */
+.ole-junction:hover .ole-junction-dot,
+.ole-junction.ole-hover-node-on .ole-junction-dot,
+.ole-junction[data-selected='true'] .ole-junction-dot,
+.ole-junction[data-node-related='true'] .ole-junction-dot {
+  opacity: 1;
+}
+.ole-junction[data-selected='true'] .ole-junction-dot,
+.ole-junction[data-node-related='true'] .ole-junction-dot {
+  fill: var(--selection);
+}
+/* Node hover tints the dot selection-blue to match the highlighted wire. */
+.ole-junction.ole-hover-node-on .ole-junction-dot {
+  fill: var(--selection);
+}
+/* While a drawing / placing tool is active, reveal every junction so users
+   can see (and snap to) all the attach points. Keyed off the `data-tool`
+   attribute set by useTools. */
+.ole-canvas-root[data-tool='wire'] .ole-junction-dot,
+.ole-canvas-root[data-tool='place'] .ole-junction-dot,
+.ole-canvas-root[data-tool='junction'] .ole-junction-dot,
+.ole-canvas-root[data-tool='busbar'] .ole-junction-dot {
+  opacity: 1;
+}
+/* Circuit diagrams: solder dots at a T on a device pin or a bus tap, and pin
+   designations beside the terminals (CircuitMarksLayer). Ink, not handles. */
+.ole-solder-dot-layer,
+.ole-pin-label-layer {
+  color: var(--foreground);
+}
+.ole-solder-dot {
+  fill: currentColor;
+  stroke: none;
+}
+.ole-pin-label {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  fill: currentColor;
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  user-select: none;
+}
+.ole-junction-hit {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ole-canvas-root.tool-wire .ole-junction-hit {
+  cursor: crosshair;
+}
+/* Wire-pull handle on a solo-selected junction: drag the ring to start a wire
+   from the junction; dragging the dot itself still moves it. */
+.ole-junction-wire-handle {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.ole-junction-wire-handle-dot {
+  fill: var(--canvas-bg);
+  stroke: var(--selection);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.ole-junction-wire-handle-group:hover .ole-junction-wire-handle-dot {
+  fill: var(--selection);
+}
+.ole-junction-wire-handle-stem {
+  stroke: var(--selection);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* Wires. `pointer-events: stroke` so they're hoverable but the body of the
+   wire's bounding box doesn't swallow clicks meant for elements behind it. */
+.ole-wire-layer {
+  color: var(--foreground);
+}
+.ole-wire {
+  pointer-events: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ole-wire[data-selected='true'] {
+  stroke: var(--selection);
+  stroke-width: 3.5;
+}
+
+/* Invisible wide hit area underneath the visible wire — gives users a
+   comfortable target to click. `stroke-width` is in screen pixels (no
+   non-scaling-stroke) so the hit area stays generous at any zoom. */
+.ole-wire-hit {
+  stroke: transparent;
+  stroke-width: 12;
+  fill: none;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.ole-wire-hit:hover + .ole-wire {
+  stroke: var(--selection);
+}
+
+/* Diagram strokes scale with the canvas zoom — zooming in makes them
+   thicker, matching CAD conventions. Library SVG fragments author at
+   stroke-width="1" with their own per-symbol text sizes; we leave both
+   intact so default-zoom appearance is unchanged from authored intent
+   and grows on zoom. */
+
+/* Touch / coarse-pointer adaptations.
+   - Terminals always visible: there's no hover, and the wire/place tools
+     would otherwise expose them only on hover.
+   - Hover-tint affordances (element/wire hit-area :hover) become sticky
+     after a tap on touch devices, so silence them.
+   - The hover tooltip (ElementHoverLabel) has no useful touch equivalent;
+     hiding via display:none keeps it out of the layout entirely. */
+@media (hover: none), (pointer: coarse) {
+  /* Bump floating-chrome icon buttons from 36px to 40px on touch — closer
+     to the Apple HIG 44pt target without breaking small-screen layouts.
+     Only applies to icon-only buttons inside .ole-glass surfaces (toolbars,
+     popovers, top bar); text buttons keep their layout. */
+  .ole-glass button.h-9.w-9,
+  .ole-glass [role='menuitem'].h-9.w-9 {
+    height: 2.5rem;
+    width: 2.5rem;
+  }
+  .ole-terminal {
+    display: inline;
+    pointer-events: auto;
+  }
+  .ole-element:hover .ole-element-hit {
+    fill: transparent;
+  }
+  .ole-wire-hit:hover + .ole-wire {
+    stroke: inherit;
+  }
+  .ole-element.ole-hover-element-host [stroke='black'],
+  .ole-element.ole-hover-element-host [stroke='#000'],
+  .ole-element.ole-hover-element-host [stroke='#000000'],
+  .ole-element.ole-hover-element-host [fill='black'],
+  .ole-element.ole-hover-element-host [fill='#000'],
+  .ole-element.ole-hover-element-host [fill='#000000'] {
+    stroke: inherit;
+    fill: inherit;
+  }
+  /* Bigger touch target on terminals so tap-to-wire is comfortable. */
+  .ole-canvas-root.tool-wire .ole-terminal,
+  .ole-canvas-root.tool-place .ole-terminal,
+  .ole-terminal[data-on-selected='true'] {
+    r: 5;
+  }
+}
+
+/* Per-element hit target. `fill: transparent` (vs `none`) means the rect is
+   invisible but still receives pointer events, so users can grab any part
+   of an element's bounding box, not just its visible strokes. */
+.ole-element-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: inherit;
+}
+/* Minimum hit width for thin symbols (ElementLayer's `HitPad`). The stroke
+   is non-scaling, so this is screen px: 24 px across at working zooms. Below
+   ~60 % zoom it shrinks with the drawing (40 world units) instead — at an
+   overview zoom a fixed 24 px band would swallow the gaps between devices,
+   and with them the empty canvas a marquee has to start on. */
+.ole-element-hit-pad {
+  stroke: transparent;
+  stroke-width: min(24px, calc(var(--canvas-scale, 1) * 40px));
+  stroke-linecap: butt;
+  fill: none;
+  pointer-events: stroke;
+  cursor: inherit;
+}
+.ole-canvas-root.tool-wire .ole-element-hit,
+.ole-canvas-root.tool-wire .ole-element-hit-pad {
+  /* Don't swallow clicks meant for terminals when wiring. */
+  pointer-events: none;
+}
+.ole-element:hover .ole-element-hit {
+  fill: color-mix(in oklch, var(--selection) 8%, transparent);
+}
+.ole-element[data-selected='true'] .ole-element-hit {
+  fill: color-mix(in oklch, var(--selection) 12%, transparent);
+}
+/* Element is connected to the currently selected wire/node. Subtle tint
+   so the user sees "these are what the wire connects" without overpowering
+   the wire selection itself. */
+.ole-element[data-node-related='true'] .ole-element-hit {
+  fill: color-mix(in oklch, var(--selection) 14%, transparent);
+}
+/* Recolor the element's strokes to a muted selection blue — softer than
+   the wire's own selection stroke so the wire stays the focal point.
+   Library SVGs use stroke="black" / "#000" / "#000000"; match all forms. */
+.ole-element[data-node-related='true'] [stroke='black'],
+.ole-element[data-node-related='true'] [stroke='#000'],
+.ole-element[data-node-related='true'] [stroke='#000000'] {
+  stroke: color-mix(in oklch, var(--selection) 55%, var(--foreground));
+}
+
+/* ---- Runtime data (viewer) ---------------------------------------------
+   `<OneLineViewer>` resolves bindings into `data-alarm` / `data-quality` on
+   the same element / bus / wire nodes the editor renders, and draws value /
+   badge / quality adornments in `.ole-rt-layer`. Everything below keys off
+   those attributes, so a host can restyle any of it from CSS alone.
+
+   Alarm colour goes through `color` for symbols and buses (they paint with
+   `currentColor`) and through `stroke` for wires. These rules sit after the
+   `.ole-ink-*` palette and the hover recolour so that, in the viewer, an
+   alarm always wins over the drawing's own ink. */
+.ole-element[data-alarm='warn'],
+.ole-bus[data-alarm='warn'] {
+  color: var(--ole-alarm-warn, var(--ole-alarm-warn-default));
+}
+.ole-element[data-alarm='alarm'],
+.ole-bus[data-alarm='alarm'] {
+  color: var(--ole-alarm-alarm, var(--ole-alarm-alarm-default));
+}
+.ole-element[data-alarm='fault'],
+.ole-bus[data-alarm='fault'] {
+  color: var(--ole-alarm-fault, var(--ole-alarm-fault-default));
+}
+.ole-wire[data-alarm='warn'] {
+  stroke: var(--ole-alarm-warn, var(--ole-alarm-warn-default));
+}
+.ole-wire[data-alarm='alarm'] {
+  stroke: var(--ole-alarm-alarm, var(--ole-alarm-alarm-default));
+}
+.ole-wire[data-alarm='fault'] {
+  stroke: var(--ole-alarm-fault, var(--ole-alarm-fault-default));
+}
+.ole-wire[data-alarm] {
+  stroke-width: 1.5;
+}
+/* Fault blinks. Opacity, not colour, so the blink reads the same on every
+   ink and never fights the hover / selection recolour. */
+@keyframes ole-alarm-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.25;
+  }
+}
+.ole-element[data-alarm='fault'],
+.ole-bus[data-alarm='fault'],
+.ole-wire[data-alarm='fault'],
+.ole-rt[data-alarm='fault'] .ole-rt-badge {
+  animation: ole-alarm-blink 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ole-element[data-alarm='fault'],
+  .ole-bus[data-alarm='fault'],
+  .ole-wire[data-alarm='fault'],
+  .ole-rt[data-alarm='fault'] .ole-rt-badge {
+    animation: none;
+  }
+}
+/* Bad / stale data: the symbol is greyed out; the `?` marker in the overlay
+   says why. Kept on the element only — the wires still carry the topology. */
+.ole-element[data-quality='bad'],
+.ole-element[data-quality='stale'],
+.ole-bus[data-quality='bad'],
+.ole-bus[data-quality='stale'] {
+  color: var(--muted-foreground);
+  opacity: 0.55;
+}
+
+/* Adornments. Sized in canvas units like the structural labels, so they
+   zoom with the drawing; `--ole-rt-font-size` is the host's knob. */
+.ole-rt-layer {
+  --ole-rt-font-size: 6px;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  color: var(--foreground);
+}
+.ole-rt-value {
+  font-size: var(--ole-rt-font-size);
+  fill: var(--muted-foreground);
+  paint-order: stroke;
+  stroke: var(--canvas-bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+.ole-rt-badge-bg {
+  fill: var(--foreground);
+  stroke: var(--canvas-bg);
+  stroke-width: 0.75;
+}
+.ole-rt-badge-text {
+  font-size: var(--ole-rt-font-size);
+  font-weight: 600;
+  fill: var(--canvas-bg);
+  dominant-baseline: central;
+}
+/* A badge on an alarmed element takes the alarm colour: the pill is usually
+   the reason ("过热", "SF6"), and the reason should look like the alarm. */
+.ole-rt[data-alarm='warn'] .ole-rt-badge-bg {
+  fill: var(--ole-alarm-warn, var(--ole-alarm-warn-default));
+}
+.ole-rt[data-alarm='alarm'] .ole-rt-badge-bg {
+  fill: var(--ole-alarm-alarm, var(--ole-alarm-alarm-default));
+}
+.ole-rt[data-alarm='fault'] .ole-rt-badge-bg {
+  fill: var(--ole-alarm-fault, var(--ole-alarm-fault-default));
+}
+.ole-rt[data-alarm] .ole-rt-badge-text {
+  fill: #ffffff;
+}
+.ole-rt-quality-bg {
+  fill: var(--muted-foreground);
+  stroke: var(--canvas-bg);
+  stroke-width: 0.75;
+}
+.ole-rt-quality-text {
+  font-size: var(--ole-rt-font-size);
+  font-weight: 700;
+  fill: var(--canvas-bg);
+  dominant-baseline: central;
+}
+
+/* ---- Viewer chrome ------------------------------------------------------
+   Written with `.ole-root` in the selector on purpose: the library build
+   prefixes every other selector with `.ole-root ` (a descendant), and the
+   viewer's wrapper IS the root, so a plain `.ole-viewer` rule would never
+   match. */
+.ole-root.ole-viewer .ole-canvas-root {
+  cursor: grab;
+}
+.ole-root.ole-viewer .ole-canvas-root.ole-viewer-panning {
+  cursor: grabbing;
+}
+.ole-root.ole-viewer .ole-element,
+.ole-root.ole-viewer .ole-bus-hit,
+.ole-root.ole-viewer .ole-junction-hit {
+  cursor: pointer;
+}
+/* The structural label is part of the device for a viewer: clicking "QF1"
+   selects QF1. (The editor only enables this under the select tool, where
+   it means "drag the label".) */
+.ole-root.ole-viewer .ole-element-label {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* Nothing is draggable here — annotation grab cursors would lie. */
+.ole-root.ole-viewer .ole-free-annotation-hit,
+.ole-root.ole-viewer .ole-ann-shape-hit,
+.ole-root.ole-viewer .ole-ann-label,
+.ole-root.ole-viewer .ole-ann-table-bg {
+  cursor: inherit;
+}
+/* Pin digits are an editing aid; a selected device in a viewer keeps them
+   hidden. Terminal dots are not rendered at all (no TerminalLayer). */
+.ole-root.ole-viewer .ole-element[data-selected='true'] .ole-terminal-labels {
+  display: none;
+}
+/* Selection stroke: `--ole-selection` is the host-facing token (falls back
+   to the theme's `--selection`). */
+.ole-root.ole-viewer .ole-selection-rect {
+  stroke: var(--ole-selection, var(--selection));
+}
+.ole-root.ole-viewer .ole-element[data-selected='true'] .ole-element-hit {
+  fill: color-mix(in oklch, var(--ole-selection, var(--selection)) 12%, transparent);
+}
+/* Hover on a bus: the element hover recolour above only knows symbols. */
+.ole-root.ole-viewer .ole-bus.ole-hover-element-host line {
+  stroke: var(--selection);
+}
+
+/* ---- Drawing sheets (图纸页) ---------------------------------------------
+   SheetLayer draws each sheet's border, title block and its text from
+   `sheetPrimitives`, which already carries print-true stroke widths and font
+   sizes as presentation attributes — so nothing here sets `stroke-width` or
+   `font-size`: a CSS declaration always beats an attribute and would pin
+   every sheet to one size (the same trap noted on `.ole-ann-rect-border`).
+   Ink is theme ink via `currentColor`, so the frame reads on the dark canvas
+   as well as the light one. */
+.ole-sheet-layer {
+  color: var(--foreground);
+}
+.ole-sheet-border,
+.ole-sheet-line {
+  fill: none;
+  stroke: currentColor;
+  pointer-events: none;
+}
+.ole-sheet-label,
+.ole-sheet-value {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  user-select: none;
+  pointer-events: none;
+}
+/* Field names recede, what the user typed reads as drawing ink. */
+.ole-sheet-label {
+  fill: var(--muted-foreground);
+}
+.ole-sheet-value {
+  fill: currentColor;
+}
+/* Hit targets. Inert by default: the paper must be click-through for every
+   tool, and a shared-link viewer (pan only) must not get a move cursor over a
+   frame it cannot move. Only the select tool can pick a sheet up — by its
+   border band (a screen-px stroke, `pointer-events: stroke` so the interior
+   stays transparent) or anywhere on its title block. */
+.ole-sheet-hit {
+  fill: none;
+  stroke: transparent;
+  pointer-events: none;
+}
+.ole-sheet-title-hit {
+  fill: transparent;
+  pointer-events: none;
+}
+.ole-canvas-root[data-tool='select'] .ole-sheet-hit {
+  pointer-events: stroke;
+  cursor: move;
+}
+.ole-canvas-root[data-tool='select'] .ole-sheet-title-hit {
+  pointer-events: fill;
+  cursor: move;
+}
+/* Hovering a grab area previews the selection colour — the same "this is what
+   you'd pick" cue devices give — since a hairline border gives no other hint
+   that it is grabbable. */
+.ole-canvas-root[data-tool='select'] .ole-sheet:hover .ole-sheet-border,
+.ole-canvas-root[data-tool='select'] .ole-sheet:hover .ole-sheet-line,
+.ole-sheet[data-selected='true'] .ole-sheet-border,
+.ole-sheet[data-selected='true'] .ole-sheet-line {
+  stroke: var(--ole-selection, var(--selection));
+}
+.ole-sheet-halo {
+  fill: none;
+  stroke: var(--ole-selection, var(--selection));
+  stroke-width: 1.5;
+  pointer-events: none;
+}

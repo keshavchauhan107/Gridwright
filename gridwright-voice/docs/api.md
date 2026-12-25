@@ -1,0 +1,136 @@
+# HTTP and WebSocket API
+
+Base URL `http://localhost:8096`. Auth: when `GRIDWRIGHT_VOICE_API_KEY` is set, every endpoint except `/health` needs the
+`X-API-Key` header or the `api_key` query parameter (the parameter is for browsers, which cannot set headers on a
+WebSocket). `/health` is never rejected; when it is given a key it reports whether that key would be accepted
+(`auth`). Errors have one body everywhere: `{"error": code, "message": text, "details"?: ...}`
+(`contracts/transcription.schema.json#/$defs/Error`).
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/health` | optional `X-API-Key` header or `api_key` query | `{status: ok\|degraded, version, model, device, compute_type, loaded, auth: not_required\|ok\|invalid, vad, language, inference_ms, partials, sessions, max_sessions, error}` |
+| GET | `/v1/models` | — | `{object: "list", data: [{id, object: "model", owned_by, active, loaded, cached}]}` |
+| POST | `/v1/audio/transcriptions` | multipart: `file`, `model`, `language`, `prompt`, `response_format`, `temperature`, `hotwords` | `json`: `{text}`; `text`: text/plain; `verbose_json`: `{task, language, duration, text, segments[], model, latency_ms}` |
+| WS | `/v1/stream` | see below | events, see below |
+
+## `GET /health`
+
+Open (never rejected, with or without a key), for the main app's `/api/v1/voice/status` and for start scripts.
+`status` is `degraded` when no engine is installed or the model failed to load (`error` says why). `loaded` says
+whether the model is in memory: it is `false` while the model is still loading at startup (or until the first request
+when `GRIDWRIGHT_VOICE_PRELOAD=false`), so the main app can report "loading" instead of switching engines. `auth` judges
+the key the request carried, so a misconfigured key is diagnosed here instead of by a failed stream:
+`not_required` (no `GRIDWRIGHT_VOICE_API_KEY` set), `ok` (the key matches), `invalid` (a key is set and the request's is
+missing or wrong). `inference_ms` is the moving average of one engine call (seeded by the warm-up at startup when
+`GRIDWRIGHT_VOICE_PRELOAD=true`); `partials` says whether partials are currently sent (the engine answers within
+`GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS`).
+
+```
+{"status": "ok", "version": "0.1.0", "model": "base", "device": "cpu", "compute_type": "int8", "loaded": true,
+ "auth": "not_required", "vad": "silero", "language": "en", "inference_ms": 702, "partials": false,
+ "sessions": 0, "max_sessions": 4, "error": null}
+```
+
+## `POST /v1/audio/transcriptions` (OpenAI-compatible)
+
+| Field | Notes |
+|---|---|
+| `file` | Required. Any format PyAV reads (WAV, MP3, M4A, OGG, WebM, FLAC...), at most 25 MB (413 `too_large`). |
+| `model` | Accepted for OpenAI clients (`whisper-1`) and ignored: one model runs, listed by `GET /v1/models`. |
+| `language` | `auto` or a Whisper language code (`en`, `hi`, ...); default `GRIDWRIGHT_VOICE_LANGUAGE`. Unknown → 422. |
+| `prompt` | Initial prompt (vocabulary, spelling, style); first 1000 characters used. |
+| `response_format` | `json` (default), `text` or `verbose_json`. `srt`/`vtt` → 422. |
+| `temperature` | Accepted and ignored: decoding is greedy at 0 (bounded latency; see `models.md`). |
+| `hotwords` | Gridwright Voice extension: comma-separated words to bias towards (first 64 used). |
+
+Errors: 400 `bad_audio` (not decodable), 401 `unauthorised`, 413 `too_large`, 422 `invalid_request` (missing or
+empty file, bad option), 500 `transcription_failed`, 503 `engine_unavailable`.
+
+## `WS /v1/stream`
+
+Contract: [`contracts/stream-events.schema.json`](contracts/stream-events.schema.json) (design section 7.2).
+
+Client → service:
+
+1. Text `{"type": "start", "sample_rate": 16000, "language": "en", "prompt": "...", "hotwords": ["busbar", ...]}`,
+   first. All fields but `type` are optional (`sample_rate` 8000–48000, default `GRIDWRIGHT_VOICE_SAMPLE_RATE`; `language` `en|hi|auto`,
+   default `GRIDWRIGHT_VOICE_LANGUAGE`; `prompt` up to 2000 characters, the first 1000 used; `hotwords` up to 200 items of
+   at most 64 characters, the first 64 used). Unknown fields are ignored.
+2. Binary frames: PCM 16-bit little-endian mono at `sample_rate`. Any size (a frame may even split a sample); 20–100
+   ms is typical. Other rates are resampled to 16 kHz.
+3. Text `{"type": "reset"}`: drop the open utterance (no final); the stream stays open.
+4. Text `{"type": "stop"}`: flush (the open utterance becomes a final), send every pending final, close with 1000.
+
+Service → client:
+
+| Event | Fields | When |
+|---|---|---|
+| `ready` | `session_id`, `model`, `device`, `language`, `sample_rate` | After a valid `start` (the model is loaded first if it was not). |
+| `speech_start` | `utterance_id`, `at_ms` | Once speech has lasted `GRIDWRIGHT_VOICE_MIN_SPEECH_MS`; `at_ms` is the onset on the stream's audio clock. |
+| `partial` | `utterance_id`, `text` | Every `GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS` of speech (0 = off). Best effort: skipped while one is running or while the engine is slower than the interval; never empty, never repeated unchanged, never after its final. |
+| `final` | `utterance_id`, `text`, `language`, `audio_ms`, `latency_ms`, `avg_logprob`, `no_speech_prob` | After `GRIDWRIGHT_VOICE_SILENCE_MS` of silence, at `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S`, or on `stop`. Always sent, in utterance order. `text` may be empty (noise). `latency_ms` is the service's time from detecting the end to sending (queue + inference); the user also waits the silence. `avg_logprob` / `no_speech_prob` are `null` when nothing was recognised. |
+| `error` | `code`, `message` | See below. |
+
+Utterance ids are `u1`, `u2`, ... per session. Events of two utterances can interleave (`speech_start` of `u2` before
+the `final` of `u1`), so match by `utterance_id`.
+
+Errors and closes:
+
+| Code | When | Then |
+|---|---|---|
+| `unauthorised` | Missing or wrong key | close 1008 |
+| `busy` | `GRIDWRIGHT_VOICE_MAX_SESSIONS` streams open | close 1013 |
+| `engine_unavailable` | No engine installed, or the model cannot load | close 1013 (the main app falls back to Web Speech) |
+| `protocol_error` | First message not a JSON `start` (audio first, `stop` first, unknown type), or no `start` within 10 s | close 1002 |
+| `invalid_request` | `start` with a bad field (`sample_rate` 4000, `language` `fr`) | close 1008 |
+| `protocol_error` / `invalid_request` | A bad text message after `start` (unknown type, not JSON, a second `start`) | the stream goes on |
+| `transcription_failed` | The engine raised on one utterance | the stream goes on |
+
+Every error that closes the stream is also logged at warning as `stream_failed` with `code`, `message` and
+`close_code`, so a wrong key or a full service shows up in the service's log and not only as a closed socket on the
+main app's side.
+
+## Settings (`GRIDWRIGHT_VOICE_*`, or `gridwright-voice/.env`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HOST`, `PORT` | `127.0.0.1`, `8096` | Bind address |
+| `LOG_LEVEL`, `LOG_JSON` | `INFO`, `false` | structlog to stderr |
+| `API_KEY` | empty | Shared secret; empty = no auth (local use only) |
+| `MODEL` | `auto` | `auto` = `large-v3-turbo` on CUDA, `small` on CPU; or `tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`, `distil-large-v3`, or a path to a CTranslate2 model |
+| `DEVICE` | `auto` | `auto`, `cpu`, `cuda` |
+| `COMPUTE_TYPE` | `auto` | `auto` = `float16` on CUDA, `int8` on CPU; any CTranslate2 type |
+| `LANGUAGE` | `en` | `en`, `hi`, `auto` (detect per utterance); a stream's `start` can override |
+| `BEAM_SIZE` | `1` | Beam for finals (partials are always greedy) |
+| `CPU_THREADS` | `0` | CTranslate2 threads; `0` = up to 8 |
+| `STT_WORKERS` | `1` | Engine calls in parallel (thread pool size and CTranslate2 workers) |
+| `MODELS_DIR` | `~/.cache/gridvoice-models` | Where models are downloaded (outside OneDrive). A model that is there loads without contacting Hugging Face; a missing one is downloaded (`models.md`, section 4) |
+| `PRELOAD` | `true` | Load and warm up the model at startup |
+| `VAD` | `auto` | `auto` (Silero when installed, else energy), `silero`, `energy` |
+| `VAD_THRESHOLD` | `0.5` | Speech probability that starts or continues speech (silence below threshold − 0.15) |
+| `ENERGY_THRESHOLD_DB` | `-45` | Level for the energy detector |
+| `PARTIAL_INTERVAL_MS` | `600` | Partial every N ms of speech; `0` = off |
+| `SILENCE_MS` | `500` | Silence that ends an utterance |
+| `MIN_SPEECH_MS` | `200` | Speech needed before `speech_start` (shorter blips are ignored) |
+| `MAX_UTTERANCE_S` | `15` | Longest utterance before it is cut (the next one continues) |
+| `SAMPLE_RATE` | `16000` | Rate of stream audio when `start` gives no `sample_rate` (8000–48000; the engine always runs at 16 kHz and other rates are resampled) |
+| `MAX_SESSIONS` | `4` | Concurrent streams |
+
+## CLI (`gridwright_voice`)
+
+| Command | Does |
+|---|---|
+| `serve [--host --port]` | Run the API (uvicorn). |
+| `transcribe FILE [--model --device --language --prompt --hotwords --json]` | One file; prints the text (and timings on stderr). |
+| `models list` | Known models, which one `auto` picks here, which are downloaded. |
+| `models pull NAME` | Download a model into `GRIDWRIGHT_VOICE_MODELS_DIR` (always asks the hub, so it also completes an interrupted download). |
+| `check [--model --device]` | Device, resolved model, package versions, VAD, whether the model files are already local (`found locally (cache: path)` or `not found locally: downloading`); loads the model and runs a test transcription. |
+| `bench FILE... [--runs --model --device --beam-size --language --prompt --hotwords]` | Inference time per file after a warm-up, real-time factor, transcript. |
+| `stream FILE [--url --frame-ms --realtime/--no-realtime --tail-ms --language --prompt --hotwords --api-key --json]` | Stream a file to a running service like a microphone (frames sent at the end of the time they cover, silence appended, then `stop`); prints every event with its arrival time and the latency from the end of speech to each final. |
+
+## Change history
+
+| Date | Change |
+|---|---|
+| 2026-12-20 | First version, as implemented in V1 |
+| 2026-12-20 | Review fixes (F2, F10): `/health` takes an optional `X-API-Key` / `api_key` and answers `auth: not_required \| ok \| invalid` (never rejected; `loaded` documented); errors that close a stream are logged at warning (`stream_failed`: code, message, close code); models load from `GRIDWRIGHT_VOICE_MODELS_DIR` without a hub request and download only when missing; `check` reports whether the model files were found locally; `serve --port/--host` also apply to the settings, so the `ready` log line shows the real port |

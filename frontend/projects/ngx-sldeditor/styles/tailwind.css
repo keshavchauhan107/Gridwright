@@ -1,0 +1,144 @@
+/* ==========================================================================
+   ngx-sldeditor — Tailwind input (the React original's src/styles.css head).
+
+   scripts/build-styles.mjs runs the Tailwind v4 CLI on this file, then
+   scopes EVERY selector of the output under `.ole-root` (the original's
+   library build did the same with postcss-prefix-selector), so neither the
+   utilities (`.flex`, `.p-2` …) nor preflight touch the host page:
+
+     `:root, :host` (theme variables)  → `.ole-root`
+     `html`, `body` (preflight)          → `.ole-root` (font, line-height)
+     `*`, `button`, …                    → `.ole-root *`, `.ole-root button`, …
+     `.dark …`                           → `.dark .ole-root …`
+
+   The canvas rules (src/10-canvas.css, verbatim from the original) and the
+   host extensions (src/30-host.css) are appended unchanged.
+
+   Classes are collected from the chrome's templates: src/lib/ui/**.ts.
+   ========================================================================== */
+
+@import 'tailwindcss' source(none);
+@source '../src/lib/ui';
+
+@layer base {
+  /*
+   * Design tokens live on `.ole-root` (not `:root`) so the editor can be
+   * embedded inside a host app without clobbering the host's design tokens
+   * for short names like `--background`, `--accent`, `--radius` etc.
+   * Override any of them from the host (`sld-editor .ole-root { --primary: … }`)
+   * or per instance with `config.tokens`.
+   */
+  .ole-root {
+    /* Safe-area insets — populated from env() so iOS notch/home-indicator
+       are respected. These are the EDITOR's own concern and live on
+       `.ole-root`. They are deliberately SEPARATE from `--ole-*-inset`, which
+       is the embedder contract: an embedding host sets `--ole-*-inset` on its
+       wrapper to reserve space for its own chrome (e.g. a side panel), and the
+       editor must not clobber it — so we must NOT redeclare `--ole-*-inset`
+       here (that shadows the host's value for everything inside `.ole-root`).
+       Floating chrome sums the two: `var(--ole-X-inset) + var(--ole-safe-X)`. */
+    --ole-safe-top: env(safe-area-inset-top, 0px);
+    --ole-safe-right: env(safe-area-inset-right, 0px);
+    --ole-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --ole-safe-left: env(safe-area-inset-left, 0px);
+
+    --background: #f5f5f5;
+    --foreground: #171717;
+    --card: #ffffff;
+    --card-foreground: #171717;
+    --popover: #ffffff;
+    --popover-foreground: #171717;
+    --primary: #0891b2;
+    --primary-foreground: #ffffff;
+    --secondary: #e5e5e5;
+    --secondary-foreground: #171717;
+    --muted: #e5e5e5;
+    --muted-foreground: #737373;
+    --accent: #e5e7eb;
+    --accent-foreground: #171717;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --border: #d4d4d4;
+    --input: #e5e5e5;
+    --ring: #0891b2;
+    --radius: 0.5rem;
+
+    /* Editor-specific tokens */
+    --canvas-bg: #e8ecf1;
+    --canvas-grid: #d4d4d4;
+    --canvas-grid-strong: #b8b8b8;
+    --selection: #0891b2;
+
+    /* Runtime (viewer) alarm colours. The host-facing tokens are
+       `--ole-alarm-warn` / `-alarm` / `-fault`, which are deliberately NOT
+       declared here: a declaration on `.ole-root` would shadow a value the
+       host sets on any ancestor (the documented usage). Instead every use
+       site reads `var(--ole-alarm-warn, var(--ole-alarm-warn-default))`, and
+       only the `-default` fallbacks live on the root — same pattern as
+       `--ole-selection` vs `--selection`. */
+    --ole-alarm-warn-default: #faad14;
+    --ole-alarm-alarm-default: #fa8c16;
+    --ole-alarm-fault-default: #f5222d;
+  }
+
+  .dark .ole-root,
+  .ole-root.dark {
+    --background: #1a1a1a;
+    --foreground: #f0f0f0;
+    --card: #2c2c2c;
+    --card-foreground: #f0f0f0;
+    --popover: #2c2c2c;
+    --popover-foreground: #f0f0f0;
+    --primary: #0891b2;
+    --primary-foreground: #ffffff;
+    --secondary: #383838;
+    --secondary-foreground: #f0f0f0;
+    --muted: #333333;
+    --muted-foreground: #8a8a8a;
+    --accent: #3a3a3a;
+    --accent-foreground: #f0f0f0;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --border: #3d3d3d;
+    --input: #383838;
+    --ring: #0891b2;
+
+    --canvas-bg: #1a1a1a;
+    --canvas-grid: #2f2f2f;
+    --canvas-grid-strong: #525252;
+    --selection: #0891b2;
+  }
+
+  /* The original demo's <body class="… bg-background text-foreground
+     antialiased">: the editor root carries the same base. */
+  .ole-root {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}

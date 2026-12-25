@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/contracts/gridwright_voice/stream-events.schema.json",
+  "title": "Gridwright Voice stream messages (WS /v1/stream)",
+  "description": "Text messages on WS /v1/stream between the main app (client) and Gridwright Voice (service). Audio travels as binary frames: PCM 16-bit little-endian, mono, at the start message's sample_rate (16000 by default), any frame size. Design: ../../../docs/voice-control.md section 7.2. Version 2026-12-20.",
+  "oneOf": [
+    { "$ref": "#/$defs/ClientMessage" },
+    { "$ref": "#/$defs/ServerEvent" }
+  ],
+  "$defs": {
+    "ClientMessage": {
+      "description": "Client to service. 'start' must be the first message. Unknown fields are ignored.",
+      "oneOf": [
+        { "$ref": "#/$defs/Start" },
+        { "$ref": "#/$defs/Stop" },
+        { "$ref": "#/$defs/Reset" }
+      ]
+    },
+    "ServerEvent": {
+      "description": "Service to client. Events of different utterances can interleave (a speech_start of u2 may arrive before the final of u1); finals always arrive in utterance order.",
+      "oneOf": [
+        { "$ref": "#/$defs/Ready" },
+        { "$ref": "#/$defs/SpeechStart" },
+        { "$ref": "#/$defs/Partial" },
+        { "$ref": "#/$defs/Final" },
+        { "$ref": "#/$defs/Error" }
+      ]
+    },
+    "UtteranceId": {
+      "type": "string",
+      "pattern": "^u[0-9]+$",
+      "description": "u1, u2, ... per session, in order. A reset drops the open utterance; its id is not reused."
+    },
+    "Start": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "start" },
+        "sample_rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 48000,
+          "description": "Rate of the PCM frames. Default GRIDWRIGHT_VOICE_SAMPLE_RATE (16000). Other rates are resampled to 16 kHz."
+        },
+        "language": { "enum": ["en", "hi", "auto"], "description": "Overrides GRIDWRIGHT_VOICE_LANGUAGE for this stream." },
+        "prompt": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Initial prompt for Whisper (vocabulary and style). The engine uses the first 1000 characters."
+        },
+        "hotwords": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "type": "string", "maxLength": 64 },
+          "description": "Words to bias recognition towards. The engine uses the first 64."
+        }
+      }
+    },
+    "Stop": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "const": "stop" } },
+      "description": "Flush: the open utterance becomes a final, then the service closes the socket with 1000."
+    },
+    "Reset": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "const": "reset" } },
+      "description": "Drop the open utterance without a final. The stream stays open."
+    },
+    "Ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session_id", "model", "device", "language", "sample_rate"],
+      "properties": {
+        "type": { "const": "ready" },
+        "session_id": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1, "description": "The model in use, e.g. small or large-v3-turbo." },
+        "device": { "type": "string", "description": "cpu or cuda." },
+        "language": { "enum": ["en", "hi", "auto"] },
+        "sample_rate": { "type": "integer", "description": "The client's rate, as accepted from start." }
+      }
+    },
+    "SpeechStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "utterance_id", "at_ms"],
+      "properties": {
+        "type": { "const": "speech_start" },
+        "utterance_id": { "$ref": "#/$defs/UtteranceId" },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Onset of speech on the stream's audio clock (ms of audio since start). Sent once the speech has lasted GRIDWRIGHT_VOICE_MIN_SPEECH_MS."
+        }
+      }
+    },
+    "Partial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "utterance_id", "text"],
+      "properties": {
+        "type": { "const": "partial" },
+        "utterance_id": { "$ref": "#/$defs/UtteranceId" },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Best guess so far, every GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS of speech (0 = off). Best effort: skipped while the engine is busy, never repeated unchanged, never sent after the utterance's final."
+        }
+      }
+    },
+    "Final": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "utterance_id", "text", "language", "audio_ms", "latency_ms", "avg_logprob", "no_speech_prob"],
+      "properties": {
+        "type": { "const": "final" },
+        "utterance_id": { "$ref": "#/$defs/UtteranceId" },
+        "text": { "type": "string", "description": "May be empty when the audio held no words (noise)." },
+        "language": { "type": "string", "description": "Whisper language code: detected with language=auto, else the one requested." },
+        "audio_ms": { "type": "integer", "minimum": 0, "description": "Length of the utterance audio sent to the engine." },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Service time from the end of the utterance being detected to this event (queue + inference). The user waits GRIDWRIGHT_VOICE_SILENCE_MS longer, because that silence is how the end is detected."
+        },
+        "avg_logprob": { "type": ["number", "null"], "description": "Mean token log-probability (closer to 0 = surer); null when nothing was recognised." },
+        "no_speech_prob": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Whisper's probability that there was no speech; null when nothing was recognised." }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "code", "message"],
+      "properties": {
+        "type": { "const": "error" },
+        "code": {
+          "enum": [
+            "unauthorised",
+            "busy",
+            "engine_unavailable",
+            "protocol_error",
+            "invalid_request",
+            "bad_audio",
+            "too_large",
+            "transcription_failed"
+          ],
+          "description": "unauthorised, busy, engine_unavailable, protocol_error before start, invalid_request in start: the service closes the socket. protocol_error or invalid_request after start, transcription_failed: the stream goes on."
+        },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

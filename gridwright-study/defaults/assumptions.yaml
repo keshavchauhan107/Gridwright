@@ -1,0 +1,239 @@
+# Defaults used when the network or equipment lacks data. Every use is reported in result.assumptions
+# with the key below. Values are typical for 11 kV Indian distribution and must be replaced by utility data.
+version: 2026.12.1
+
+source:
+  mva_sc3: 250        # three-phase fault level at the 11 kV bus of a 33/11 kV substation
+  mva_sc1: 200
+  x_r: 10
+  pu: 1.0
+
+conductor:            # ohm/km, positive sequence; zero sequence = 3x unless given
+  default:            {r1: 0.268, x1: 0.35, rated_current_a: 250}
+  by_cross_section_al_mm2:
+    50:  {r1: 0.641, x1: 0.38, rated_current_a: 150}
+    95:  {r1: 0.320, x1: 0.36, rated_current_a: 215}
+    150: {r1: 0.206, x1: 0.35, rated_current_a: 275}
+    185: {r1: 0.164, x1: 0.34, rated_current_a: 310}
+    240: {r1: 0.125, x1: 0.33, rated_current_a: 355}
+    300: {r1: 0.100, x1: 0.33, rated_current_a: 400}
+  zero_sequence_factor: 3.0
+
+transformer:          # by kVA band
+  x_pct: {25: 4.0, 63: 4.0, 100: 4.5, 250: 4.5, 500: 5.0, 1000: 5.0, 2500: 6.25}
+  load_loss_pct: 1.2
+  no_load_loss_pct: 0.25
+  conn: [delta, wye]
+  secondary_kv: 0.433
+
+load:
+  pf: 0.9
+  model: 1            # constant power
+  cvr_watts: 0.8      # CVR study: P ~ V^0.8 (OpenDSS load model 4)
+  cvr_vars: 3.0       #             Q ~ V^3
+  daily_default: [0.45, 0.42, 0.40, 0.40, 0.42, 0.50, 0.62, 0.75, 0.82, 0.85, 0.86, 0.85,
+                  0.83, 0.82, 0.80, 0.80, 0.84, 0.92, 1.00, 0.98, 0.90, 0.78, 0.62, 0.52]
+
+pv:
+  irradiance_daily: [0, 0, 0, 0, 0, 0.05, 0.18, 0.38, 0.58, 0.75, 0.88, 0.96,
+                     1.0, 0.96, 0.88, 0.75, 0.58, 0.36, 0.12, 0, 0, 0, 0, 0]
+  kva_over_kw: 1.1
+  fault_contribution_pu: 1.2
+
+bess:
+  container: {kw: 500, kwh: 1000, soc_min: 0.1, soc_max: 0.9, eff_roundtrip: 0.88}
+
+protection:
+  breaker_breaking_ka: 25      # 11 kV VCB
+  recloser_breaking_ka: 12.5
+  fuse_interrupting_ka: 8
+  fuse_curve: K
+  fuse_rated_a: 100            # fuse without a rating
+  fuse_melt_factor: 2.0        # minimum melting current = 2 x rating
+  relay_pickup_factor: 1.5     # phase pickup = 1.5 x peak load current through the device
+  relay_pickup_min_a: 50
+  ground_pickup_factor: 0.3    # ground pickup = 30 % of phase pickup
+  ground_pickup_min_a: 20
+  fault_resistance_ohm: 20     # ground-fault resistance for reach checks
+  reach_factor: 1.5            # smallest zone fault must be 1.5 x pickup
+  plausible_min_ka: 2.0        # a medium-voltage interrupting rating below this is treated as a data error
+
+regulator:
+  vreg: 122
+  band: 2
+
+capacitor:
+  bank_sizes_kvar: [150, 300, 450, 600]
+
+harmonics:                     # IEEE 519-2022 voltage distortion limits at the point of common coupling
+  orders: [3, 5, 7, 9, 11, 13]
+  characteristic: [3, 5, 7, 11, 13]
+  spectrum_pct: {3: 20, 5: 12, 7: 6, 9: 3, 11: 3, 13: 2}   # current of a typical single-phase rectifier load, % of fundamental
+  nonlinear_share:             # share of each consumer class's load that is non-linear (scales the spectrum)
+    domestic: 0.4
+    residential: 0.4
+    commercial: 0.5
+    industrial: 0.3
+    agricultural: 0.2
+    default: 0.3
+  spectrum_pct_by_class:       # current spectrum of the non-linear part of each class (% of fundamental)
+    domestic: {3: 25, 5: 14, 7: 7, 9: 4, 11: 3, 13: 2}           # single-phase rectifiers (TV, LED, chargers)
+    residential: {3: 25, 5: 14, 7: 7, 9: 4, 11: 3, 13: 2}
+    commercial: {3: 18, 5: 15, 7: 8, 9: 3, 11: 4, 13: 3}         # IT, lighting, small drives
+    industrial: {5: 22, 7: 11, 11: 8, 13: 6}                      # six-pulse drives
+    agricultural: {5: 25, 7: 12, 11: 7, 13: 5}                    # pump drives
+    ev: {3: 8, 5: 6, 7: 4, 11: 2, 13: 2}                          # EV chargers with active front ends
+  resonance_band: 0.5          # a capacitor resonating within +-0.5 of a characteristic order is a risk
+  limits: {mv_thd: 5.0, mv_individual: 3.0, lv_thd: 8.0, lv_individual: 5.0}
+
+reliability:
+  rates:                       # failures per year (per km for conductors) and mean repair time in hours
+    overhead_line: {per_km: 0.1, repair_h: 4}
+    cable: {per_km: 0.05, repair_h: 8}
+    transformer: {per_unit: 0.015, repair_h: 10}
+    switching_device: {per_unit: 0.005, repair_h: 4}
+  switching_time_h: 1.0        # time to isolate a fault and restore supply upstream of it
+  load_factor: 0.6             # average load / peak, for energy not supplied
+  temporary_share:             # share of faults that clear by themselves after a reclose (momentary if reclosed)
+    overhead_line: 0.7
+    cable: 0.0
+    transformer: 0.0
+    switching_device: 0.0
+  fuse_saving: true            # reclosers trip fast first so temporary faults beyond a fuse become momentary
+  momentary_max_min: 5         # IEEE 1366: an interruption of 5 minutes or less is momentary
+  kva_per_customer:            # to estimate customers behind a supply point (distribution transformer)
+    domestic: 4
+    residential: 4
+    commercial: 12
+    industrial: 150
+    agricultural: 10
+    default: 6
+
+profiles:                      # 24 hourly multipliers of a load's kW (1.0 = the load as connected), for set_profile
+  flat: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  domestic: [0.40, 0.36, 0.34, 0.34, 0.36, 0.45, 0.62, 0.70, 0.62, 0.55, 0.52, 0.52,
+             0.55, 0.55, 0.52, 0.52, 0.58, 0.75, 0.95, 1.00, 0.95, 0.85, 0.68, 0.50]
+  commercial: [0.20, 0.18, 0.18, 0.18, 0.18, 0.20, 0.30, 0.50, 0.75, 0.92, 1.00, 1.00,
+               0.98, 0.98, 1.00, 1.00, 0.98, 0.92, 0.85, 0.75, 0.60, 0.45, 0.30, 0.24]
+  industrial_2shift: [0.30, 0.30, 0.30, 0.30, 0.30, 0.45, 0.85, 1.00, 1.00, 1.00, 1.00, 1.00,
+                      0.90, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.85, 0.45, 0.30]
+  agricultural_pump: [1.00, 1.00, 1.00, 1.00, 1.00, 0.80, 0.20, 0.00, 0.00, 0.00, 0.00, 0.00,
+                      0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.30, 0.90, 1.00, 1.00]
+  streetlight: [1, 1, 1, 1, 1, 1, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.3, 1, 1, 1, 1, 1]
+  ev_home: [0.55, 0.45, 0.35, 0.25, 0.15, 0.10, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05,
+            0.05, 0.05, 0.05, 0.08, 0.12, 0.25, 0.55, 0.85, 1.00, 0.95, 0.85, 0.70]
+  ev_workplace: [0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.05, 0.40, 0.90, 1.00, 0.90, 0.70,
+                 0.55, 0.50, 0.45, 0.35, 0.20, 0.10, 0.05, 0.00, 0.00, 0.00, 0.00, 0.00]
+  ev_depot: [1.00, 1.00, 1.00, 1.00, 1.00, 0.80, 0.30, 0.05, 0.00, 0.00, 0.00, 0.00,
+             0.10, 0.20, 0.20, 0.10, 0.00, 0.00, 0.00, 0.00, 0.10, 0.50, 0.90, 1.00]
+  ev_public: [0.10, 0.05, 0.05, 0.05, 0.05, 0.05, 0.15, 0.30, 0.45, 0.55, 0.65, 0.70,
+              0.75, 0.75, 0.70, 0.70, 0.80, 0.95, 1.00, 0.95, 0.80, 0.60, 0.35, 0.20]
+
+economics:                     # cost / benefit of recommendations; every value can be given in options.economics
+  currency: INR
+  energy_price_per_kwh: 7.5    # value of a kWh of losses saved (purchase cost)
+  demand_charge_per_kw_month: 300
+  voll_per_kwh: 100            # value of lost load (energy not supplied)
+  discount_rate: 0.10
+  lifetime_years: 15
+  loss_load_factor: 0.35       # losses over a year = peak losses x this x 8760, when only peak losses are known
+  costs:                       # installed cost per unit
+    capacitor_per_kvar: 1200
+    switched_capacitor_extra: 150000
+    bess_per_kwh: 22000
+    fuse: 25000
+    recloser: 900000
+    breaker: 1500000
+    sectionalizer: 400000
+    phase_move: 60000          # per lateral moved
+    set_point_change: 0        # regulator / source settings
+
+motor:                         # induction motor starting (motor_starting); typical 4-pole NEMA B / IEC N
+  efficiency: 0.93
+  pf: 0.88
+  lr_ratio: 6.0                # locked-rotor current / rated current
+  lr_pf: 0.2                   # power factor at locked rotor
+  lr_torque_pu: 1.5            # locked-rotor torque / rated torque
+  inertia_h: 0.5               # s, motor + driven load, on the motor kVA
+  load_type: quadratic         # pump/fan; constant for conveyors, compressors, crushers
+  load_torque_pu: 1.0          # load torque at full speed / rated
+  breakaway_pu: 0.15           # breakaway torque of a quadratic load
+  max_dip_motor_pct: 15.0      # dip at the motor bus
+  min_start_voltage_pu: 0.80   # DOL: terminal voltage needed to accelerate
+  torque_margin: 1.1
+  starts_per_hour: 1.0
+  flicker_limits_pct: {frequent: 3.0, hourly: 4.0, daily: 6.0}   # >2/h, <=2/h, <=2/day (IEC 61000-3-3 spirit)
+  autotransformer_tap: 0.65
+  soft_current_limit: 3.0
+  vfd_current: 1.1
+  vfd_pf: 0.95
+  vfd_torque_pu: 1.5
+  transfer_speed: 0.9
+  dynamics: true
+  step_s: 0.0005               # IndMach012 explicit integration: 1 ms is unstable
+  sample_s: 0.02
+  max_time_s: 10.0
+  magnetizing_x_pu: 3.0
+
+tcc:                             # protection_coordination: curves when the data has none, and the criteria
+  relay_curve: iec_si            # IEC 60255 standard inverse (iec_vi, iec_ei, iec_lti, ieee_mi, ieee_vi, ieee_ei)
+  relay_dial: 0.1                # TMS of an IEC curve without settings
+  ieee_dial: 1.0                 # TD of an IEEE curve without a dial
+  breaker_interrupting_s: 0.05   # breaker opening after the relay trips
+  recloser_fast: recloser_a      # OpenDSS TCC_Curve.a
+  recloser_slow: recloser_d      # OpenDSS TCC_Curve.d
+  fuse_arcing_s: 0.013           # total clearing = maximum melt + arcing
+  max_multiple: 20               # inverse curves are flat above 20 x pickup
+  cti_relay_relay_s: 0.3
+  cti_fuse_relay_s: 0.2
+  fuse_fuse_ratio: 0.75          # downstream clearing <= 75 % of upstream minimum melt
+  max_clearing_s: 2.0            # STUDY-TCC-002
+  dial_min: 0.05
+  dial_step: 0.01
+  dial_max_iec: 1.0
+  dial_max_ieee: 15.0
+  curve_points: 30
+  chart_pairs: 5
+
+arc_flash:                       # IEEE 1584-2018, typical equipment by system voltage (kV LL upper bound)
+  electrode: VCB
+  classes:
+    - {name: lv, max_kv: 0.6, equipment: LV switchgear, gap_mm: 32, distance_mm: 609.6, enclosure_mm: [508, 508, 508]}
+    - {name: mv5, max_kv: 5.0, equipment: 5 kV switchgear, gap_mm: 104, distance_mm: 914.4, enclosure_mm: [914.4, 914.4, 914.4]}
+    - {name: mv15, max_kv: 1000, equipment: 15 kV switchgear, gap_mm: 152, distance_mm: 914.4, enclosure_mm: [1143, 762, 762]}
+  max_arc_duration_s: 2.0        # IEEE 1584 2-second rule
+  danger_cal_cm2: 40             # STUDY-AF-001
+  ppe_cal_cm2: 8                 # STUDY-AF-002
+  include_lv: true
+  min_kv: 0.208
+  source_protection: first_device  # above the feeder's first device, that device is assumed to clear
+
+yearly:                        # yearly_energy: synthesised year and transformer ageing
+  climate: india
+  year: 2026
+  method: auto                 # auto | representative_days | hourly
+  hourly_max_buses: 2500       # auto: a given 8760 profile is solved hour by hour up to this many buses
+  ambient_daily_swing_k: 5.0
+  transformer_thermal: {top_oil_rise_k: 55, hot_spot_rise_k: 25, loss_ratio: 4.5, n: 0.8, m: 0.8}  # IEEE C57.91 ONAN
+  climates:
+    india:
+      load_monthly: [0.82, 0.80, 0.88, 0.97, 1.00, 1.00, 0.95, 0.93, 0.93, 0.88, 0.80, 0.82]
+      weekend_factor: 0.93
+      weekend_days: [6]        # Monday = 0 ... Sunday = 6
+      pv_monthly: [0.50, 0.56, 0.60, 0.62, 0.62, 0.52, 0.42, 0.42, 0.48, 0.54, 0.52, 0.48]
+      ambient_c: [14, 17, 23, 29, 33, 33, 31, 30, 29, 25, 20, 15]
+    temperate:
+      load_monthly: [1.00, 0.97, 0.90, 0.82, 0.76, 0.74, 0.76, 0.76, 0.78, 0.85, 0.93, 1.00]
+      weekend_factor: 0.90
+      weekend_days: [5, 6]
+      pv_monthly: [0.12, 0.20, 0.30, 0.42, 0.50, 0.52, 0.52, 0.46, 0.36, 0.24, 0.13, 0.09]
+      ambient_c: [2, 3, 7, 10, 14, 17, 19, 19, 15, 11, 6, 3]
+
+microgrid:                     # microgrid_island
+  duration_h: 24
+  initial_soc: null            # null = bess.container.soc_max
+  pv_factor: 1.0               # x the clear-day irradiance shape
+  vset_pu: 1.0
+  loss_pct_if_unsolved: 3.0
+  generator_kva_over_kw: 1.25
+  grounding_bank: {min_kva: 100, x_pct: 4.0, r_pct: 0.5}

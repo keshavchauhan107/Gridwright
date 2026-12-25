@@ -1,0 +1,174 @@
+{
+  "version": "1",
+  "meta": {
+    "title": "220/35kV 双母线变电站（综合测试用例）",
+    "description": "220kV 双母线 + 母联 + 1#主变 + 35kV 母线（多馈线 / 容性补偿 / 电抗器 / 电动机 / 电池储能 / 光伏并网 / 接地变 + NGR）",
+    "author": "dev-fixture",
+    "createdAt": "2026-05-07T00:00:00Z",
+    "updatedAt": "2026-05-07T00:00:00Z"
+  },
+
+  "elements": [
+    { "id": "GRID1", "kind": "grid-source", "name": "线路 L1（北郊变）" },
+    { "id": "QS_L1",    "kind": "disconnector", "name": "L1-01" },
+    { "id": "QF_L1",    "kind": "breaker",      "name": "L1-Q" },
+    { "id": "QS_L1_I",  "kind": "disconnector", "name": "L1-1" },
+    { "id": "QS_L1_II", "kind": "disconnector", "name": "L1-2", "state": { "open": true } },
+
+    { "id": "GRID2", "kind": "grid-source", "name": "线路 L2（南郊变）" },
+    { "id": "QS_L2",    "kind": "disconnector", "name": "L2-01" },
+    { "id": "QF_L2",    "kind": "breaker",      "name": "L2-Q" },
+    { "id": "QS_L2_I",  "kind": "disconnector", "name": "L2-1", "state": { "open": true } },
+    { "id": "QS_L2_II", "kind": "disconnector", "name": "L2-2" },
+
+    { "id": "QS_BT_I",  "kind": "disconnector", "name": "母联 BT-1" },
+    { "id": "QF_BT",    "kind": "breaker",      "name": "母联 BT-Q" },
+    { "id": "QS_BT_II", "kind": "disconnector", "name": "母联 BT-2" },
+
+    { "id": "PT_I",      "kind": "pt",       "name": "母线 I PT" },
+    { "id": "FBL_I",     "kind": "arrester", "name": "母线 I 避雷器" },
+    { "id": "GND_FBL_I", "kind": "earth" },
+
+    { "id": "PT_II",      "kind": "pt",       "name": "母线 II PT" },
+    { "id": "FBL_II",     "kind": "arrester", "name": "母线 II 避雷器" },
+    { "id": "GND_FBL_II", "kind": "earth" },
+
+    { "id": "QS_T1_I",  "kind": "disconnector", "name": "T1-1" },
+    { "id": "QS_T1_II", "kind": "disconnector", "name": "T1-2", "state": { "open": true } },
+    { "id": "QF_T1",    "kind": "breaker",      "name": "T1-Q" },
+    { "id": "CT_T1",    "kind": "ct",           "name": "主变 CT" },
+    {
+      "id": "T1", "kind": "transformer-2w", "name": "1#主变",
+      "note": "240MVA YNd11，2024-Q3 大修后投运",
+      "params": { "S": 240, "ratio": "220/35" }
+    },
+
+    { "id": "GT_T1",  "kind": "grounding-transformer", "name": "35kV 接地变" },
+    { "id": "NGR_T1", "kind": "ngr", "name": "中性点电阻", "params": { "R": 20 } },
+
+    { "id": "PT_35",      "kind": "pt",       "name": "35kV PT" },
+    { "id": "FBL_35",     "kind": "arrester", "name": "35kV 避雷器" },
+    { "id": "GND_FBL_35", "kind": "earth" },
+
+    { "id": "QS_F1", "kind": "disconnector", "name": "F1-1" },
+    { "id": "QF_F1", "kind": "breaker",      "name": "F1-Q" },
+    { "id": "LD1",   "kind": "load",         "name": "馈线 1（城东配电）",
+      "params": { "P": 8.0, "cosphi": 0.92 } },
+
+    { "id": "QS_F2", "kind": "disconnector", "name": "F2-1", "state": { "open": true } },
+    { "id": "QF_F2", "kind": "breaker",      "name": "F2-Q", "state": { "open": true } },
+    { "id": "LD2",   "kind": "load",         "name": "馈线 2（备用）" },
+
+    { "id": "QS_M",  "kind": "disconnector", "name": "M-1" },
+    { "id": "QF_M",  "kind": "breaker",      "name": "M-Q" },
+    { "id": "CT_M",  "kind": "ct",           "name": "电机 CT" },
+    { "id": "MOT",   "kind": "async-motor",  "name": "循环水泵 (800kW)" },
+
+    { "id": "QS_C",  "kind": "disconnector",   "name": "C-1" },
+    { "id": "QF_C",  "kind": "breaker",        "name": "C-Q" },
+    { "id": "C1",    "kind": "shunt-capacitor", "name": "无功补偿 C1",
+      "params": { "Q": 6, "stages": 3 } },
+    { "id": "GND_C1", "kind": "earth" },
+
+    { "id": "QS_R",  "kind": "disconnector",  "name": "R-1", "state": { "open": true } },
+    { "id": "QF_R",  "kind": "breaker",       "name": "R-Q", "state": { "open": true } },
+    { "id": "SR1",   "kind": "shunt-reactor", "name": "并联电抗器" },
+    { "id": "GND_R1", "kind": "earth" },
+
+    { "id": "QS_BAT", "kind": "disconnector",     "name": "BAT-1" },
+    { "id": "QF_BAT", "kind": "breaker",          "name": "BAT-Q" },
+    { "id": "PCS",    "kind": "converter-bidir",  "name": "储能 PCS",
+      "note": "AC↔DC 双向变流器；DC 侧接 100kWh 锂电池组",
+      "params": { "S": 0.5 } },
+    { "id": "BAT",    "kind": "battery",          "name": "100kWh 储能", "params": { "E": 100 } },
+
+    { "id": "QS_PV", "kind": "disconnector", "name": "PV-1" },
+    { "id": "QF_PV", "kind": "breaker",      "name": "PV-Q" },
+    { "id": "INV1",  "kind": "inverter",     "name": "光伏逆变器" },
+    { "id": "PV1",   "kind": "pv",           "name": "光伏阵列 (2MWp)" }
+  ],
+
+  "buses": [
+    { "id": "BI",  "name": "220kV-I",  "params": { "Un": 220 } },
+    { "id": "BII", "name": "220kV-II", "params": { "Un": 220 } },
+    { "id": "B35", "name": "35kV",     "params": { "Un": 35 } }
+  ],
+
+  "wires": [
+    { "id": "w_grid1_qs_l1",    "ends": ["GRID1.t_bottom", "QS_L1.t1"] },
+    { "id": "w_qs_l1_qf_l1",    "ends": ["QS_L1.t2", "QF_L1.t1"] },
+    { "id": "w_qf_l1_qs_l1_i",  "ends": ["QF_L1.t2", "QS_L1_I.t1"] },
+    { "id": "w_qf_l1_qs_l1_ii", "ends": ["QF_L1.t2", "QS_L1_II.t1"] },
+
+    { "id": "w_grid2_qs_l2",    "ends": ["GRID2.t_bottom", "QS_L2.t1"] },
+    { "id": "w_qs_l2_qf_l2",    "ends": ["QS_L2.t2", "QF_L2.t1"] },
+    { "id": "w_qf_l2_qs_l2_i",  "ends": ["QF_L2.t2", "QS_L2_I.t1"] },
+    { "id": "w_qf_l2_qs_l2_ii", "ends": ["QF_L2.t2", "QS_L2_II.t1"] },
+
+    { "id": "w_qs_bt_i_qf_bt",  "ends": ["QS_BT_I.t2", "QF_BT.t1"] },
+    { "id": "w_qf_bt_qs_bt_ii", "ends": ["QF_BT.t2", "QS_BT_II.t2"] },
+
+    { "id": "w_fbl_i_gnd",      "ends": ["FBL_I.t2", "GND_FBL_I.t1"] },
+    { "id": "w_fbl_ii_gnd",     "ends": ["FBL_II.t2", "GND_FBL_II.t1"] },
+
+    { "id": "w_bi_qs_l1_i",     "ends": ["BI", "QS_L1_I.t2"] },
+    { "id": "w_bi_qs_l2_i",     "ends": ["BI", "QS_L2_I.t2"] },
+    { "id": "w_bi_qs_bt_i",     "ends": ["BI", "QS_BT_I.t1"] },
+    { "id": "w_bi_pt_i",        "ends": ["BI", "PT_I.t1"] },
+    { "id": "w_bi_fbl_i",       "ends": ["BI", "FBL_I.t1"] },
+    { "id": "w_bi_qs_t1_i",     "ends": ["BI", "QS_T1_I.t1"] },
+
+    { "id": "w_bii_qs_l1_ii",   "ends": ["BII", "QS_L1_II.t2"] },
+    { "id": "w_bii_qs_l2_ii",   "ends": ["BII", "QS_L2_II.t2"] },
+    { "id": "w_bii_qs_bt_ii",   "ends": ["BII", "QS_BT_II.t1"] },
+    { "id": "w_bii_pt_ii",      "ends": ["BII", "PT_II.t1"] },
+    { "id": "w_bii_fbl_ii",     "ends": ["BII", "FBL_II.t1"] },
+    { "id": "w_bii_qs_t1_ii",   "ends": ["BII", "QS_T1_II.t1"] },
+
+    { "id": "w_qs_t1_i_qf_t1",  "ends": ["QS_T1_I.t2", "QF_T1.t1"] },
+    { "id": "w_qs_t1_ii_qf_t1", "ends": ["QS_T1_II.t2", "QF_T1.t1"] },
+    { "id": "w_qf_t1_ct_t1",    "ends": ["QF_T1.t2", "CT_T1.t1"] },
+    { "id": "w_ct_t1_t1",       "ends": ["CT_T1.t2", "T1.t1"] },
+
+    { "id": "w_gt_t1_ngr",      "ends": ["GT_T1.t2", "NGR_T1.t_top"] },
+
+    { "id": "w_fbl_35_gnd",     "ends": ["FBL_35.t2", "GND_FBL_35.t1"] },
+
+    { "id": "w_b35_t1",         "ends": ["B35", "T1.t2"] },
+    { "id": "w_b35_gt_t1",      "ends": ["B35", "GT_T1.t1"] },
+    { "id": "w_b35_pt_35",      "ends": ["B35", "PT_35.t1"] },
+    { "id": "w_b35_fbl_35",     "ends": ["B35", "FBL_35.t1"] },
+    { "id": "w_b35_qs_f1",      "ends": ["B35", "QS_F1.t1"] },
+    { "id": "w_b35_qs_f2",      "ends": ["B35", "QS_F2.t1"] },
+    { "id": "w_b35_qs_m",       "ends": ["B35", "QS_M.t1"] },
+    { "id": "w_b35_qs_c",       "ends": ["B35", "QS_C.t1"] },
+    { "id": "w_b35_qs_r",       "ends": ["B35", "QS_R.t1"] },
+    { "id": "w_b35_qs_bat",     "ends": ["B35", "QS_BAT.t1"] },
+    { "id": "w_b35_qs_pv",      "ends": ["B35", "QS_PV.t1"] },
+
+    { "id": "w_qs_f1_qf_f1",    "ends": ["QS_F1.t2", "QF_F1.t1"] },
+    { "id": "w_qf_f1_ld1",      "ends": ["QF_F1.t2", "LD1.t_top"] },
+    { "id": "w_qs_f2_qf_f2",    "ends": ["QS_F2.t2", "QF_F2.t1"] },
+    { "id": "w_qf_f2_ld2",      "ends": ["QF_F2.t2", "LD2.t_top"] },
+
+    { "id": "w_qs_m_qf_m",      "ends": ["QS_M.t2", "QF_M.t1"] },
+    { "id": "w_qf_m_ct_m",      "ends": ["QF_M.t2", "CT_M.t1"] },
+    { "id": "w_ct_m_mot",       "ends": ["CT_M.t2", "MOT.t3"] },
+
+    { "id": "w_qs_c_qf_c",      "ends": ["QS_C.t2", "QF_C.t1"] },
+    { "id": "w_qf_c_c1",        "ends": ["QF_C.t2", "C1.t1"] },
+    { "id": "w_c1_gnd",         "ends": ["C1.t_bottom", "GND_C1.t1"] },
+
+    { "id": "w_qs_r_qf_r",      "ends": ["QS_R.t2", "QF_R.t1"] },
+    { "id": "w_qf_r_sr1",       "ends": ["QF_R.t2", "SR1.t1"] },
+    { "id": "w_sr1_gnd",        "ends": ["SR1.t_bottom", "GND_R1.t1"] },
+
+    { "id": "w_qs_bat_qf_bat",  "ends": ["QS_BAT.t2", "QF_BAT.t1"] },
+    { "id": "w_qf_bat_pcs",     "ends": ["QF_BAT.t2", "PCS.t_ac"] },
+    { "id": "w_pcs_bat",        "ends": ["PCS.t_dc", "BAT.t_left"] },
+
+    { "id": "w_qs_pv_qf_pv",    "ends": ["QS_PV.t2", "QF_PV.t1"] },
+    { "id": "w_qf_pv_inv1",     "ends": ["QF_PV.t2", "INV1.t_ac"] },
+    { "id": "w_inv1_pv1",       "ends": ["INV1.t_dc", "PV1.t_dc"] }
+  ]
+}

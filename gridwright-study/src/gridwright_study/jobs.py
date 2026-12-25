@@ -1,0 +1,84 @@
+"""Job queue: studies run in worker processes (one OpenDSS engine each) and land in the result store."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures as cf
+import traceback
+from pathlib import Path
+from typing import Any
+
+import structlog
+
+from gridwright_study.errors import InvalidRequest, StudyError
+from gridwright_study.model import StudyRequest
+from gridwright_study.results import ResultStore, new_study_id
+
+log = structlog.get_logger("gridwright_study.jobs")
+
+
+def execute(study_id: str, request: dict[str, Any], results_dir: str) -> str:
+    """Worker entry point (runs in a child process): solve, store, return the final status."""
+    from gridwright_study.studies import run
+
+    store = ResultStore(Path(results_dir))
+    store.set_status(study_id, "running", "solving")
+    try:
+        outcome = run(StudyRequest.model_validate(request), study_id)
+        store.save(study_id, outcome.result, outcome.overlays, outcome.artifacts)
+        return "done"
+    except StudyError as exc:
+        store.set_status(study_id, "failed", error=exc.to_dict())
+        return "failed"
+    except Exception as exc:  # anything else: keep the trace for the logs, a short message for the user
+        store.set_status(
+            study_id,
+            "failed",
+            error={
+                "error": "internal",
+                "message": f"{type(exc).__name__}: {exc}",
+                "details": traceback.format_exc()[-2000:],
+            },
+        )
+        return "failed"
+
+
+class Jobs:
+    def __init__(self, store: ResultStore, workers: int, inline: bool = False) -> None:
+        self.store = store
+        self.inline = inline
+        self.pool: cf.Executor = cf.ThreadPoolExecutor(1) if inline else cf.ProcessPoolExecutor(max_workers=workers)
+        self.futures: dict[str, cf.Future[str]] = {}
+
+    def submit(self, raw: dict[str, Any]) -> tuple[str, bool]:
+        """Validate and queue. Returns (study_id, reused) — a repeated request_id returns the earlier study."""
+        try:
+            req = StudyRequest.model_validate(raw)
+        except Exception as exc:
+            errors = getattr(exc, "errors", lambda: [])()
+            raise InvalidRequest(
+                "The study request is not valid",
+                [{"loc": list(e.get("loc", [])), "msg": e.get("msg")} for e in errors][:10] or str(exc),
+            ) from exc
+        if req.request_id:
+            existing = self.store.find_request(req.request_id)
+            if existing:
+                return existing, True
+        study_id = new_study_id()
+        data = req.model_dump(mode="json", exclude_none=True)
+        self.store.create(study_id, data, req.feeder_code, req.kinds())
+        self.futures[study_id] = self.pool.submit(execute, study_id, data, str(self.store.root))
+        log.info("study queued", study_id=study_id, feeder=req.feeder_code, types=req.kinds())
+        return study_id, False
+
+    async def wait(self, study_id: str, seconds: float) -> None:
+        fut = self.futures.get(study_id)
+        if fut is None or seconds <= 0:
+            return
+        try:
+            await asyncio.wait_for(asyncio.wrap_future(fut), timeout=seconds)
+        except TimeoutError:
+            return
+
+    def shutdown(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)

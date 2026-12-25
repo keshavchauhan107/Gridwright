@@ -1,0 +1,35 @@
+{
+  "name": "ngx-sldeditor",
+  "version": "0.1.0",
+  "description": "In-browser Angular editor and viewer for electrical single-line diagrams (SLD). Angular port of sldeditor: same data model, same rules, new design.",
+  "license": "MIT",
+  "keywords": [
+    "angular",
+    "electrical",
+    "single-line-diagram",
+    "sld",
+    "one-line-diagram",
+    "schematic",
+    "diagram",
+    "editor",
+    "power-system",
+    "electrical-engineering"
+  ],
+  "peerDependencies": {
+    "@angular/common": "^21.0.0 || ^22.0.0",
+    "@angular/core": "^21.0.0 || ^22.0.0"
+  },
+  "dependencies": {
+    "lucide": "^0.469.0",
+    "tslib": "^2.3.0",
+    "zustand": "^5.0.2"
+  },
+  "exports": {
+    "./styles/sldeditor.css": {
+      "default": "./styles/sldeditor.css"
+    }
+  },
+  "sideEffects": [
+    "*.css"
+  ]
+}

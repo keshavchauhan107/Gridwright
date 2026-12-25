@@ -1,0 +1,233 @@
+"""Client of the Gridwright Study service (``gridwright-study/``, ``gridwright-study serve``): OpenDSS studies and what-if scenarios.
+
+The service has no access to the platform store, so every request carries the feeder's network and the equipment
+items it references. Results come back as JSON in the contract of ``gridwright-study/docs/contracts``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+import httpx
+
+from gridwright.config import Settings
+from gridwright.core.errors import DependencyUnavailableError, NotFoundError, ValidationFailedError
+from gridwright.core.logging import get_logger
+from gridwright.formats.nahb.codec import referenced_equipment
+from gridwright.services.container import Services
+
+log = get_logger(__name__)
+
+DIGEST_KEYS = (
+    "min_voltage_pu", "min_voltage_node", "max_voltage_pu", "max_voltage_node", "max_line_loading_pct",
+    "max_line_loading_section", "max_transformer_loading_pct", "max_transformer_loading_device", "losses_kw",
+    "losses_pct", "load_kw", "source_kw", "reverse_flow_kw", "der_kw", "violations", "converged",
+    # phase-2 studies
+    "devices", "devices_failing_duty", "devices_failing_reach", "ratings_assumed", "ratings_implausible",
+    "sections_not_cleared", "max_fault_ka", "head_fault_3ph_ka", "banks", "total_kvar", "losses_before_kw",
+    "losses_after_kw", "min_voltage_before_pu", "min_voltage_after_pu", "no_bank_reason", "nodes_tested",
+    "min_hosting_kw", "min_hosting_node", "median_hosting_kw", "max_hosting_kw", "max_hosting_node",
+    "binding_limits", "not_assessed_reason",
+    # phase-3 studies
+    "containers", "sites", "container_kw", "container_kwh", "peak_before_kw", "peak_after_kw", "peak_reduction_kw",
+    "peak_reduction_pct", "peak_hour_before", "energy_losses_before_kwh", "energy_losses_after_kwh",
+    "hours_with_new_violations", "solver", "target_met", "energy_load_kwh", "energy_losses_kwh", "losses_pct_energy",
+    "peak_hour", "peak_kw", "load_factor", "annual_losses_mwh_estimate", "contingencies", "ties", "with_unserved_load",
+    "restorable", "worst_unserved_kw", "worst_outage",
+    # phase-4 studies
+    "regulators", "switched_capacitors", "tap_ops_per_day", "capacitor_switchings_per_day", "lowest_voltage_today_pu",
+    "cvr_setpoint_today_pu", "cvr_setpoint_pu", "cvr_energy_saving_kwh", "cvr_energy_saving_pct",
+    "cvr_peak_reduction_kw", "cvr_lowest_voltage_pu", "cvr_note", "max_vuf_pct", "max_vuf_node", "nodes_over_limit",
+    "head_current_a", "head_current_unbalance_pct", "phase_kw", "single_phase_laterals", "moves", "max_vuf_after_pct",
+    "head_current_unbalance_after_pct",
+    # phase-5 studies
+    "assessed", "reason", "max_thd_pct", "max_thd_node", "nodes_over_thd", "nodes_over_individual", "highest_order",
+    "capacitors", "resonance_risks", "supply_points", "saifi", "saidi_h", "caidi_h", "ens_kwh", "asai",
+    "protective_devices", "saifi_after", "saidi_after_h", "ens_after_kwh",
+    # phase-6
+    "customers", "basis", "maifi", "maifi_after", "reclosing_devices", "fuse_saving",
+    # phase 7 and 10
+    "pairs", "miscoordinated", "worst_margin_s", "worst_pair", "slow_clearing", "curves_assumed", "relays_to_regrade",
+    "max_dial_suggested", "miscoordinated_after_grading", "max_incident_energy_cal_cm2", "max_location",
+    "max_cleared_by", "max_clearing_s", "locations_over_40", "locations_over_8", "mv_max_cal_cm2", "lv_max_cal_cm2",
+    "two_second_rule", "not_cleared", "out_of_model_range", "ppe_counts", "motor_node", "motor_kw", "starter",
+    "starting_kva", "dip_motor_pct", "dip_motor_limit_pct", "motor_voltage_start_pu", "max_dip_others_pct",
+    "max_dip_others_node", "dip_others_limit_pct", "customer_nodes_over_limit", "can_start", "meets_limits",
+    "recommended_starter", "recommended_dip_motor_pct", "recommended_dip_others_pct", "starting_capacitor_kvar",
+    "acceleration_time_s", "place_distance_m",
+    # phase 8
+    "energy_load_mwh", "energy_losses_mwh", "peak_when", "hours_undervoltage", "hours_overload", "der_energy_mwh",
+    "method", "transformer_max_aging_factor", "holds", "unserved_kwh", "battery_kwh_needed", "battery_kw_needed",
+    "island_min_voltage_pu", "grid_forming", "grid_former_loading_pct", "island_peak_load_kw", "boundary",
+    "duration_h", "islands",
+)  # fmt: skip
+BY_FEEDER_KEYS = ("min_voltage_pu", "max_line_loading_pct", "max_transformer_loading_pct", "losses_kw", "load_kw",
+                  "violations", "backfed_by")  # fmt: skip
+
+
+class GridStudyClient:
+    def __init__(self, settings: Settings) -> None:
+        if not settings.study_url:
+            raise DependencyUnavailableError(
+                "The Gridwright Study service is not configured (set GRIDWRIGHT_STUDY_URL, e.g. http://localhost:8095)"
+            )
+        self.base = settings.study_url.rstrip("/")
+        self.sync_wait = settings.study_sync_wait
+        headers = {"X-API-Key": settings.study_api_key} if settings.study_api_key else {}
+        self.timeout = httpx.Timeout(settings.study_timeout_seconds, connect=3.0)
+        self.headers = headers
+
+    async def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
+                response = await client.request(method, f"{self.base}{path}", **kwargs)
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError(
+                f"The Gridwright Study service is not reachable at {self.base}"
+            ) from exc
+        if response.status_code == 404:
+            raise NotFoundError(response.json().get("message", "Not found"))
+        if response.status_code == 422:
+            body = response.json()
+            raise ValidationFailedError(
+                body.get("message", "Invalid study request"), details={"errors": body.get("details")}
+            )
+        if response.status_code >= 400:
+            raise DependencyUnavailableError(
+                f"Gridwright Study service error {response.status_code}: {response.text[:300]}"
+            )
+        return response
+
+    @staticmethod
+    async def payload(services: Services, feeder_code: str) -> dict[str, Any]:
+        """The network and the equipment it references, in the service's request shape."""
+        net = await services.networks.get(feeder_code)
+        library = await services.store.library()
+        keys = referenced_equipment([net])
+        equipment = [e.model_dump(mode="json", exclude={"raw"}) for e in library.items if e.key in keys]
+        return {"network": net.model_dump(mode="json"), "equipment": equipment}
+
+    @staticmethod
+    async def payload_substation(services: Services, substation: str) -> dict[str, Any]:
+        """All feeders of a substation (those with a drawn network) and the equipment they reference, as
+        ``networks`` + ``substation`` for a study of them together (gridwright-study core/multifeeder.py)."""
+        h = await services.hierarchy.get()
+        text = substation.strip()
+        sub = h.substation(text.upper()) or next(
+            (s for s in h.substations if text.lower() in s.name.lower() or text.lower() in s.code.lower()),
+            None,
+        )
+        if sub is None:
+            raise NotFoundError(f"No substation matches {substation!r}")
+        nets = []
+        for f in h.feeders_of(sub.code):
+            try:
+                nets.append(await services.networks.get(f.code))
+            except NotFoundError:
+                continue  # a feeder without a drawn network
+        if not nets:
+            raise NotFoundError(f"Substation {sub.code} has no feeder with a network")
+        library = await services.store.library()
+        keys = referenced_equipment(nets)
+        equipment = [e.model_dump(mode="json", exclude={"raw"}) for e in library.items if e.key in keys]
+        body: dict[str, Any] = {"equipment": equipment}
+        if len(nets) == 1:
+            body["network"] = nets[0].model_dump(mode="json")
+        else:
+            body["networks"] = [n.model_dump(mode="json") for n in nets]
+            body["substation"] = {
+                "id": sub.code,
+                "code": sub.code,
+                "name": sub.name,
+                "kvll": sub.voltage_secondary_kv,
+            }
+            if sub.location:
+                body["substation"]["lonlat"] = list(sub.location)
+        return body
+
+    async def submit(self, body: dict[str, Any], what_if: bool) -> dict[str, Any]:
+        """Queue a study and wait up to ``sync_wait`` seconds. Returns the result, or ``{study_id, status}``."""
+        path = "/what-if" if what_if else "/studies"
+        started = time.perf_counter()
+        response = await self._call("POST", path, json=body, params={"wait": min(self.sync_wait, 20.0)})
+        result = response.json()
+        while (
+            result.get("status") in ("queued", "running") and time.perf_counter() - started < self.sync_wait
+        ):
+            await asyncio.sleep(0.5)
+            result = await self.get(result["study_id"])
+        log.info("grid study", path=path, study_id=result.get("study_id"), status=result.get("status"),
+                 seconds=round(time.perf_counter() - started, 2))  # fmt: skip
+        return result
+
+    async def get(self, study_id: str) -> dict[str, Any]:
+        return (await self._call("GET", f"/studies/{study_id}")).json()
+
+    async def overlay(self, study_id: str, name: str, level: float | None = None) -> dict[str, Any]:
+        params = {"level": level} if level is not None else None
+        return (await self._call("GET", f"/studies/{study_id}/overlays/{name}", params=params)).json()
+
+
+def _pick(m: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {k: m[k] for k in DIGEST_KEYS if k in m} if m else None
+
+
+def study_digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
+    """What the language model sees of a study result (the card and the map get the full result)."""
+    if result.get("status") != "done":
+        keep = ("study_id", "status", "progress", "error", "error_code", "error_details")
+        return {k: result[k] for k in keep if result.get(k)}
+    out: dict[str, Any] = {
+        "study_id": result["study_id"],
+        "status": "done",
+        "feeder": result.get("feeder"),
+        "study_types": result.get("study_types"),
+        "levels": result.get("levels"),
+        "summary": _pick(result.get("summary")),
+    }
+    if "delta" in result:
+        out["scenario_name"] = result.get("scenario_name")
+        out["base"] = _pick(result.get("base"))
+        out["delta"] = {k: v for k, v in result["delta"].items() if k in DIGEST_KEYS}
+        out["resolved"] = [{k: v for k, v in r.items() if k not in ("nodes", "elements")}
+                           for r in result.get("resolved", [])]  # fmt: skip
+        out["violations_new"] = [
+            {"rule_id": f["rule_id"], "message": f["message"]}
+            for f in (result.get("violations_new") or [])[:top]
+        ]
+        out["violations_cleared"] = len(result.get("violations_cleared") or [])
+        levels = result.get("by_level") or {}
+        if len(levels) > 1:
+            out["by_level"] = {k: _pick(v.get("scenario")) for k, v in levels.items()}
+    out["violations_by_rule"] = result.get("violations_by_rule")
+    out["violations_top"] = [
+        {"rule_id": f["rule_id"], "message": f["message"]} for f in (result.get("violations") or [])[:top]
+    ]
+    growth = (result.get("details") or {}).get("load_growth")
+    if growth:
+        out["load_growth_first_binding_factor"] = growth["first_binding_factor"]
+    if result.get("by_feeder"):
+        out["feeders"] = result.get("feeders")
+        out["by_feeder"] = {c: {k: v for k, v in f.items() if k in BY_FEEDER_KEYS}
+                            for c, f in result["by_feeder"].items()}  # fmt: skip
+        out["ties"] = list((result.get("merge") or {}).get("ties") or {})
+    out["recommendations"] = [
+        {"title": r["title"], "effect": r.get("effect"),
+         **({"economics": {k: r["economics"][k] for k in ("currency", "annual_benefit", "capex",
+                                                           "simple_payback_years", "npv")}}
+            if r.get("economics") else {})}
+        for r in result.get("recommendations", [])
+    ]  # fmt: skip
+    bess = (result.get("details") or {}).get("bess_siting")
+    if bess:
+        out["per_count"] = bess.get("per_count")
+    table = result.get("table")
+    if table:
+        out["table"] = {"title": table["title"], "columns": table["columns"],
+                        "rows": [r["cells"] for r in table["rows"][:8]], "total_rows": len(table["rows"])}  # fmt: skip
+    out["overlays"] = sorted(result.get("overlays", {}))
+    out["primary_overlay"] = result.get("primary_overlay")
+    out["assumptions"] = len(result.get("assumptions") or [])
+    return out

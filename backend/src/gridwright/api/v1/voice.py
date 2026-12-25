@@ -1,0 +1,67 @@
+"""Voice control (docs/voice-control.md): engine status, the command help, routing a transcript, and the speech
+stream proxied to the Gridwright Voice service so the browser talks only to this app."""
+
+from __future__ import annotations
+
+import hmac
+from typing import Any
+
+from fastapi import APIRouter, WebSocket
+
+from gridwright.api.deps import ServicesDep
+from gridwright.api.security import API_KEY_HEADER
+from gridwright.voice.models import RouteRequest, VoiceDecision
+from gridwright.voice.runtime import voice_runtime
+from gridwright.voice.stream import CLOSE_POLICY, CLOSE_TRY_AGAIN, VoiceStreamProxy
+
+router = APIRouter(prefix="/voice", tags=["voice"])
+
+
+@router.get("/status")
+async def status(services: ServicesDep) -> dict[str, Any]:
+    """Which speech engine to use: ``gridwright-voice`` (the service answers) or ``browser`` (Web Speech API).
+
+    ``{engine, configured, reachable, model, language, error}``; ``error`` says why a reachable service is not used
+    (``loading``, ``unauthorised``, ``busy``, or the health status). The health check is cached for about 10 s
+    (2 s while the service loads its model).
+    """
+    runtime = voice_runtime(services)
+    runtime.warm()  # load the feeder names now, in the background, so the first utterance does not wait for them
+    return await runtime.status()
+
+
+@router.get("/commands")
+async def commands(services: ServicesDep) -> dict[str, Any]:
+    """The spoken commands for the "What can I say?" help: id, kind, examples and the spoken confirmation."""
+    catalogue = voice_runtime(services).catalogue
+    return {"version": catalogue.version, "commands": [c.help() for c in catalogue.commands]}
+
+
+@router.post("/route", response_model=VoiceDecision)
+async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
+    """Decide what a final transcript means on the current screen (used with the browser's own speech API).
+
+    With ``no_speech_prob`` / ``avg_logprob`` the confidence gate applies (docs/voice-control.md section 6)."""
+    return await voice_runtime(services).route(
+        body.text, body.context, avg_logprob=body.avg_logprob, no_speech_prob=body.no_speech_prob
+    )
+
+
+@router.websocket("/stream")
+async def stream(websocket: WebSocket) -> None:
+    """Speech stream: audio up to Gridwright Voice, its events down, ``final`` with the router's ``decision``."""
+    services = getattr(websocket.app.state, "services", None)
+    settings = websocket.app.state.settings
+    keys = [k.get_secret_value() for k in settings.api_keys]
+    supplied = websocket.headers.get(API_KEY_HEADER) or websocket.query_params.get("api_key") or ""
+    if keys and not any(hmac.compare_digest(supplied, k) for k in keys):
+        await websocket.close(code=CLOSE_POLICY)  # the HTTP middleware does not see WebSockets
+        return
+    await websocket.accept()
+    if services is None:
+        await websocket.send_json(
+            {"type": "error", "code": "unavailable", "message": "Application is still starting"}
+        )
+        await websocket.close(code=CLOSE_TRY_AGAIN)
+        return
+    await VoiceStreamProxy(websocket, voice_runtime(services)).run()

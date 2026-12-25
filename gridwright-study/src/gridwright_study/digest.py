@@ -1,0 +1,87 @@
+"""Compact view of a StudyResult for language models (tool results are capped at a few thousand characters)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+KEEP = (
+    "min_voltage_pu",
+    "min_voltage_node",
+    "max_voltage_pu",
+    "max_voltage_node",
+    "max_line_loading_pct",
+    "max_line_loading_section",
+    "max_transformer_loading_pct",
+    "max_transformer_loading_device",
+    "losses_kw",
+    "losses_pct",
+    "load_kw",
+    "source_kw",
+    "reverse_flow_kw",
+    "der_kw",
+    "violations",
+    "converged",
+)
+
+
+def _pick(m: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {k: m[k] for k in KEEP if m and k in m} if m else None
+
+
+def _find(fs: list[dict[str, Any]] | None, n: int) -> list[dict[str, Any]]:
+    return [
+        {"rule_id": f["rule_id"], "message": f["message"], "element_ids": f["element_ids"][:3]} for f in (fs or [])[:n]
+    ]
+
+
+def digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
+    if result.get("status") != "done":
+        return {k: result.get(k) for k in ("study_id", "status", "progress", "error", "error_code") if result.get(k)}
+    out: dict[str, Any] = {
+        "study_id": result["study_id"],
+        "status": "done",
+        "feeder": result.get("feeder"),
+        "study_types": result.get("study_types"),
+        "levels": result.get("levels"),
+        "summary": _pick(result.get("summary")),
+    }
+    if "delta" in result:
+        out["scenario_name"] = result.get("scenario_name")
+        out["base"] = _pick(result.get("base"))
+        out["delta"] = {k: v for k, v in result["delta"].items() if k in KEEP}
+        out["resolved"] = [
+            {k: v for k, v in r.items() if k not in ("nodes", "elements")} for r in result.get("resolved", [])
+        ]
+        out["violations_new"] = _find(result.get("violations_new"), top)
+        out["violations_cleared_count"] = len(result.get("violations_cleared") or [])
+        lv = result.get("by_level") or {}
+        if len(lv) > 1:
+            out["by_level"] = {
+                k: {
+                    "scenario": _pick(v.get("scenario")),
+                    "delta": {kk: vv for kk, vv in (v.get("delta") or {}).items() if kk in KEEP},
+                }
+                for k, v in lv.items()
+            }
+    else:
+        lv = result.get("by_level") or {}
+        if len(lv) > 1:
+            out["by_level"] = {k: _pick(v) for k, v in lv.items()}
+    out["violations_by_rule"] = result.get("violations_by_rule")
+    out["violations_top"] = _find(result.get("violations"), top)
+    if result.get("details", {}).get("load_growth"):
+        g = result["details"]["load_growth"]
+        out["load_growth"] = {
+            "first_binding_factor": g["first_binding_factor"],
+            "curve": [{k: c[k] for k in ("factor", "min_voltage_pu", "max_line_loading_pct")} for c in g["curve"]],
+        }
+    out["recommendations"] = [
+        {"title": r["title"], "effect": r.get("effect")} for r in result.get("recommendations", [])
+    ]
+    out["worst"] = result.get("worst")
+    out["overlays"] = sorted(result.get("overlays", {}))
+    out["primary_overlay"] = result.get("primary_overlay")
+    out["assumptions_count"] = len(result.get("assumptions") or [])
+    out["assumption_fields"] = sorted({a["field"] for a in result.get("assumptions") or []})
+    out["engine_converged"] = (result.get("engine") or {}).get("converged")
+    return out

@@ -1,0 +1,134 @@
+import type { UiAction, VoiceDecision } from '../../core/models';
+
+export type VoiceMode = 'command' | 'dictate';
+
+/** What a decision can act on (VoiceService wires it to the store, the chat and itself; tests pass fakes). */
+export interface VoiceTarget {
+  applyActions(actions: UiAction[]): unknown;
+  notify(text: string, tone: 'info' | 'error' | 'success'): void;
+  /** A chat turn is running (a new message would be dropped). */
+  chatBusy(): boolean;
+  /** Send a chat message; `model` overrides the composer's choice for this message only. */
+  sendChat(text: string, model: string | null): void;
+  stopListening(): void;
+  /** Cancel the running chat turn; false when nothing was running. */
+  cancelTurn(): boolean;
+  /** Approve or reject the oldest pending approval; false when none is waiting. */
+  decideApproval(approve: boolean): boolean;
+  setMode(mode: VoiceMode): void;
+  newChat(): void;
+  openHelp(): void;
+  /** Add text to the composer's draft without sending it. */
+  dictate(text: string): void;
+}
+
+/** Controls that still work in dictate mode (everything else said is dictated). */
+const DICTATE_CONTROLS = new Set(['dictate_off', 'stop']);
+
+/** A control that is carried out even in dictate mode ("stop dictation", "stop listening"). */
+function isDictateControl(decision: VoiceDecision): boolean {
+  return decision.kind === 'control' && DICTATE_CONTROLS.has(decision.control ?? '');
+}
+
+/**
+ * True when carrying out the decision in this mode would write into the composer's draft: in dictate mode anything
+ * but "stop dictation" / "stop listening" (and noise), in command mode a `dictate` decision ("type hello").
+ */
+export function typesIntoDraft(decision: VoiceDecision, mode: VoiceMode): boolean {
+  if (mode === 'dictate') return decision.kind !== 'none' && !isDictateControl(decision);
+  return decision.kind === 'dictate';
+}
+
+/**
+ * Carry out a voice decision (docs/voice-control.md §3 and §6). Returns the label to show as recognised
+ * ("Schematic view"), or null when nothing was done. In dictate mode the transcript goes into the draft, except
+ * "stop dictation" and "stop listening". A `none` decision with a `say` (an unreliable transcript: 'Did you say
+ * "..."?') is only shown as an info toast, in either mode.
+ */
+export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: VoiceTarget): string | null {
+  const heard = (decision.text ?? '').trim();
+  if (decision.kind === 'none') {
+    const say = decision.say?.trim();
+    if (say) target.notify(say, 'info');
+    return null;
+  }
+  if (mode === 'dictate' && !isDictateControl(decision)) {
+    if (!heard) return null;
+    target.dictate(heard);
+    return null;
+  }
+  switch (decision.kind) {
+    case 'ui': {
+      const actions = decision.actions ?? [];
+      if (!actions.length) return null;
+      const say = decision.say?.trim() || heard;
+      if (say) target.notify(say, 'success'); // before the actions: a notice they raise themselves wins
+      void target.applyActions(actions);
+      return say || null;
+    }
+    case 'chat': {
+      const text = (decision.chat_text ?? '').trim() || heard;
+      if (!text) return null;
+      if (target.chatBusy()) {
+        target.notify('The assistant is still answering. Say "cancel" to stop it, then try again.', 'info');
+        return null;
+      }
+      target.sendChat(text, decision.model || null);
+      return decision.say?.trim() || text;
+    }
+    case 'control':
+      return control(decision, target);
+    case 'dictate': {
+      const slot = decision.slots?.['text'];
+      const text = (typeof slot === 'string' && slot.trim()) || heard;
+      if (text) target.dictate(text);
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+function control(decision: VoiceDecision, target: VoiceTarget): string | null {
+  const say = decision.say?.trim();
+  switch (decision.control) {
+    case 'stop':
+      target.stopListening();
+      return say || 'Stopped listening';
+    case 'cancel':
+      if (!target.cancelTurn()) {
+        target.notify('Nothing is running to cancel', 'info');
+        return null;
+      }
+      return say || 'Cancelled';
+    case 'confirm':
+    case 'reject': {
+      const approve = decision.control === 'confirm';
+      if (!target.decideApproval(approve)) {
+        target.notify('No action is waiting for your approval', 'info');
+        return null;
+      }
+      return say || (approve ? 'Approved' : 'Rejected');
+    }
+    case 'dictate_on':
+      target.setMode('dictate');
+      return say || 'Dictation on';
+    case 'dictate_off':
+      target.setMode('command');
+      return say || 'Dictation off';
+    case 'new_chat':
+      target.newChat();
+      return say || 'New chat';
+    case 'help':
+      target.openHelp();
+      return say || 'What can I say?';
+    default:
+      return null;
+  }
+}
+
+/** The decision for a transcript the router could not be asked about: the assistant gets it (tier 3). */
+export function chatFallback(text: string): VoiceDecision {
+  const t = text.trim();
+  return t ? { kind: 'chat', tier: 3, text: t, normalised: t, chat_text: t, model: null } : { kind: 'none', text: '' };
+}

@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/gridwright_study/scenario.schema.json",
+  "title": "Scenario",
+  "description": "Ordered in-memory edits applied to a feeder before studies run. See docs/scenario-dsl.md.",
+  "type": "object",
+  "required": [
+    "edits"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Edit"
+      },
+      "minItems": 1
+    },
+    "load_levels": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "sweep": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "edit",
+        "field",
+        "values"
+      ],
+      "properties": {
+        "edit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "field": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Place": {
+      "type": "object",
+      "required": [
+        "lonlat"
+      ],
+      "properties": {
+        "lonlat": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "Target": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "section_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "place": {
+          "$ref": "#/$defs/Place"
+        },
+        "zone": {
+          "type": "object",
+          "properties": {
+            "downstream_of": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "downstream_of"
+          ]
+        },
+        "consumer_class": {
+          "type": "string"
+        },
+        "feeder": {
+          "const": true
+        },
+        "level": {
+          "enum": [
+            "auto",
+            "mv",
+            "lv",
+            "any"
+          ],
+          "default": "auto"
+        }
+      },
+      "description": "Exactly one of node, section, device, section_ids, place, zone, consumer_class, feeder (checked by the service); level narrows a place to MV or LV nodes.",
+      "additionalProperties": false
+    },
+    "Edit": {
+      "type": "object",
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "enum": [
+            "scale_load",
+            "add_load",
+            "add_der",
+            "add_capacitor",
+            "set_switch",
+            "replace_conductor",
+            "replace_transformer",
+            "disable_element",
+            "set_source",
+            "set_profile",
+            "set_control",
+            "set_phase",
+            "add_protection"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "at": {
+          "$ref": "#/$defs/Target"
+        },
+        "factor": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "kind": {
+          "enum": [
+            "pv",
+            "bess",
+            "generator"
+          ]
+        },
+        "protection": {
+          "enum": [
+            "fuse",
+            "recloser",
+            "breaker",
+            "sectionalizer"
+          ],
+          "description": "add_protection: the kind of device added at the start of section"
+        },
+        "kw": {
+          "type": "number",
+          "description": "kW; for a battery + discharges, - charges"
+        },
+        "kwh": {
+          "type": "number",
+          "minimum": 0
+        },
+        "kva": {
+          "type": "number",
+          "minimum": 0
+        },
+        "kvar": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pf": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "phases": {
+          "type": "string",
+          "pattern": "^[ABC]{1,3}$"
+        },
+        "consumer_class": {
+          "type": "string"
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "fixed_pf",
+                "volt_var",
+                "volt_watt"
+              ]
+            },
+            "curve": {
+              "type": "string"
+            }
+          }
+        },
+        "schedule": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 24,
+          "maxItems": 24
+        },
+        "switched": {
+          "type": "object",
+          "properties": {
+            "on_pu": {
+              "type": "number"
+            },
+            "off_pu": {
+              "type": "number"
+            }
+          }
+        },
+        "device": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "equipment_id": {
+          "type": "string"
+        },
+        "profile": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "params": {
+          "type": "object",
+          "description": "set_control: regulator {vreg, band} (volts on 120 V), capacitor {on_pu, off_pu, state: on|off}"
+        },
+        "kvll": {
+          "type": "number"
+        },
+        "pu": {
+          "type": "number"
+        },
+        "mva_sc3": {
+          "type": "number"
+        },
+        "mva_sc1": {
+          "type": "number"
+        },
+        "r1": {
+          "type": "number"
+        },
+        "x1": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

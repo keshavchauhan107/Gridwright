@@ -1,0 +1,888 @@
+{
+  "$defs": {
+    "Bus": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Params"
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BusLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Network node 'node:<id>'",
+          "title": "Ref"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Bus",
+      "type": "object"
+    },
+    "BusLayout": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        },
+        "span": {
+          "exclusiveMinimum": 0,
+          "title": "Span",
+          "type": "number"
+        },
+        "rot": {
+          "anyOf": [
+            {
+              "enum": [
+                0,
+                90,
+                180,
+                270
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rot"
+        }
+      },
+      "required": [
+        "at",
+        "span"
+      ],
+      "title": "BusLayout",
+      "type": "object"
+    },
+    "DiagramMeta": {
+      "additionalProperties": true,
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "gridplan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridplanMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "DiagramMeta",
+      "type": "object"
+    },
+    "Element": {
+      "additionalProperties": true,
+      "description": "A device symbol. With ``ref`` it stands for a network device or the source; without, it is new\n(placed in the editor, not yet in the network) or drawing-only.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Symbol id of the catalogue (or a custom kind of this document)",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Params"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "labelOffset": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Labeloffset"
+        },
+        "labelHidden": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Labelhidden"
+        },
+        "pinLabels": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pinlabels"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Network device uid '<type>:<id>' or 'source:<id>'",
+          "title": "Ref"
+        },
+        "equipment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EquipmentRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Library key of the device"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "EquipmentRef": {
+      "additionalProperties": true,
+      "description": "Library key of a device, copied from the network on every render.",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "title": "EquipmentRef",
+      "type": "object"
+    },
+    "GridplanMeta": {
+      "additionalProperties": true,
+      "description": "The platform block ``meta.gridplan``.",
+      "properties": {
+        "format": {
+          "const": "gridplan.sld",
+          "default": "gridplan.sld",
+          "title": "Format",
+          "type": "string"
+        },
+        "format_version": {
+          "default": "2.0.0",
+          "title": "Format Version",
+          "type": "string"
+        },
+        "feeder_code": {
+          "default": "",
+          "title": "Feeder Code",
+          "type": "string"
+        },
+        "revision": {
+          "default": 0,
+          "description": "Optimistic lock, +1 per stored change",
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/SldSource",
+          "default": "auto"
+        },
+        "underlay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Underlay"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "GridplanMeta",
+      "type": "object"
+    },
+    "Junction": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Params"
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JunctionLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Network node 'node:<id>'",
+          "title": "Ref"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Junction",
+      "type": "object"
+    },
+    "JunctionLayout": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "title": "JunctionLayout",
+      "type": "object"
+    },
+    "Placement": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        },
+        "rot": {
+          "anyOf": [
+            {
+              "enum": [
+                0,
+                90,
+                180,
+                270
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rot"
+        },
+        "mirror": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mirror"
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scale"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "title": "Placement",
+      "type": "object"
+    },
+    "SldSource": {
+      "description": "Who placed the diagram. ``auto`` diagrams are laid out again freely; the others keep their positions.",
+      "enum": [
+        "auto",
+        "user",
+        "sketch",
+        "vision",
+        "migrated"
+      ],
+      "title": "SldSource",
+      "type": "string"
+    },
+    "Underlay": {
+      "additionalProperties": true,
+      "description": "An image beneath the diagram: the drawing it was read from (sketch review, gridwright-vision).",
+      "properties": {
+        "kind": {
+          "const": "image",
+          "default": "image",
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "description": "URL of the image (API path for sketches)",
+          "title": "Href",
+          "type": "string"
+        },
+        "width": {
+          "description": "Image width in pixels",
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "description": "Image height in pixels",
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "integer"
+        },
+        "at": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "Diagram position of the image's top-left corner",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        },
+        "scale": {
+          "default": 1.0,
+          "description": "Diagram units per image pixel",
+          "exclusiveMinimum": 0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "opacity": {
+          "default": 0.35,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Origin, e.g. 'sketch:<job id>'",
+          "title": "Ref"
+        }
+      },
+      "required": [
+        "href",
+        "width",
+        "height"
+      ],
+      "title": "Underlay",
+      "type": "object"
+    },
+    "Wire": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "ends": {
+          "description": "Device pin '<element>.<pin>' or a bus / junction id",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Ends",
+          "type": "array"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Manual route, end points included",
+          "title": "Path"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Network section 'section:<id>'",
+          "title": "Ref"
+        }
+      },
+      "required": [
+        "id",
+        "ends"
+      ],
+      "title": "Wire",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "The single-line diagram of one feeder (``gridplan.sld`` 2.0 = the editor's ``DiagramFile``).",
+  "properties": {
+    "version": {
+      "const": "1",
+      "default": "1",
+      "title": "Version",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DiagramMeta"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "elements": {
+      "items": {
+        "$ref": "#/$defs/Element"
+      },
+      "title": "Elements",
+      "type": "array"
+    },
+    "buses": {
+      "items": {
+        "$ref": "#/$defs/Bus"
+      },
+      "title": "Buses",
+      "type": "array"
+    },
+    "junctions": {
+      "items": {
+        "$ref": "#/$defs/Junction"
+      },
+      "title": "Junctions",
+      "type": "array"
+    },
+    "wires": {
+      "items": {
+        "$ref": "#/$defs/Wire"
+      },
+      "title": "Wires",
+      "type": "array"
+    },
+    "layout": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Placement"
+      },
+      "title": "Layout",
+      "type": "object"
+    },
+    "annotations": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Annotations"
+    },
+    "sheets": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sheets"
+    },
+    "customKinds": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Customkinds"
+    },
+    "tags": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tags"
+    },
+    "bindings": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Bindings"
+    }
+  },
+  "title": "DiagramFile",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.2.0/sld.schema.json"
+}

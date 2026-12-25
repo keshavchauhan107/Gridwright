@@ -1,0 +1,380 @@
+# Gridwright Voice command catalogue: the single source of the spoken vocabulary (docs/voice-control.md section 5).
+#
+# One file gives the Tier 1 matcher (gridwright.voice.router), the "What can I say?" help (GET /api/v1/voice/commands),
+# the `prompt` and `hotwords` sent to the Gridwright Voice service at the start of each stream, and test cases
+# (tests/unit/test_voice_catalogue.py): every `examples` entry must route to its own command, and every pattern must
+# be matched by at least one of its command's examples.
+#
+# Patterns: a Python regex over the normalised utterance (lower case, corrections applied, noise words and edge
+# fillers removed, punctuation dropped, "-", "_" and "/" read as spaces, "%" read as " percent"), anchored at both
+# ends. `{slot}` is replaced by a named group, resolved by the resolver named in `slots`:
+#   feeder, feeder_or_active, overlay, number, zoom_level (geo view, 0-22), zoom_percent (Schematic view, 10-800),
+#   view, panel, text, study_type (a spoken study name -> its Gridwright Study id), study (the study on screen or the last
+#   one; it needs no placeholder).
+# Commands are tried in order; the first one whose pattern matches and whose slots all resolve wins. When the words
+# fit a pattern but a slot does not resolve (an unknown or ambiguous feeder, no feeder open, no study on screen, a
+# number that is not one grammatical number, a zoom in the other view's unit), the next commands are tried, and in
+# the end the original text goes to the chat (tier 3): the agent asks, nothing is guessed.
+# A heard text that ends with "?" never confirms or rejects (C1): "Yes?" and "Can you do it?" go to the chat.
+#
+# kind: ui (UI actions, applied by the browser at once), chat (sent to the chat turn: steps, approvals, undo),
+#       control (stop, cancel, confirm, reject, dictate_on, dictate_off, new_chat, help).
+# Text in `actions`, `chat`, `model` and `say` may use {slot}; a value that is exactly "{slot}" keeps the slot's type.
+# Derived slots: a feeder slot also offers {<slot>_name}, the feeder's display name; a study_type slot offers
+# {<slot>_name} (display name), {<slot>_text} (the chat phrase the rule planner acts on) and {<slot>_model}
+# (builtin::planner, or null for the user's model when the planner does not act on that type). In `say` (the
+# confirmation toast) panels, overlays and study types read as their display names ("map toolbar", "hosting
+# capacity", "N-1 contingency") and a number keeps a spoken "percent"; actions and chat text keep the canonical
+# values. Literal action values are checked when the catalogue loads: `view` geo|schematic, `zoom` in|out|fit (or a
+# number slot), `panel` one of the panels (close_panel also "all").
+# The Whisper prompt gets the first fitting example of every command except the controls and edit.undo (F1); an
+# example that names a feeder or has a run of 3+ digits never fits (C4), and the chat commands come first.
+# Bump `version` whenever commands change.
+
+version: "2026.12.3"
+
+vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
+             schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation, what if]
+
+corrections:
+  "bus bar": busbar
+  "bass bar": busbar
+  "bus bars": busbar
+  "sea tea": ct
+  "see tea": ct
+  "pee tea": pt
+  "load flaw": load flow
+  "lode flow": load flow
+  "loadflow": load flow
+  "power flow": load flow
+  "s l d": sld
+  "single line diagram": single line
+  "skematic": schematic
+  "schematics": schematic
+  "geo graphic": geographic
+  "find ings": findings
+  "hierarchies": hierarchy
+  "lay ers": layers
+  "zoomin": zoom in
+  "zoomout": zoom out
+  "per cent": percent
+
+# Removed at the start and end of an utterance, longest first ("can you please switch to schematic now").
+fillers: [please, now, then, okay, ok, "can you", "could you", "would you", "will you", "i want to", "i'd like to",
+          "i would like to", "let's", "lets", just, so, hey, "go ahead and", thanks, "thank you", "for me"]
+
+# Hesitation sounds, removed anywhere. An utterance with nothing else is noise (decision kind "none").
+noise: [uh, um, umm, er, erm, ah, hmm, mm, mhm, uhh]
+
+commands:
+  # ------------------------------------------------------------------------------------------------ views
+  - id: view.schematic
+    kind: ui
+    patterns:
+      - "(switch|change|go) (back )?to (the )?(schematic|sld|single line)( view| diagram)?"
+      - "(show|open|display) (me )?(the )?(schematic|sld|single line)( view| diagram)?"
+      - "(schematic|sld|single line)( view| please)?"
+      - "(go )?back to (the )?(schematic|sld|single line( diagram)?)( view)?"
+    examples: ["switch to schematic", "show the SLD", "open the single line diagram", "schematic view",
+               "back to the schematic"]
+    actions: [{type: set_view, view: schematic}]
+    say: Schematic view
+
+  - id: view.geo
+    kind: ui
+    patterns:
+      - "(switch|change|go) (back )?to (the )?(map|geo|geographic)( view)?"
+      - "(show|open|display) (me )?(the )?(map|geo|geographic) view"
+      - "(show|open) (me )?the map"
+      - "(go )?back to (the )?(map|geo|geographic)( view)?"
+      - "(map|geo|geographic)( view)?"
+    examples: ["switch to map view", "go back to the map", "show me the geographic view", "show the map",
+               "back to the map", "geo view", "map"]
+    actions: [{type: set_view, view: geo}]
+    say: Map view
+
+  # ------------------------------------------------------------------------------------------------ zoom
+  - id: zoom.in
+    kind: ui
+    patterns: ["zoom in( a bit| a little| more| closer)?", "(get |move )?closer", "enlarge( the map)?"]
+    examples: ["zoom in", "zoom in a bit", "closer", "enlarge the map"]
+    actions: [{type: zoom, zoom: in}]
+    say: Zooming in
+
+  - id: zoom.out
+    kind: ui
+    patterns: ["zoom out( a bit| a little)?( more)?", "(move )?further( away| out)?", "back off"]
+    examples: ["zoom out", "zoom out a little", "zoom out a bit more", "move further away", "back off"]
+    actions: [{type: zoom, zoom: out}]
+    say: Zooming out
+
+  - id: zoom.fit
+    kind: ui
+    patterns:
+      - "zoom (to )?(fit|extents?)"
+      - "(fit|zoom) to (the )?(screen|feeder|selection|network|it|that|this)"
+      - "fit (the )?(view|map|feeder|network)"
+      - "(show|see) (me )?the (whole|entire|full) (feeder|network|map)"
+      - "zoom to (the )?(whole|entire|full) (feeder|network)"
+      - "fit"
+    examples: ["zoom to fit", "fit to the feeder", "fit the view", "show the whole feeder", "zoom to selection",
+               "zoom to the entire network", "fit"]
+    actions: [{type: zoom, zoom: fit}]
+    say: Fit to view
+
+  # Zoom has a unit (C2, design 6.1): a map level in the geo view, a percentage in the Schematic view. The action is
+  # the same {type: zoom, zoom: N}; the browser reads N per view. A level said in the Schematic view, a percentage
+  # said on the map, or a number out of range resolves to nothing, and the words go to the chat.
+  - id: zoom.level
+    kind: ui
+    patterns: ["(zoom|set (the )?zoom|go) (to )?(zoom )?level {level}", "(zoom|set (the )?zoom( level)?) to {level}"]
+    slots: {level: zoom_level}
+    examples: ["zoom to level 15", "zoom level twelve", "set zoom to level 16", "zoom to 14",
+               "set the zoom level to 12"]
+    actions: [{type: zoom, zoom: "{level}"}]
+    say: Zoom to level {level}
+
+  - id: zoom.percent
+    kind: ui
+    patterns: ["zoom to {percent} percent", "set (the )?zoom to {percent} percent"]
+    slots: {percent: zoom_percent}
+    examples: ["zoom to 80 percent", "zoom to 150%", "set the zoom to a hundred and fifty percent"]
+    actions: [{type: zoom, zoom: "{percent}"}]
+    say: Zoom to {percent} percent
+
+  # ------------------------------------------------------------------------------------------------ panels
+  - id: panel.close_all
+    kind: ui
+    patterns: ["close (all|everything)( the)?( panels| windows| tabs)?", "close all open panels", "hide (all|everything)( panels)?"]
+    examples: ["close all panels", "close everything", "close all open panels", "hide everything"]
+    actions: [{type: close_panel, panel: all}]
+    say: Closed all panels
+
+  - id: panel.open
+    kind: ui
+    patterns:
+      - "(open|show|display|bring up) (me )?(the )?{panel}( panel| tab| pane| window| list)?"
+      - "go to (the )?{panel}( panel| tab)?"
+    slots: {panel: panel}
+    examples: ["open the layers", "show the hierarchy", "open findings", "show the chat panel", "open search",
+               "open the properties panel", "open the drawer", "show the map toolbar", "go to the findings"]
+    actions: [{type: open_panel, panel: "{panel}"}]
+    say: Opened {panel}
+
+  - id: panel.close
+    kind: ui
+    patterns: ["(close|hide|dismiss) (the )?{panel}( panel| tab| pane| window| list)?"]
+    slots: {panel: panel}
+    examples: ["close the chat", "hide the layers panel", "close findings", "close the properties"]
+    actions: [{type: close_panel, panel: "{panel}"}]
+    say: Closed {panel}
+
+  # ------------------------------------------------------------------------------------------------ selection, route
+  - id: selection.clear
+    kind: ui
+    patterns: ["clear (the )?selection", "(deselect|unselect)( all| everything| it| that)?", "select nothing",
+               "select none"]
+    examples: ["clear selection", "deselect all", "select nothing", "select none"]
+    actions: [{type: clear_selection}]
+    say: Selection cleared
+
+  - id: route.clear
+    kind: ui
+    patterns: ["(clear|remove|hide|delete) (the )?(drawn |planned )?route", "(clear|remove) (the )?route line"]
+    examples: ["clear the route", "remove the route", "remove the route line"]
+    actions: [{type: clear_route}]
+    say: Route cleared
+
+  # ------------------------------------------------------------------------------------------------ overlays
+  - id: overlay.clear
+    kind: ui
+    patterns:
+      - "(clear|hide|remove|close|turn off) (the )?([a-z0-9 ]+ )?(overlay|overlays|colou?rs|heat ?map|results)( from the map)?"
+      - "(clear|remove) (the )?study (colou?rs|results)"
+    examples: ["clear the overlay", "hide the study colours", "remove the heatmap", "clear the study results"]
+    actions: [{type: clear_overlay}]
+    say: Overlay cleared
+
+  # An overlay named by what it shows ("hide the voltages"); "it" and "that" are the overlay on screen (C7).
+  - id: overlay.clear_named
+    kind: ui
+    # not "remove", and not the bare words that are also network terms ("remove the load" is an edit, not an overlay)
+    patterns: ["(clear|hide|turn off) (the )?{overlay}"]
+    slots: {overlay: overlay_named}
+    examples: ["hide the voltages", "turn off the loading", "hide it"]
+    actions: [{type: clear_overlay}]
+    say: Overlay cleared
+
+  - id: overlay.show
+    kind: ui
+    patterns:
+      - "(show|display) (me )?(the )?{overlay}( overlay| colou?rs| heat ?map| on the map| results)?"
+      - "colou?r (the map |the feeder |it )?by {overlay}"
+      - "{overlay} overlay"
+    slots: {overlay: overlay, study: study}
+    examples: ["show the voltage overlay", "colour the map by loading", "show losses", "hosting capacity overlay"]
+    actions: [{type: show_overlay, study_id: "{study}", overlay: "{overlay}"}]
+    say: Showing {overlay}
+
+  # ------------------------------------------------------------------------------------------------ feeders
+  - id: feeder.open_view
+    kind: ui
+    patterns:
+      - "(open|show|display|load) (me )?(feeder )?{feeder} (in|on|as) (the |a )?{view}( view)?"
+      - "(open|show|display) (me )?(the )?{view}( view| diagram)? (of|for) (the )?(feeder )?{feeder}"
+    slots: {feeder: feeder, view: view}
+    examples: ["show feeder ASHB 8261 on the map", "open ashbrook 8261 as a schematic",
+               "show the schematic for feeder ashbrook 8262"]
+    actions: [{type: focus_feeder, feeder: "{feeder}", view: "{view}"}]
+    say: Opening {feeder_name}
+
+  - id: feeder.open
+    kind: ui
+    patterns: ["(open|show|go to|load|focus( on)?|display|find|jump to) (me )?(the )?(feeder )?{feeder}",
+               "zoom (in )?(to|on) (the )?feeder {feeder}"]
+    slots: {feeder: feeder}
+    examples: ["open feeder ASHB 8261", "go to feeder ashbrook 8261", "show feeder 8261", "zoom to feeder ASHB 8261"]
+    actions: [{type: focus_feeder, feeder: "{feeder}"}]
+    say: Opening {feeder_name}
+
+  # ------------------------------------------------------------------------------------------------ chat: studies, checks, edits
+  - id: study.load_flow
+    kind: chat
+    patterns:
+      - "(run|do|start|perform) (a |the )?load flow( study| analysis)?( (on|for|of) (feeder )?{feeder})?"
+      - "load flow( (on|for|of) (feeder )?{feeder})?"
+      - "check (the )?voltages?( (on|for|of) (feeder )?{feeder})?"
+    slots: {feeder: feeder_or_active}
+    examples: ["run a load flow", "check the voltages", "run load flow on feeder ASHB 8261",
+               "do a power flow on this feeder", "load flow"]
+    chat: "Run a load flow on feeder {feeder}"
+    model: builtin::planner  # deterministic: the rule planner understands it
+    say: Running a load flow on {feeder_name}
+
+  - id: feeder.validate
+    kind: chat
+    patterns:
+      - "(validate|verify|audit)( (it|this|that))?( (the |this |that )?(feeder|network))?( {feeder})?"
+      - "(run|do) (a )?validation( check)?( (on|for|of) (feeder )?{feeder})?"
+      - "check (the |this )?(feeder|network)( {feeder})? for (errors|problems|issues|rule violations)"
+      - "check (the |this |that )?(feeder|network)( {feeder})?"
+    slots: {feeder: feeder_or_active}
+    examples: ["validate the feeder", "validate it", "run a validation", "run a validation check",
+               "check the network for errors", "validate feeder ASHB 8261", "check the feeder"]
+    chat: "Validate feeder {feeder}"
+    model: builtin::planner
+    say: Validating {feeder_name}
+
+  # The feeder is the one on screen (C9): with no feeder open, undo goes to the chat, which asks.
+  - id: edit.undo
+    kind: chat
+    patterns: ["undo( (it|that|this|the last change|my last change|the last edit|last change|last edit))?",
+               "take (that|it) back", "revert (the )?last change", "undo (that|this|the|my) change"]
+    slots: {feeder: feeder_or_active}
+    examples: ["undo", "undo the last change", "take that back", "revert last change", "undo that change"]
+    chat: "Undo the last change on feeder {feeder}"
+    model: builtin::planner
+    say: Undoing the last change on {feeder_name}
+
+  - id: study.what_if_load
+    kind: chat
+    patterns:
+      - "what if (the )?(load|demand) (grows|increases|goes up|rises|grew|increased) (by )?{percent}( percent)?( (on|for) (feeder )?{feeder})?"
+      - "(increase|grow|raise) (the )?(load|demand) by {percent}( percent)?( (on|for) (feeder )?{feeder})?"
+    slots: {percent: number, feeder: feeder_or_active}
+    examples: ["what if load grows 20 percent", "what if the load increases by twenty percent",
+               "increase the load by 15%"]
+    chat: "What if the load grows by {percent}% on feeder {feeder}"
+    model: builtin::planner
+    say: Load growth of {percent} percent on {feeder_name}
+
+  # The rule planner reads "decreases by N%" as a load factor of 1 - N/100 (C5).
+  - id: study.what_if_load_drop
+    kind: chat
+    patterns:
+      - "what if (the )?(load|demand) (decreases|drops|falls|goes down|reduces|is reduced|decreased|dropped|fell|reduced) (by )?{percent}( percent)?( (on|for) (feeder )?{feeder})?"
+      - "(decrease|reduce|lower|cut) (the )?(load|demand) by {percent}( percent)?( (on|for) (feeder )?{feeder})?"
+    slots: {percent: number, feeder: feeder_or_active}
+    examples: ["what if load drops 10 percent", "what if the load decreases by ten percent", "reduce the load by 5%"]
+    chat: "What if the load decreases by {percent}% on feeder {feeder}"
+    model: builtin::planner
+    say: Load drop of {percent} percent on {feeder_name}
+
+  # A study named in words (C6): the study_type resolver knows the Gridwright Study types; any other name goes to the chat.
+  # The chat phrase is fixed per type, and the model is the rule planner where it acts on that phrase.
+  - id: study.run
+    kind: chat
+    patterns: ["(run|do|start|perform) (a |an |the )?{study}( study| analysis| check)?( (on|for|of) (feeder )?{feeder})?"]
+    slots: {study: study_type, feeder: feeder_or_active}
+    examples: ["run a harmonics study", "run a hosting capacity study", "do a reliability analysis",
+               "run an N minus one study", "run hosting capacity on this feeder"]
+    chat: "Run {study_text} on feeder {feeder}"
+    model: "{study_model}"
+    say: Running the {study} study on {feeder_name}
+
+  # ------------------------------------------------------------------------------------------------ control
+  - id: control.new_chat
+    kind: control
+    control: new_chat
+    patterns: ["(start )?(a )?new (chat|conversation|thread)", "clear the chat", "start over"]
+    examples: ["new chat", "start a new conversation", "clear the chat", "start over"]
+    say: New chat
+
+  - id: control.dictate_on
+    kind: control
+    control: dictate_on
+    patterns: ["(start|begin) (dictation|dictating)", "dictation( mode)? on", "dictate( mode)?", "take (a )?dictation",
+               "(turn|switch) on (the )?dictation( mode)?"]
+    examples: ["start dictation", "dictation mode on", "dictate", "take a dictation", "turn on dictation"]
+    say: Dictation on
+
+  - id: control.dictate_off
+    kind: control
+    control: dictate_off
+    patterns: ["(stop|end|finish) (dictation|dictating)", "dictation( mode)? off", "command mode",
+               "(turn|switch) off (the )?dictation( mode)?"]
+    examples: ["stop dictation", "dictation off", "command mode", "turn off dictation"]
+    say: Dictation off
+
+  - id: control.stop
+    kind: control
+    control: stop
+    patterns: ["stop listening", "(stop|turn off|switch off|mute|disable) (the )?(mic|microphone|voice( control| input)?)",
+               "(mic|microphone|voice) off", "stop voice( control| input)?", "go to sleep", "mute"]
+    examples: ["stop listening", "turn off the mic", "mute the microphone", "mic off", "stop voice control",
+               "go to sleep", "mute"]
+    say: Stopped listening
+
+  # After control.stop, so "stop listening" and "stop the mic" stay stop.
+  - id: control.cancel
+    kind: control
+    control: cancel
+    patterns: ["cancel( (it|that|this|the request|everything))?", "never ?mind", "stop( (it|that|this))?", "abort( it| that)?",
+               "forget (it|that)", "(stop|cancel|abort) (the )?(load flow|study|analysis|run|calculation|answer|response)"]
+    examples: ["cancel", "never mind", "stop that", "abort", "forget it", "stop the load flow"]
+    say: Cancelled
+
+  - id: control.confirm
+    kind: control
+    control: confirm
+    patterns: ["(yes|yeah|yep|yup|sure)( (go ahead|do it|confirm|approve|please))?", "confirm( it| that)?",
+               "approve( it| that)?", "go ahead", "do it", "proceed", "accept( it)?"]
+    examples: ["confirm", "yes go ahead", "approve it", "go ahead", "do it", "proceed", "accept"]
+    say: Confirmed
+
+  - id: control.reject
+    kind: control
+    control: reject
+    patterns: ["(no|nope|nah)( (don't|do not)( do it)?)?", "reject( it| that)?", "decline( it)?", "deny( it)?",
+               "(don't|do not) do (it|that)"]
+    examples: ["reject", "no don't", "don't do it", "decline", "deny it"]
+    say: Rejected
+
+  - id: control.help
+    kind: control
+    control: help
+    patterns: ["what can i say", "what (can|should) i (say|ask)", "help", "(show )?(the )?voice commands",
+               "what commands (are there|can i use|do you understand)", "(show )?(the )?voice help"]
+    examples: ["what can I say", "voice commands", "help", "what should I ask", "what commands are there",
+               "show the voice help"]
+    say: Here is what you can say

@@ -1,0 +1,240 @@
+"""The voice stream proxy: browser ``WS /api/v1/voice/stream`` ↔ Gridwright Voice ``WS /v1/stream``.
+
+Protocol (docs/voice-control.md section 7.1). The browser sends ``start`` first (language, screen context,
+thread id), then binary PCM16LE mono 16 kHz frames, ``context`` whenever the screen changes and ``stop`` at the end.
+This side opens the Gridwright Voice stream with the catalogue's ``prompt`` and ``hotwords``, pumps the audio up and relays
+every event down unchanged, except ``final``, which gets the router's ``decision`` for the latest screen context
+(routed with the final's ``avg_logprob`` / ``no_speech_prob`` for the confidence gate). On the browser's ``stop``
+the proxy forwards ``stop`` and keeps relaying until Gridwright Voice has flushed and closed (at most ``STOP_FLUSH_S``),
+then closes the browser socket with 1000. When Gridwright Voice is not configured or not reachable, refuses the stream
+(logged at warning with its code; after ``unauthorised`` or ``busy`` the status is cached as ``browser``) or breaks
+off, the browser gets ``{"type": "error", "code": "engine_unavailable"}`` and the socket closes with 1013; it then
+uses Web Speech.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+from typing import Any
+
+from starlette.websockets import WebSocket, WebSocketState
+
+from gridwright.core.errors import DependencyUnavailableError
+from gridwright.core.logging import get_logger
+from gridwright.services.gridwright_voice_client import GridVoiceClient, GridVoiceStream, GridVoiceStreamError
+from gridwright.voice.context import ScreenContext, parse_context
+from gridwright.voice.runtime import VoiceRuntime
+
+log = get_logger(__name__)
+SAMPLE_RATE = 16000
+START_TIMEOUT_S = 10.0
+# After the browser's stop: how long Gridwright Voice may take to send the last finals and close (F4).
+STOP_FLUSH_S = 30.0
+CLOSE_NORMAL = 1000
+CLOSE_POLICY = 1008  # protocol violation (no start message)
+CLOSE_TRY_AGAIN = 1013  # Gridwright Voice unavailable: the browser falls back to Web Speech
+MAX_TEXT_MESSAGE = 64 * 1024
+
+
+class VoiceStreamProxy:
+    def __init__(self, websocket: WebSocket, runtime: VoiceRuntime) -> None:
+        self.ws = websocket
+        self.runtime = runtime
+        self.context = ScreenContext()
+        self.thread_id: str | None = None
+        self._send_lock = asyncio.Lock()
+        self._upstream_ready = False
+        self._refused: str | None = None  # the code of Gridwright Voice's error event before ready
+
+    async def run(self) -> None:
+        """Serve one accepted browser socket until either side ends the stream."""
+        start = await self._receive_start()
+        if start is None:
+            return
+        self.context = parse_context(start.get("context"))
+        self.thread_id = start.get("thread_id") if isinstance(start.get("thread_id"), str) else None
+        self.runtime.warm()  # feeder names load while the upstream connects
+        try:
+            upstream = await GridVoiceClient(self.runtime.services.settings).open_stream(
+                self._upstream_start(start)
+            )
+        except DependencyUnavailableError as exc:
+            code = exc.upstream_code if isinstance(exc, GridVoiceStreamError) else None
+            if code:  # the service refused at once: tell the browser why, as on the relay path
+                self._log_refusal(code, exc.message)
+                with contextlib.suppress(Exception):
+                    await self._send({"type": "error", "code": code, "message": exc.message})
+            self._upstream_failed(code)
+            await self._fail("engine_unavailable", exc.message)
+            return
+        log.info("voice stream open", thread=self.thread_id)
+        try:
+            await self._relay(upstream)
+        finally:
+            await upstream.close()
+            log.info("voice stream closed", thread=self.thread_id)
+
+    def _upstream_start(self, start: dict[str, Any]) -> dict[str, Any]:
+        """Gridwright Voice's start message: sample rate, language, and the vocabulary to bias recognition with."""
+        catalogue = self.runtime.catalogue
+        extra = [t for t in (self.context.active_feeder_name, self.context.active_feeder) if t]
+        return {
+            "sample_rate": SAMPLE_RATE,
+            "language": self.runtime.language(start.get("language")),
+            "prompt": catalogue.prompt(extra),
+            "hotwords": catalogue.hotwords(),
+        }
+
+    async def _relay(self, upstream: GridVoiceStream) -> None:
+        up = asyncio.create_task(self._browser_to_upstream(upstream))
+        down = asyncio.create_task(self._upstream_to_browser(upstream))
+        try:
+            done, _ = await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            await _stop(up, down)  # also when this handler itself is cancelled (server shutdown)
+        failure = next((t.exception() for t in done if not t.cancelled() and t.exception() is not None), None)
+        if isinstance(failure, DependencyUnavailableError):
+            code = failure.upstream_code if isinstance(failure, GridVoiceStreamError) else None
+            log.warning("voice stream upstream failed", reason=failure.message, thread=self.thread_id)
+            self._upstream_failed(code or self._refused)
+            await self._fail("engine_unavailable", failure.message)
+        elif failure is not None:
+            log.error("voice stream failed", error=repr(failure))
+            await self._fail("internal_error", "The voice stream failed")
+        elif down in done or (up in done and up.result() == "flush_cap"):
+            # Gridwright Voice finished (after stop), or the flush took too long: close the browser side too
+            await self._close(CLOSE_NORMAL)
+
+    async def _browser_to_upstream(self, upstream: GridVoiceStream) -> str:
+        """Audio and control messages from the browser until it disconnects or, after ``stop``, until the flush
+        ends. Returns ``"disconnected"`` or ``"flush_cap"`` (``STOP_FLUSH_S`` passed after ``stop``)."""
+        while True:
+            message = await self.ws.receive()
+            if message["type"] == "websocket.disconnect":
+                return "disconnected"
+            data = message.get("bytes")
+            if data is not None:
+                await upstream.send_audio(data)
+                continue
+            parsed = _json(message.get("text"))
+            kind = parsed.get("type") if parsed else None
+            if kind == "context":
+                self.context = parse_context(parsed.get("context") if parsed else None)
+            elif kind in ("stop", "reset"):
+                await upstream.send_json({"type": kind})
+                if kind == "stop":
+                    return await self._await_flush()
+            else:
+                await self._send(
+                    {"type": "error", "code": "bad_message", "message": f"Unknown message {kind!r}"}
+                )
+
+    async def _await_flush(self) -> str:
+        """After ``stop``: the other task relays the last finals until Gridwright Voice closes; this one only watches the
+        browser (a disconnect ends the stream) and the cap. Audio after ``stop`` is dropped."""
+        try:
+            async with asyncio.timeout(STOP_FLUSH_S):
+                while True:
+                    message = await self.ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return "disconnected"
+                    parsed = _json(message.get("text"))
+                    if parsed and parsed.get("type") == "context":
+                        self.context = parse_context(parsed.get("context"))
+        except TimeoutError:
+            log.warning("voice stream flush cap reached", seconds=STOP_FLUSH_S, thread=self.thread_id)
+            return "flush_cap"
+
+    async def _upstream_to_browser(self, upstream: GridVoiceStream) -> None:
+        async for event in upstream.events():
+            kind = event.get("type")
+            if kind == "ready":
+                self._upstream_ready = True
+            elif kind == "error" and not self._upstream_ready:
+                self._refused = self._refused or str(event.get("code") or "error")
+                self._log_refusal(str(event.get("code")), str(event.get("message") or ""))
+            elif kind == "final":
+                decision = await self.runtime.route(
+                    str(event.get("text") or ""),
+                    self.context,
+                    avg_logprob=_number(event.get("avg_logprob")),
+                    no_speech_prob=_number(event.get("no_speech_prob")),
+                )
+                event = {**event, "decision": decision.model_dump(mode="json")}
+            await self._send(event)
+
+    def _log_refusal(self, code: str, message: str) -> None:
+        log.warning("grid voice refused the stream", code=code, message=message, thread=self.thread_id)
+
+    def _upstream_failed(self, code: str | None) -> None:
+        """After ``unauthorised`` / ``busy`` the status says ``browser`` for a while; otherwise check again."""
+        if code:
+            self.runtime.remember_stream_error(code)
+        else:
+            self.runtime.forget_status()
+
+    async def _receive_start(self) -> dict[str, Any] | None:
+        try:
+            message = await asyncio.wait_for(self.ws.receive(), timeout=START_TIMEOUT_S)
+        except TimeoutError:
+            await self._fail("bad_request", f"No start message within {START_TIMEOUT_S:.0f} s", CLOSE_POLICY)
+            return None
+        if message["type"] == "websocket.disconnect":
+            return None
+        parsed = _json(message.get("text"))
+        if not parsed or parsed.get("type") != "start":
+            await self._fail("bad_request", "The first message must be {'type': 'start', ...}", CLOSE_POLICY)
+            return None
+        return parsed
+
+    @property
+    def _open(self) -> bool:
+        return (
+            self.ws.application_state == WebSocketState.CONNECTED
+            and self.ws.client_state == WebSocketState.CONNECTED
+        )
+
+    async def _send(self, event: dict[str, Any]) -> None:
+        if not self._open:
+            return
+        async with self._send_lock:
+            await self.ws.send_json(event)
+
+    async def _fail(self, code: str, message: str, close_code: int = CLOSE_TRY_AGAIN) -> None:
+        with contextlib.suppress(Exception):
+            await self._send({"type": "error", "code": code, "message": message})
+        await self._close(close_code)
+
+    async def _close(self, code: int) -> None:
+        if self._open:
+            with contextlib.suppress(Exception):
+                await self.ws.close(code=code)
+
+
+def _number(value: Any) -> float | None:
+    """A confidence field of a ``final``: a number, or ``None`` (absent, null, or not a number)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _json(text: str | None) -> dict[str, Any] | None:
+    if not text or len(text) > MAX_TEXT_MESSAGE:
+        return None
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def _stop(*tasks: asyncio.Task[Any]) -> None:
+    """Cancel the tasks still running and wait for them. ``asyncio.wait`` (unlike ``gather``) never raises the
+    tasks' own CancelledError in the caller, so a cancellation of the caller stays recognisable as its own."""
+    running = [t for t in tasks if not t.done()]
+    for task in running:
+        task.cancel()
+    if running:
+        await asyncio.wait(running)

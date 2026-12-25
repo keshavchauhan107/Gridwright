@@ -1,0 +1,27 @@
+# Normalise line endings in the repository (LF), whatever each contributor's OS writes.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF so they run when checked out on Windows.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files: never touch.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.zip binary
+*.nahb binary
+*.db binary
+
+# Generated or vendored: collapse in diffs and keep out of language statistics.
+**/uv.lock linguist-generated=true
+frontend/package-lock.json linguist-generated=true
+frontend/projects/ngx-sldeditor/third_party/** linguist-vendored=true
