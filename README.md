@@ -154,7 +154,7 @@ gridwright/
 ├── gridwright-vision/    Connector: single-line diagram image reader
 ├── gridwright-voice/     Connector: speech-to-text for voice control
 ├── docs/                 Guides, architecture, decisions (ADRs), and one page per feature flow
-├── knowledge/            Learned design profile (optional; private, so not in the repository)
+├── knowledge/            Learned design profile from your own data (optional; see knowledge/README.md)
 ├── start.ps1, stop.ps1   One-click start and stop on Windows
 └── .env.example          Every setting, with explanations
 ```
