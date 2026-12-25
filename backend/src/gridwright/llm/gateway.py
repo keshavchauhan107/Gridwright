@@ -10,9 +10,15 @@ OpenRouter and Hugging Face.
   signature (``extra_content``) that is sent back with the call in the next request.
 * **Key pool** per provider: several API keys are rotated round-robin. A key that returns 401/402/403/429 is put
   on cooldown (honouring ``Retry-After``), 5xx and timeouts are retried on the next key with back-off.
-* **Model routing**: callers ask for a role (``planner``, ``fast`` or ``vision``); OpenRouter gets the role's model
-  plus its fallbacks in its ``models`` list; Hugging Face gets one model per call, the next one when a model is
-  refused.
+* **Model routing**: callers ask for a role (``planner``, ``fast``, ``vision`` or ``voice``); OpenRouter gets the
+  role's model plus its fallbacks in its ``models`` list; Hugging Face gets one model per call, the next one when a
+  model is refused. A model picked in the chat goes first only when it is one of the configured models.
+* **Free models only** (``GRIDWRIGHT_LLM_FREE_ONLY``): every model that is not free is dropped from every role, so
+  a paid model is never called (docs/voice-agent.md section 10).
+* **Request shaping** from the capability registry (``llm.capabilities``): audio, video and images go only to
+  models that take them (left out when none does), strict JSON only where supported, ``reasoning`` per role.
+* **Free allowance** (``llm.allowance``): free OpenRouter requests are counted per key and held back before
+  OpenRouter's per-minute and per-day limits; ``FreeAllowanceError`` says so.
 * **Usage tracking** per key and model for cost visibility.
 * ``ScriptedLLM`` replays canned responses for deterministic tests and agent evals.
 """
@@ -34,12 +40,17 @@ import httpx
 from gridwright.config import Settings
 from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
+from gridwright.llm.allowance import ALLOWANCE_PREFIX, FreeAllowance, FreeAllowanceError
+from gridwright.llm.capabilities import CapabilityRegistry, is_free_model, media_kinds, strip_media
 
 log = get_logger(__name__)
 UsageSink = Callable[[dict[str, Any]], Awaitable[None]]  # receives one record per completion
 # Streaming: receives the whole reply text so far after every chunk (it starts again from "" on a retry).
 TextSink = Callable[[str], Awaitable[None]]
-Role = Literal["planner", "fast", "vision"]
+Role = Literal["planner", "fast", "vision", "voice"]
+ROLES: tuple[Role, ...] = ("planner", "fast", "vision", "voice")
+# Roles a model picked in the chat does not change: photos keep the vision order, the voice agent its own model.
+_FIXED_ROLES = ("vision", "voice")
 
 #: The model the user picked for the current chat turn, as ``"<provider>::<model>"``; ``None`` = automatic (the
 #: configured order). Set for the duration of a turn by the chat service; the gateway tries that model first and
@@ -72,6 +83,14 @@ Message = dict[str, Any]
 _AFFORDABLE = re.compile(r"can only afford (\d+)")
 _MIN_AFFORDABLE_TOKENS = 512  # below this a reply is likely truncated; treat as out of credit
 _RETRY_DELAY = re.compile(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"')  # Google's RetryInfo in a 429 body
+
+
+def _reset_in(headers: httpx.Headers, default: float = 60.0) -> float:
+    """Seconds until OpenRouter's rate limit resets (``X-RateLimit-Reset``, epoch milliseconds), within 1-120 s."""
+    raw = headers.get("X-RateLimit-Reset", "")
+    if raw.isdigit():
+        return min(120.0, max(1.0, int(raw) / 1000 - time.time()))
+    return default
 
 
 @dataclass
@@ -251,14 +270,40 @@ class Provider:
     free_models: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _role_models(primary: str, fallbacks: Sequence[str]) -> list[str]:
-    return [primary, *[m for m in fallbacks if m != primary]][:3]
+def _role_models(
+    primary: str, fallbacks: Sequence[str], keep: Callable[[str], bool] | None = None
+) -> list[str]:
+    """The role's model, then its fallbacks, at most 3; with ``keep``, only the models it keeps (filtered before
+    the cut, so free-only mode keeps three free models when the configured primary is paid)."""
+    models = [primary, *[m for m in fallbacks if m != primary]]
+    return [m for m in models if keep is None or keep(m)][:3]
+
+
+def _keep_free(providers: Sequence[Provider], configured: Sequence[str] = ()) -> None:
+    """``GRIDWRIGHT_LLM_FREE_ONLY``: drop every model that is not free from every role (a local server is free).
+
+    ``configured``: the OpenRouter and Hugging Face models of the settings, already filtered when the role lists
+    were built; named in the log line too."""
+    for p in providers:
+        if p.name == "local":
+            continue
+        lists = [*p.models.values(), *p.free_models.values()]
+        if p.name in ("openrouter", "huggingface"):
+            lists.append(list(configured))
+        dropped = sorted({m for models in lists for m in models if not is_free_model(m)})
+        p.models = {role: [m for m in models if is_free_model(m)] for role, models in p.models.items()}
+        p.free_models = {
+            role: [m for m in models if is_free_model(m)] for role, models in p.free_models.items()
+        }
+        if dropped:
+            log.warning("llm free-only: paid models left out", provider=p.name, models=dropped)
 
 
 def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> list[Provider]:
     """The configured providers, in llm_provider_order (default: OpenRouter, local, Gemini, Hugging Face)."""
     providers = []
     timeout = settings.llm_timeout_seconds
+    free_only = bool(getattr(settings, "llm_free_only", False))
     if settings.local_llm_base_url:
         model = settings.local_llm_model
         key = settings.local_llm_api_key.get_secret_value() if settings.local_llm_api_key else "none"
@@ -281,6 +326,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "planner": [model],
                     "fast": [model],
                     "vision": [model] if settings.local_llm_vision else [],
+                    "voice": [model],  # text only: audio is left out for it (capabilities unknown = kept)
                 },
             )
         )
@@ -303,6 +349,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "planner": list(settings.gemini_models_planner),
                     "fast": list(settings.gemini_models_fast),
                     "vision": list(settings.gemini_models_vision),
+                    "voice": list(settings.gemini_models_fast),  # Gemini flash models take audio
                 },
                 rate_limits_per_model=True,
                 extra_body={"reasoning_effort": effort} if effort else {},
@@ -312,6 +359,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
     if settings.openrouter_api_keys:
         vision = settings.llm_model_vision or settings.llm_model_planner
         fallbacks = settings.llm_fallback_models
+        keep = is_free_model if free_only else None
         providers.append(
             Provider(
                 name="openrouter",
@@ -326,9 +374,10 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     provider="OpenRouter",
                 ),
                 models={
-                    "planner": _role_models(settings.llm_model_planner, fallbacks),
-                    "fast": _role_models(settings.llm_model_fast, fallbacks),
-                    "vision": _role_models(vision, fallbacks),
+                    "planner": _role_models(settings.llm_model_planner, fallbacks, keep),
+                    "fast": _role_models(settings.llm_model_fast, fallbacks, keep),
+                    "vision": _role_models(vision, fallbacks, keep),
+                    "voice": _role_models(settings.llm_model_voice, fallbacks, keep),
                 },
                 routes_models=True,
                 headers={"HTTP-Referer": "https://gridplan.local", "X-Title": "Gridwright"},
@@ -336,11 +385,13 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "planner": list(settings.llm_free_models)[:3],
                     "fast": list(settings.llm_free_models)[:3],
                     "vision": list(settings.llm_free_models_vision)[:3],
+                    "voice": list(settings.llm_free_models)[:3],
                 },
             )
         )
     if settings.huggingface_api_keys:
         fallbacks = settings.huggingface_fallback_models
+        keep = is_free_model if free_only else None
         providers.append(
             Provider(
                 name="huggingface",
@@ -355,9 +406,10 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     provider="Hugging Face",
                 ),
                 models={
-                    "planner": _role_models(settings.huggingface_model_planner, fallbacks),
-                    "fast": _role_models(settings.huggingface_model_fast, fallbacks),
-                    "vision": _role_models(settings.huggingface_model_vision, fallbacks),
+                    "planner": _role_models(settings.huggingface_model_planner, fallbacks, keep),
+                    "fast": _role_models(settings.huggingface_model_fast, fallbacks, keep),
+                    "vision": _role_models(settings.huggingface_model_vision, fallbacks, keep),
+                    "voice": _role_models(settings.huggingface_model_fast, fallbacks, keep),
                 },
             )
         )
@@ -366,6 +418,15 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
             "No LLM configured (GRIDWRIGHT_LOCAL_LLM_BASE_URL, GRIDWRIGHT_GEMINI_API_KEYS,"
             " GRIDWRIGHT_OPENROUTER_API_KEYS or GRIDWRIGHT_HUGGINGFACE_API_KEYS)"
         )
+    if free_only:
+        configured = [
+            settings.llm_model_planner,
+            settings.llm_model_fast,
+            settings.llm_model_vision or settings.llm_model_planner,
+            settings.llm_model_voice,
+            *settings.llm_fallback_models,
+        ]
+        _keep_free(providers, configured)
     order = settings.llm_providers  # GRIDWRIGHT_LLM_PROVIDER_ORDER
     return sorted(providers, key=lambda p: order.index(p.name))
 
@@ -392,6 +453,16 @@ class LLMGateway:
         self._unreachable: dict[str, float] = {}
         self._skip_unreachable_s = float(getattr(settings, "llm_unreachable_skip_seconds", 60.0))
         self.usage_by_model: dict[str, dict[str, int]] = {}
+        openrouter = any(p.name == "openrouter" for p in self.providers)
+        # What each OpenRouter model accepts; read in the background at start-up (services.extensions).
+        self.capabilities = CapabilityRegistry(
+            settings.workspace_file.with_name("llm-models.json") if openrouter else None,
+            ttl_hours=settings.llm_capabilities_ttl_hours if openrouter else 0.0,
+            base_url=settings.openrouter_base_url,
+            transport=transport,
+        )
+        self._free: dict[str, FreeAllowance] = {}  # key -> its free-model allowance
+        self._reasoning_required: set[str] = set()  # models whose endpoint refuses reasoning off
 
     @property
     def pool(self) -> KeyPool:
@@ -399,7 +470,37 @@ class LLMGateway:
         return self.providers[0].pool
 
     def key_stats(self) -> list[dict[str, Any]]:
-        return [{"provider": p.name, **s} for p in self.providers for s in p.pool.stats()]
+        free = getattr(self, "_free", {})
+        return [
+            {"provider": p.name, **s, **(free[state.key].stats() if state.key in free else {})}
+            for p in self.providers
+            for state, s in zip(p.pool.states, p.pool.stats(), strict=True)
+        ]
+
+    def accepts(self, role: Role, kind: str) -> bool | None:
+        """Whether the role's first model takes input ``kind`` (image, audio, video); None when unknown.
+
+        The voice agent asks this before attaching the utterance audio: a model that cannot hear gets Whisper's
+        text instead (docs/voice-agent.md section 10)."""
+        model = next((p.models[role][0] for p in self.providers if p.models.get(role)), None)
+        if model is None:
+            return False
+        return self.capabilities.accepts(model, kind)
+
+    def _allowance(self, key: str) -> FreeAllowance:
+        allowance = self._free.get(key)
+        if allowance is None:
+            allowance = self._free[key] = FreeAllowance(
+                getattr(self.settings, "llm_free_rpm", 0), getattr(self.settings, "llm_free_rpd", 0)
+            )
+        return allowance
+
+    def _counts_as_free(self, provider: Provider, body: dict[str, Any]) -> bool:
+        """A request to a free OpenRouter model while the budget guard is on."""
+        guarded = (
+            getattr(self.settings, "llm_free_rpm", 0) > 0 or getattr(self.settings, "llm_free_rpd", 0) > 0
+        )
+        return guarded and provider.name == "openrouter" and is_free_model(str(body.get("model", "")))
 
     async def close(self) -> None:
         for p in self.providers:
@@ -429,10 +530,16 @@ class LLMGateway:
         return out
 
     def _ordered(self, role: Role) -> list[tuple[Provider, list[str]]]:
-        """Providers and their models for ``role``: the turn's picked model first (vision keeps the usual order)."""
-        order = [(p, list(p.models[role])) for p in self.providers]
+        """Providers and their models for ``role``: the turn's picked model first (vision keeps the usual order).
+
+        Only a configured model can be picked (one of :meth:`available_models`): any other pick, such as a paid
+        model remembered by the browser while ``GRIDWRIGHT_LLM_FREE_ONLY`` is on, is ignored."""
+        order = [(p, list(p.models.get(role, []))) for p in self.providers]
         pick = PREFERRED_MODEL.get()
-        if not pick or role == "vision" or "::" not in pick:
+        if not pick or role in _FIXED_ROLES or "::" not in pick:
+            return order
+        if pick not in {m["id"] for m in self.available_models()}:
+            log.warning("llm picked model is not configured; using the usual order", model=pick)
             return order
         name, model = pick.split("::", 1)
         for i, (p, models) in enumerate(order):
@@ -470,8 +577,18 @@ class LLMGateway:
                 "type": "json_schema",
                 "json_schema": {"name": "result", "strict": True, "schema": json_schema},
             }
+        if getattr(self.settings, "llm_free_only", False) and not any(
+            p.models.get(role) for p in self.providers
+        ):
+            raise DependencyUnavailableError(
+                f"No free model is configured for the {role} role (GRIDWRIGHT_LLM_FREE_ONLY is on): set "
+                f"GRIDWRIGHT_LLM_MODEL_{role.upper()} or GRIDWRIGHT_LLM_FALLBACK_MODELS to a ':free' model"
+            )
+        reasoning: bool | None = getattr(self.settings, f"llm_reasoning_{role}", None)
+        kinds = media_kinds(messages)
         started = time.monotonic()
         errors: list[str] = []
+        allowance_used_up = False
         # (provider, request, models, key) whose key offered a shortened reply while a fallback remained
         short_credit: list[tuple[Provider, dict[str, Any], list[str], _KeyState]] = []
         ordered = self._ordered(role)
@@ -492,7 +609,13 @@ class LLMGateway:
                 if not attempts:
                     errors.append(f"{provider.name}: every {role} model is rate limited")
             for chosen in attempts:
-                request = {**body, **provider.extra_body, "model": chosen[0]}
+                chosen, shaped, json_ok = self._shape(chosen, messages, kinds, json_schema is not None)
+                request = {**body, **provider.extra_body, "model": chosen[0], "messages": shaped}
+                if not json_ok:  # the model has no strict JSON mode: the prompt's own instructions must do
+                    request.pop("response_format", None)
+                required: set[str] = getattr(self, "_reasoning_required", set())
+                if provider.name == "openrouter" and reasoning is not None and chosen[0] not in required:
+                    request["reasoning"] = {"enabled": reasoning}
                 if provider.min_max_tokens > request["max_tokens"]:
                     request["max_tokens"] = provider.min_max_tokens
                 if provider.routes_models:
@@ -523,6 +646,7 @@ class LLMGateway:
                     break
                 except DependencyUnavailableError as exc:
                     errors.append(f"{provider.name}: {exc}")
+                    allowance_used_up = allowance_used_up or isinstance(exc, FreeAllowanceError)
                     if _UNREACHABLE.search(str(exc)):
                         self._unreachable[provider.name] = time.monotonic() + self._skip_unreachable_s
                         log.warning(
@@ -568,9 +692,35 @@ class LLMGateway:
             return result
         log.warning("llm call failed everywhere", role=role, ms=round((time.monotonic() - started) * 1000))
         message = "All LLM providers failed: " + " | ".join(errors) if errors else "No LLM provider available"
-        model = next((p.models[role][0] for p in self.providers if p.models[role]), role)
+        model = next((p.models[role][0] for p in self.providers if p.models.get(role)), role)
         await self._record(model, role, started, {}, "error", message[:500])
-        raise DependencyUnavailableError(message)
+        raise (FreeAllowanceError if allowance_used_up else DependencyUnavailableError)(message)
+
+    def _shape(
+        self, chosen: list[str], messages: Sequence[Message], kinds: set[str], wants_json: bool
+    ) -> tuple[list[str], list[Message], bool]:
+        """The models that can take the request's media, the messages to send them, and whether to ask for JSON.
+
+        Models known not to take one of the media kinds are left out of ``chosen``; when that leaves none, the
+        first model gets the messages without the parts it cannot take. Unknown models are kept as they are."""
+        msgs = list(messages)
+        caps = getattr(self, "capabilities", None)
+        if caps is None:
+            return chosen, msgs, True
+        if kinds:
+            fit = [m for m in chosen if all(caps.accepts(m, k) is not False for k in kinds)]
+            if fit:
+                chosen = fit
+            else:
+                missing = {k for k in kinds if caps.accepts(chosen[0], k) is False}
+                log.warning(
+                    "llm model cannot take these inputs; sending without them",
+                    model=chosen[0],
+                    left_out=sorted(missing),
+                )
+                msgs = strip_media(msgs, missing)
+        json_ok = not wants_json or caps.supports_json(chosen[0]) is not False
+        return chosen, msgs, json_ok
 
     async def _record(
         self, model: str, role: str, started: float, usage: dict[str, int], status: str, error: str | None
@@ -677,6 +827,16 @@ class LLMGateway:
                     break
                 await asyncio.sleep(wait)
                 continue
+            is_free = self._counts_as_free(provider, body)
+            if is_free:  # hold back before OpenRouter's free limits refuse (and count the attempt)
+                allowance = self._allowance(state.key)
+                slot = allowance.wait()
+                if slot is None or slot > getattr(self.settings, "llm_free_wait_seconds", 5.0):
+                    last_error = allowance.explain(slot)
+                    continue
+                if slot > 0:
+                    await asyncio.sleep(slot)
+                allowance.take()
             try:
                 status, text, headers, data = await self._send(provider, state, body, on_text)
             except httpx.TransportError as exc:
@@ -688,6 +848,12 @@ class LLMGateway:
                 pool.penalise(state, 5)
                 await asyncio.sleep(min(2**attempt, 8) * 0.25)
                 continue
+            if status == 402 and "balance for audio" in text.lower():
+                # OpenRouter takes audio input only with a balance of at least $0.50, free models included. The key
+                # is fine for everything else: no cooldown; the caller can ask again without the audio.
+                raise DependencyUnavailableError(
+                    f"OpenRouter refused the audio input (balance too low): {text[:200]}"
+                )
             if status == 402 and free and body["model"] not in free:
                 # No credit for the paid models: this key answers at once with free models (no cooldown). The
                 # switched request is kept, so the next keys go straight to the free models too.
@@ -721,6 +887,28 @@ class LLMGateway:
                         key=f"...{state.key[-4:]}",
                     )
                     continue
+            if status == 429 and provider.name == "openrouter":
+                low = text.lower()
+                if is_free and "free-models-per-day" in low:  # the account's free requests for today are gone
+                    self._allowance(state.key).use_up_today()
+                    last_error = self._allowance(state.key).explain(None)
+                    log.warning("llm free allowance used up for today", key=f"...{state.key[-4:]}")
+                    continue
+                if is_free and "free-models-per-min" in low:
+                    self._allowance(state.key).block_for(_reset_in(headers))
+                    last_error = self._allowance(state.key).explain(_reset_in(headers))
+                    continue
+                if "upstream" in low:
+                    # The model's own provider is busy ("temporarily rate-limited upstream"), not this key: don't
+                    # cool the key down (it would block every role for a minute); the next model or provider answers.
+                    raise _ModelRejectedError(f"HTTP 429 upstream: {text[:200]}")
+            if status == 400 and "reasoning" in body and "reasoning is mandatory" in text.lower():
+                # This endpoint cannot turn reasoning off: ask again without the setting, and remember it.
+                self._reasoning_required.add(str(body["model"]))
+                body = {k: v for k, v in body.items() if k != "reasoning"}
+                retry_key = state
+                last_error = f"HTTP 400: {text[:200]}"
+                continue
             if status == 429 and per_model is not None:
                 delay = _RETRY_DELAY.search(text)
                 retry_after = headers.get("Retry-After")
@@ -774,6 +962,8 @@ class LLMGateway:
         message = f"All {pool.provider} keys failed: {last_error}"
         if short is not None:
             raise _CreditShortError(message, *short)
+        if last_error.startswith(ALLOWANCE_PREFIX):
+            raise FreeAllowanceError(message)
         raise DependencyUnavailableError(message)
 
     @staticmethod

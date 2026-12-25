@@ -79,6 +79,28 @@ class Settings(BaseSettings):
     llm_free_models_vision: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["nvidia/nemotron-3.5-super-vl:free", "openrouter/free"]
     )
+    # The voice agent's model (role "voice", docs/voice-agent.md): it hears the utterance audio, so it must take
+    # audio input. The only free one on OpenRouter on 2026-12-25.
+    llm_model_voice: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    # Reasoning per role, sent to OpenRouter as ``reasoning.enabled``; None = the model's default. Voice must be
+    # quick: with reasoning on, the free omni model was slower and dropped an action (voice-agent.md section 2).
+    llm_reasoning_planner: bool | None = None
+    llm_reasoning_fast: bool | None = None
+    llm_reasoning_vision: bool | None = None
+    llm_reasoning_voice: bool | None = False
+    # Free models only: every model that is not free (an OpenRouter id without ":free", any Gemini or Hugging Face
+    # model; a local server counts as free) is dropped from every role, the fallbacks and the chat's model picker,
+    # and a role left without a model fails with a clear error instead of calling a paid model.
+    llm_free_only: bool = False
+    # Budget guard for free OpenRouter models, counted per key (OpenRouter allows 20 requests a minute, and 50 a day,
+    # or 1,000 a day once the account has bought $10). 0 = no limit. A call waits at most llm_free_wait_seconds for
+    # a slot in the minute, else it fails at once with "free allowance used up".
+    llm_free_rpm: int = 18
+    llm_free_rpd: int = 1000
+    llm_free_wait_seconds: float = 5.0
+    # What each OpenRouter model accepts (input types, tools, JSON schema), read from OpenRouter's model list and
+    # cached next to the workspace (var/llm-models.json); 0 = never read it (nothing is filtered).
+    llm_capabilities_ttl_hours: float = 24.0
     # --- Hugging Face Inference Providers: fallback when OpenRouter fails ------------------
     # Used after OpenRouter (bad keys, no credit, outage, rejected request) or alone when it has no keys.
     huggingface_base_url: str = "https://router.huggingface.co/v1"
@@ -249,6 +271,10 @@ class Settings(BaseSettings):
         "study_api_key",
         "voice_url",
         "voice_api_key",
+        "llm_reasoning_planner",
+        "llm_reasoning_fast",
+        "llm_reasoning_vision",
+        "llm_reasoning_voice",
         mode="before",
     )
     @classmethod

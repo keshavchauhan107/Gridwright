@@ -152,6 +152,7 @@ async def status(services: ServicesDep) -> dict[str, Any]:
     key_stats = getattr(llm, "key_stats", None)
     return {
         "mode": "+".join(services.settings.llm_providers) if llm else "rule-based",
-        "keys": key_stats() if key_stats else [],
+        "free_only": services.settings.llm_free_only,  # GRIDWRIGHT_LLM_FREE_ONLY: no paid model is ever called
+        "keys": key_stats() if key_stats else [],  # with free-model counts per key (free_today, ...)
         "usage": getattr(llm, "usage_by_model", {}),
     }
