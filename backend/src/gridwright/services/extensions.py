@@ -92,6 +92,8 @@ def attach_extensions(app: FastAPI, services: Services, llm: LLMClient | None = 
             await knowledge.build()
         except Exception:
             log.exception("knowledge warm-up failed")
+        if isinstance(llm, LLMGateway):  # what each model accepts (audio, video, JSON): read when stale
+            await llm.capabilities.refresh_if_stale()  # never raises
 
     services.extras["warmup"] = asyncio.get_event_loop().create_task(warm())
     log.info("agents ready", llm="openrouter" if llm else "rule-based")

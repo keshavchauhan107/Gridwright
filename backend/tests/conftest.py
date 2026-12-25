@@ -55,9 +55,33 @@ def built(library: EquipmentLibrary) -> BuildResult:
     return build(library)
 
 
+#: backend/.env may choose other models (free models only, reasoning off, a voice model...): tests expect the
+#: code defaults for these, whatever the developer's .env says.
+_LLM_MODEL_DEFAULTS = {
+    name: Settings.model_fields[name].get_default(call_default_factory=True)
+    for name in (
+        "llm_model_planner",
+        "llm_model_fast",
+        "llm_model_vision",
+        "llm_model_voice",
+        "llm_fallback_models",
+        "llm_free_only",
+        "llm_reasoning_planner",
+        "llm_reasoning_fast",
+        "llm_reasoning_vision",
+        "llm_reasoning_voice",
+        "llm_free_rpm",
+        "llm_free_rpd",
+        "llm_free_wait_seconds",
+        "llm_capabilities_ttl_hours",
+    )
+}
+
+
 @pytest.fixture
 def test_settings(tmp_path: Path) -> Settings:
     return Settings(
+        **_LLM_MODEL_DEFAULTS,
         database_url=None,
         environment="test",
         workspace_file=tmp_path / "ws.nahb",
