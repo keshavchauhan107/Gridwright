@@ -69,23 +69,17 @@ ASSET_INFO_CLASS: dict[EquipmentType, str] = {
 }
 
 HIERARCHY_CLASS: dict[str, str] = {
-    "circle": "GeographicalRegion",
-    "division": "SubGeographicalRegion",
-    "sub_division": "SubGeographicalRegion",
+    "region": "GeographicalRegion",
+    "sub_region": "SubGeographicalRegion",
     "substation": "Substation",
     "feeder": "Feeder",
 }
 
 # How each platform concept is expressed in CIM (feeds the knowledge base).
 CONCEPTS: tuple[tuple[str, str, str], ...] = (
-    ("circle", "GeographicalRegion", "Top level of the utility hierarchy."),
-    ("division", "SubGeographicalRegion", "Region inside a circle."),
-    (
-        "sub_division",
-        "SubGeographicalRegion",
-        "CIM has two region levels; a sub-division is a SubGeographicalRegion that names its division.",
-    ),
-    ("substation", "Substation", "Grid substation with an 11 kV VoltageLevel feeding the feeders."),
+    ("region", "GeographicalRegion", "Top level of the utility hierarchy: the utility's service territory."),
+    ("sub_region", "SubGeographicalRegion", "Part of a region; groups substations, e.g. a reliability area."),
+    ("substation", "Substation", "Grid substation with a medium-voltage VoltageLevel feeding the feeders."),
     ("feeder", "Feeder", "EquipmentContainer energised from one substation breaker (NormalHeadTerminal)."),
     ("node", "ConnectivityNode", "Network node joining the Terminals of equipment."),
     ("section", "Terminal", "A section's from/to ends are Terminals of its series equipment on two nodes."),
@@ -111,10 +105,22 @@ CONCEPTS: tuple[tuple[str, str, str], ...] = (
         "Battery storage: an inverter (PowerElectronicsConnection) with a BatteryUnit.",
     ),
     ("generator", "SynchronousMachine", "Synchronous generator (diesel set, small hydro) at a node."),
+    (
+        "power transformer",
+        "PowerTransformer",
+        "Substation transformer between the HV and the feeder voltage.",
+    ),
+    ("busbar", "BusbarSection", "Bus inside a substation, in the VoltageLevel of its voltage."),
+    ("bay", "Bay", "Substation bay: the switchgear of one line, feeder or transformer."),
+    ("HV line", "Line", "High-voltage circuit between substations; its spans are ACLineSegments."),
+    ("LV span", "ACLineSegment", "Low-voltage span behind a distribution transformer."),
+    ("pole", "Pole", "Support of overhead conductors, with height, material and ground elevation."),
+    ("tower", "Tower", "Lattice or tubular support of high-voltage conductors."),
+    ("underground structure", "UndergroundStructure", "Manhole, vault or cable box."),
     ("source", "EnergySource", "Upstream grid equivalent at the feeder head."),
     ("equipment", "AssetInfo", "Equipment library entries are AssetInfo datasheets."),
     ("phase", "PhaseCode", "Section and device phases are PhaseCode values on Terminals."),
-    ("voltage", "BaseVoltage", "The feeder's nominal 11 kV is a BaseVoltage."),
+    ("voltage", "BaseVoltage", "The feeder's nominal voltage is a BaseVoltage."),
     ("open point", "Switch", "A device in the open state is a Switch with normalOpen = true."),
     ("map coordinates", "Location", "WGS84 longitude/latitude as PositionPoints of a Location."),
     ("schematic position", "DiagramObject", "Single-line diagram positions are DiagramObjectPoints."),
@@ -159,7 +165,7 @@ class CimModel(BaseModel):
         return dict(sorted(Counter(o.cls for o in self.objects).items()))
 
 
-def _asset_attributes(e: Equipment) -> dict[str, Any]:
+def asset_attributes(e: Equipment) -> dict[str, Any]:
     attrs: dict[str, Any] = {"ratedCurrent": e.rated_current_a}
     if e.rated_kv:
         attrs["ratedVoltage"] = e.rated_kv
@@ -170,6 +176,15 @@ def _asset_attributes(e: Equipment) -> dict[str, Any]:
     if e.phases:
         attrs["isSinglePhase"] = e.phases == 1
     return {k: v for k, v in attrs.items() if v is not None}
+
+
+def series_impedance(e: Equipment | None, length_m: float | None) -> dict[str, float]:
+    """Sequence resistance and reactance of a whole line segment in ohm, when its datasheet gives them."""
+    if e is None or not length_m:
+        return {}
+    names = {"r": "r1_ohm_per_km", "x": "x1_ohm_per_km", "r0": "r0_ohm_per_km", "x0": "x0_ohm_per_km"}
+    values = {k: e.params.get(v) for k, v in names.items()}
+    return {k: round(v * length_m / 1000, 6) for k, v in values.items() if isinstance(v, int | float)}
 
 
 class _Builder:
@@ -240,7 +255,7 @@ class _Builder:
                     cls=cls,
                     name=e.id,
                     source=f"equipment:{etype.value}:{e.id}",
-                    attributes=_asset_attributes(e),
+                    attributes=asset_attributes(e),
                 )
             )
         return info
@@ -286,6 +301,7 @@ class _Builder:
             refs["AssetDatasheet"] = info
         if cls == "ACLineSegment":
             attrs["length"] = d.length_m
+            attrs |= series_impedance(e, d.length_m)
         elif d.type.is_switching:
             attrs["normalOpen"] = d.state is SwitchState.OPEN
             attrs["open"] = d.state is SwitchState.OPEN
@@ -337,7 +353,12 @@ class _Builder:
         if cls == "EnergyConsumer":
             loads = self.loads.get(d.id, [])
             p = sum(ld.kva * ld.power_factor_pct / 100 for ld in loads)
-            attrs.update({"p": round(p, 3), "customerCount": len(loads)})
+            attrs.update(
+                {
+                    "p": round(p, 3),
+                    "customerCount": sum(1 if ld.customers is None else ld.customers for ld in loads),
+                }
+            )
             for ld in loads:
                 self.add(
                     CimObject(

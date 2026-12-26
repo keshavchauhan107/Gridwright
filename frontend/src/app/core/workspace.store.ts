@@ -58,6 +58,8 @@ export class WorkspaceStore {
   readonly activeFeeder = signal<string | null>(null);
   readonly activeGeojson = signal<FeatureCollection | null>(null);
   readonly overview = signal<FeatureCollection | null>(null);
+  /** High-voltage lines, power transformers and substations around the feeders (map context). */
+  readonly gridOverview = signal<FeatureCollection | null>(null);
   /**
    * What each view draws, configured in the Network hierarchy panel: feeders ticked for the map and for the
    * single-line diagram. A feeder can only be ticked for a view that can draw it (``canShow``).
@@ -182,6 +184,11 @@ export class WorkspaceStore {
       this.overview.set(null);
     } finally {
       this.overviewLoading.set(false);
+    }
+    try {
+      this.gridOverview.set(await firstValueFrom(this.api.gridOverview()));
+    } catch {
+      this.gridOverview.set(null);
     }
   }
 

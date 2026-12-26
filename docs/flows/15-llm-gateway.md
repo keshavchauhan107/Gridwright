@@ -23,7 +23,7 @@ writes one `llm_call` row per completion when a database is configured. When eve
 | Each agent step (supervisor / specialist) | [runtime.py:68](../../backend/src/gridwright/agents/runtime.py#L68) | `llm.chat(transcript, tools=schemas, role="planner")` |
 | Thread summarisation | [service.py:213](../../backend/src/gridwright/agents/service.py#L213) (`_maybe_summarise`) | `llm.chat([...], role="fast")` |
 | Hand-drawn SLD reading | [detect.py:355](../../backend/src/gridwright/sketch/detect.py#L355) (`VlmDetector`) | `llm.chat(..., role="vision", json_schema=..., max_tokens=..., on_text=...)` (streamed) |
-| CLI `gridwright sketch read` | [cli.py:360](../../backend/src/gridwright/cli.py#L360) (`_vision_detector`) | `LLMGateway(settings)` without usage sink |
+| CLI `gridwright sketch read` | [cli.py:462](../../backend/src/gridwright/cli.py#L462) (`_vision_detector`) | `LLMGateway(settings)` without usage sink |
 | `GET /api/v1/chat/status` | [chat.py:130](../../backend/src/gridwright/api/v1/chat.py#L130) | `llm.key_stats()`, `llm.usage_by_model` |
 | App shutdown | `services.extras["closers"]` | `LLMGateway.close()` (closes each provider's `httpx.AsyncClient`) |
 
@@ -345,7 +345,7 @@ Types in [gateway.py](../../backend/src/gridwright/llm/gateway.py): `ToolCall(id
 (`chat(messages, *, tools, role, temperature, json_schema, max_tokens, on_text)`), `Role = "planner"|"fast"|"vision"`,
 `UsageSink`, `TextSink`.
 
-Table `llm_call` (`LlmCallRow`, [models.py:479](../../backend/src/gridwright/db/models.py#L479), migration
+Table `llm_call` (`LlmCallRow`, [models.py:624](../../backend/src/gridwright/db/models.py#L624), migration
 `0003_rulebook_validation_llm`): `id` bigint PK, `created_at` timestamptz (indexed, server default now), `model`
 (indexed), `purpose` (the role), `prompt_tokens`, `completion_tokens`, `total_tokens`, `latency_ms`, `status`
 (`ok`/`error`), `error`.

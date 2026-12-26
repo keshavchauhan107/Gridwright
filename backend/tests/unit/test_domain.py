@@ -5,7 +5,7 @@ import pytest
 from gridwright.domain.enums import DeviceLocation, DeviceType, EquipmentType, Phase
 from gridwright.domain.equipment import Equipment, EquipmentLibrary
 from gridwright.domain.geometry import haversine_m, polyline_length_m
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import CustomerLoad, Device, FeederNetwork, Node, Section
 
 
@@ -92,10 +92,12 @@ class TestGeometry:
 class TestHierarchy:
     def test_integrity(self) -> None:
         h = Hierarchy(
-            circles=[Circle(code="C1", name="Circle")],
-            divisions=[Division(code="D1", name="Div", circle_code="C1")],
-            sub_divisions=[SubDivision(code="SD1", name="Sub", division_code="DX")],
-            substations=[Substation(code="SS1", name="Grid", sub_division_code="SD1")],
+            regions=[Region(code="C1", name="Region")],
+            sub_regions=[
+                SubRegion(code="D1", name="Div", region_code="C1"),
+                SubRegion(code="SD1", name="Sub", region_code="DX"),
+            ],
+            substations=[Substation(code="SS1", name="Grid", sub_region_code="SD1")],
             feeders=[
                 Feeder(code="F1", name="F", substation_code="SS1"),
                 Feeder(code="F1", name="dup", substation_code="SS9"),
@@ -103,7 +105,7 @@ class TestHierarchy:
         )
         errors = h.integrity_errors()
         assert "duplicate feeder code 'F1'" in errors
-        assert any("unknown division 'DX'" in e for e in errors)
+        assert any("unknown region 'DX'" in e for e in errors)
         assert any("unknown substation 'SS9'" in e for e in errors)
         assert len(h.feeders_of("SS1")) == 1
 

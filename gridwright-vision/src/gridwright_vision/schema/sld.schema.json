@@ -884,5 +884,5 @@
   "title": "DiagramFile",
   "type": "object",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gridplan.local/schemas/1.2.0/sld.schema.json"
+  "$id": "https://gridplan.local/schemas/1.3.0/sld.schema.json"
 }

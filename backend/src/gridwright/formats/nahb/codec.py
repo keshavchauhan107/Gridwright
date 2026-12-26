@@ -27,6 +27,7 @@ from gridwright import __version__
 from gridwright.core.errors import FileFormatError
 from gridwright.domain.enums import EquipmentType
 from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.grid import GridModel
 from gridwright.domain.hierarchy import Hierarchy
 from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb.crypto import NahbKeyring, seal, unseal
@@ -34,6 +35,7 @@ from gridwright.formats.nahb.models import (
     DIAGRAMS_DIR,
     EQUIPMENT,
     FORMAT_VERSION,
+    GRID,
     HIERARCHY,
     MANIFEST,
     MIMETYPE,
@@ -74,8 +76,27 @@ def diagram_entry_name(feeder_code: str) -> str:
     return f"{DIAGRAMS_DIR}{_SAFE_NAME.sub('_', feeder_code)}.sld.json"
 
 
-def referenced_equipment(networks: list[FeederNetwork]) -> set[tuple[EquipmentType, str]]:
+def referenced_equipment(
+    networks: list[FeederNetwork], grid: GridModel | None = None
+) -> set[tuple[EquipmentType, str]]:
     keys: set[tuple[EquipmentType, str]] = set()
+    if grid is not None:
+        keys |= {
+            (EquipmentType.TRANSFORMER, t.equipment_id) for t in grid.power_transformers if t.equipment_id
+        }
+        keys |= {
+            (EquipmentType.SHUNT_CAPACITOR, str(e.attributes["equipment_id"]))
+            for e in grid.substation_equipment
+            if e.kind == "capacitor_bank" and e.attributes.get("equipment_id")
+        }
+        for span in (*grid.hv_segments, *grid.lv_segments):
+            if span.equipment_id:
+                keys.add(
+                    (
+                        EquipmentType.CABLE if span.underground else EquipmentType.OVERHEAD_LINE,
+                        span.equipment_id,
+                    )
+                )
     for net in networks:
         for device in net.devices:
             etype = EquipmentType.for_device(device.type)
@@ -107,7 +128,7 @@ def write_nahb(
     networks = sorted(document.networks, key=lambda n: n.feeder_code)
     equipment = document.equipment
     if prune_equipment:
-        equipment = equipment.subset(referenced_equipment(networks))
+        equipment = equipment.subset(referenced_equipment(networks, document.grid))
     equipment_items = sorted(equipment.items, key=lambda e: (e.type.value, e.id))
 
     payloads: dict[str, bytes] = {
@@ -128,6 +149,8 @@ def write_nahb(
         name = diagram_entry_name(diagram.feeder_code)
         payloads[name] = _dumps(diagram.dump())
         diagrams[diagram.feeder_code] = name
+    if not document.grid.is_empty:
+        payloads[GRID] = _dumps(document.grid.model_dump(mode="json"))
     if document.validation is not None:
         payloads[VALIDATION] = _dumps(document.validation)
     if document.provenance is not None:
@@ -285,6 +308,7 @@ def read_inner_zip(
                     json.loads(load(path))
                 )  # 1.1 entries (gridplan.sld 1.0) are converted
                 diagrams.append(diagram if diagram.feeder_code else diagram.stamp(feeder_code=code))
+            grid = GridModel.model_validate_json(load(GRID)) if GRID in names else GridModel()
             validation = json.loads(load(VALIDATION)) if VALIDATION in names else None
             provenance = json.loads(load(PROVENANCE)) if PROVENANCE in names else None
     except zipfile.BadZipFile as exc:
@@ -302,6 +326,7 @@ def read_inner_zip(
         networks=networks,
         diagrams=diagrams,
         equipment=equipment,
+        grid=grid,
         validation=validation,
         provenance=provenance,
     )

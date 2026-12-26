@@ -206,12 +206,8 @@ MAX_PLACE_DISTANCE_M = 150_000  # a place further than this from the network is 
 
 
 async def service_centre(ctx: ToolContext) -> tuple[float, float] | None:
-    """Centre of the utility's network (mean of substation locations), used to bias place search."""
-    h = await ctx.services.hierarchy.get()
-    points = [s.location for s in h.substations if s.location]
-    if not points:
-        return None
-    return (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
+    """Centre of the utility's network, used to bias place search."""
+    return await ctx.services.hierarchy.centre()
 
 
 async def find_places(ctx: ToolContext, query: str, near: tuple[float, float] | None = None) -> list[Place]:
@@ -234,7 +230,7 @@ class SearchArgs(_Args):
 
 @tool(
     "hierarchy_search",
-    "Find circles, divisions, sub-divisions, substations or feeders by name or code.",
+    "Find regions, sub-regions, substations or feeders by name or code.",
     SearchArgs,
 )
 async def hierarchy_search(ctx: ToolContext, a: SearchArgs) -> dict[str, Any]:
@@ -250,14 +246,13 @@ class NoArgs(_Args):
 async def hierarchy_overview(ctx: ToolContext, a: NoArgs) -> dict[str, Any]:
     h = await ctx.services.hierarchy.get()
     return {
-        "circles": [c.code for c in h.circles],
-        "divisions": [{"code": d.code, "circle": d.circle_code} for d in h.divisions],
-        "sub_divisions": [{"code": s.code, "division": s.division_code} for s in h.sub_divisions],
+        "regions": [c.code for c in h.regions],
+        "sub_regions": [{"code": d.code, "name": d.name, "region": d.region_code} for d in h.sub_regions],
         "substations": [
             {
                 "code": s.code,
                 "name": s.name,
-                "sub_division": s.sub_division_code,
+                "sub_region": s.sub_region_code,
                 "feeders": len(h.feeders_of(s.code)),
                 "has_location": s.location is not None,
             }
@@ -268,9 +263,7 @@ async def hierarchy_overview(ctx: ToolContext, a: NoArgs) -> dict[str, Any]:
 
 
 class CreateElementArgs(_Args):
-    level: HierarchyLevel = Field(
-        description="circle, division, sub_division or substation (feeders: create_feeder)"
-    )
+    level: HierarchyLevel = Field(description="region, sub_region or substation (feeders: create_feeder)")
     name: str | None = Field(
         default=None, description="Display name; derived from location_query when omitted"
     )
@@ -284,20 +277,20 @@ class CreateElementArgs(_Args):
     lat: float | None = None
     location_query: str | None = Field(default=None, description="Place to geocode for a substation location")
     voltage_primary_kv: float | None = None
+    voltage_secondary_kv: float | None = Field(default=None, gt=0, description="Omit for the usual feeder kV")
     capacity_mva: float | None = None
 
 
 PARENT_KEY = {
-    HierarchyLevel.DIVISION: "circle_code",
-    HierarchyLevel.SUB_DIVISION: "division_code",
-    HierarchyLevel.SUBSTATION: "sub_division_code",
+    HierarchyLevel.SUB_REGION: "region_code",
+    HierarchyLevel.SUBSTATION: "sub_region_code",
     HierarchyLevel.FEEDER: "substation_code",
 }
 
 
 @tool(
     "create_hierarchy_element",
-    "Create a circle, division, sub-division or substation. The parent is optional: without it the element "
+    "Create a region, sub-region or substation. The parent is optional: without it the element "
     "is kept under 'UNASSIGNED' until a parent is assigned.",
     CreateElementArgs,
     mutating=True,
@@ -337,7 +330,12 @@ async def create_hierarchy_element(ctx: ToolContext, a: CreateElementArgs) -> di
             data["capacity_mva"] = a.capacity_mva
         library = await ctx.services.store.library()
         sources = library.of_type(EquipmentType.SOURCE)
-        match = next((s for s in sources if name.upper() in s.id.upper() and "11KV" in s.id.upper()), None)
+        kv = a.voltage_secondary_kv or ctx.services.networks.params.nominal_kv
+        data["voltage_secondary_kv"] = kv
+        match = next(
+            (s for s in sources if name.upper() in s.id.upper() and abs((s.rated_kv or kv) - kv) < 0.1 * kv),
+            None,
+        )
         if match:
             data["source_equipment_ids"] = [match.id]
     parent_field = PARENT_KEY.get(a.level)
@@ -384,7 +382,7 @@ class UpdateElementArgs(_Args):
 
 @tool(
     "update_hierarchy_element",
-    "Rename an element, move it to another parent (e.g. assign an UNASSIGNED substation to its sub-division "
+    "Rename an element, move it to another parent (e.g. assign an UNASSIGNED substation to its sub-region "
     "or a feeder to its substation), or set a substation's location.",
     UpdateElementArgs,
     mutating=True,
@@ -402,9 +400,8 @@ async def update_hierarchy_element(ctx: ToolContext, a: UpdateElementArgs) -> di
         changes["name"] = a.name.upper()
     if a.parent_code and a.level in PARENT_KEY:
         parent_level = {
-            HierarchyLevel.DIVISION: HierarchyLevel.CIRCLE,
-            HierarchyLevel.SUB_DIVISION: HierarchyLevel.DIVISION,
-            HierarchyLevel.SUBSTATION: HierarchyLevel.SUB_DIVISION,
+            HierarchyLevel.SUB_REGION: HierarchyLevel.REGION,
+            HierarchyLevel.SUBSTATION: HierarchyLevel.SUB_REGION,
             HierarchyLevel.FEEDER: HierarchyLevel.SUBSTATION,
         }[a.level]
         parent = a.parent_code.upper()
@@ -434,14 +431,14 @@ async def update_hierarchy_element(ctx: ToolContext, a: UpdateElementArgs) -> di
 # =============================================================================== feeders
 class ListFeedersArgs(_Args):
     substation: str | None = None
-    division: str | None = None
+    sub_region: str | None = None
     min_transformers: int | None = None
     max_results: int = Field(default=20, le=100)
 
 
 @tool(
     "list_feeders",
-    "List feeders, optionally filtered by substation, division or transformer count.",
+    "List feeders, optionally filtered by substation, sub-region or transformer count.",
     ListFeedersArgs,
 )
 async def list_feeders(ctx: ToolContext, a: ListFeedersArgs) -> dict[str, Any]:
@@ -450,13 +447,11 @@ async def list_feeders(ctx: ToolContext, a: ListFeedersArgs) -> dict[str, Any]:
     if a.substation:
         station = await resolve_substation(ctx, a.substation)
         feeders = [f for f in feeders if f.substation_code == station.code]
-    if a.division:
-        matches = await ctx.services.hierarchy.search(a.division, HierarchyLevel.DIVISION, 1)
+    if a.sub_region:
+        matches = await ctx.services.hierarchy.search(a.sub_region, HierarchyLevel.SUB_REGION, 1)
         if not matches:
-            return {"error": f"No division matches {a.division!r}"}
-        div = matches[0]
-        subdivs = {s.code for s in h.sub_divisions if s.division_code == div.code}
-        stations = {s.code for s in h.substations if s.sub_division_code in subdivs}
+            return {"error": f"No sub-region matches {a.sub_region!r}"}
+        stations = {s.code for s in h.substations if s.sub_region_code == matches[0].code}
         feeders = [f for f in feeders if f.substation_code in stations]
     rows = []
     for f in feeders:
@@ -567,14 +562,14 @@ class CreateFeederArgs(_Args):
     )
     trunk_length_m: float | None = Field(default=None, gt=0, le=30000)
     dt_count: int = Field(default=20, ge=0, le=600)
-    dt_strategy: DtStrategy = Field(
-        default=DtStrategy.HVDS_1P,
-        description="hvds_1p = single-phase 25 kVA DTs on taps; three_phase = 3P DTs",
+    dt_strategy: DtStrategy | None = Field(
+        default=None,
+        description="hvds_1p = single-phase DTs on taps; three_phase = 3P DTs; omit for the utility's practice",
     )
     dt_kva: float | None = Field(default=None, gt=0)
     rmu_count: int = Field(default=3, ge=0, le=30)
     target_load_kva: float | None = Field(default=None, ge=0)
-    construction: Construction = Construction.UNDERGROUND
+    construction: Construction | None = Field(default=None, description="Omit for the utility's practice")
     tie_to_feeder: str | None = Field(
         default=None, description="Tie the far end to this feeder (normally open)"
     )
@@ -585,7 +580,7 @@ class CreateFeederArgs(_Args):
 
 @tool(
     "create_feeder",
-    "Design and create a complete 11 kV feeder (draft) from a brief. The builder chooses "
+    "Design and create a complete feeder (draft) from a brief. The builder chooses "
     "equipment from the library and validates the result.",
     CreateFeederArgs,
     mutating=True,

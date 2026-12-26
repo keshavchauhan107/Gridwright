@@ -20,6 +20,9 @@ The main app's settings that point at a connector use the connector's short name
 `GRIDWRIGHT_VISION_URL`, `GRIDWRIGHT_VOICE_URL` (and `..._API_KEY`, `..._TIMEOUT_SECONDS`). A connector and the main
 app share a variable name only when it means the same thing in both, for example `GRIDWRIGHT_VOICE_API_KEY`.
 
+`gridwright-etl/` (package `gridwright_etl`, command `gridwright-etl`) is a tool, not a connector: it has no port or prefix of its own
+and reads the main app's settings ([ADR 0018](adr/0018-gridwright-etl.md)).
+
 A new connector follows the same pattern: folder and CLI `gridwright-<name>`, package `gridwright_<name>`, prefix
 `GRIDWRIGHT_<NAME>_`. See [connectors.md](connectors.md).
 

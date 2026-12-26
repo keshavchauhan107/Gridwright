@@ -26,14 +26,14 @@ become chunks and `governs` edges).
 | Startup warm-up (background task) | [extensions.py:83](../../backend/src/gridwright/services/extensions.py#L83) `warm` | `store.overview()` then `knowledge.build()` |
 | Chat turn changed a feeder | [agents/service.py:190](../../backend/src/gridwright/agents/service.py#L190) | background `_refresh_knowledge` → `knowledge.build()` |
 | Every chat turn (context) | [agents/service.py:115](../../backend/src/gridwright/agents/service.py#L115) `_prepare` | `knowledge.recall(text)` (top 3 memories, score ≥ 0.15) |
-| Agent tool `search_knowledge` | [tools.py:903](../../backend/src/gridwright/agents/tools.py#L903) | `knowledge.search(query, k=5, kinds)` |
-| Agent tool `similar_feeders` | [tools.py:923](../../backend/src/gridwright/agents/tools.py#L923) | `knowledge.similar_feeders(description)` |
-| Agent tool `remember` / `recall` | [tools.py:940](../../backend/src/gridwright/agents/tools.py#L940), [tools.py:950](../../backend/src/gridwright/agents/tools.py#L950) | `knowledge.remember(fact, thread_id, feeder)` / `knowledge.recall(query)` |
-| Agent tool `create_feeder` with `like_feeder` | [tools.py:622](../../backend/src/gridwright/agents/tools.py#L622) | `knowledge.spec_like(code, ...)` |
+| Agent tool `search_knowledge` | [tools.py:898](../../backend/src/gridwright/agents/tools.py#L898) | `knowledge.search(query, k=5, kinds)` |
+| Agent tool `similar_feeders` | [tools.py:918](../../backend/src/gridwright/agents/tools.py#L918) | `knowledge.similar_feeders(description)` |
+| Agent tool `remember` / `recall` | [tools.py:935](../../backend/src/gridwright/agents/tools.py#L935), [tools.py:945](../../backend/src/gridwright/agents/tools.py#L945) | `knowledge.remember(fact, thread_id, feeder)` / `knowledge.recall(query)` |
+| Agent tool `create_feeder` with `like_feeder` | [tools.py:617](../../backend/src/gridwright/agents/tools.py#L617) | `knowledge.spec_like(code, ...)` |
 | `GET /api/v1/knowledge/search?q=&k=&kind=` | [geo.py:66](../../backend/src/gridwright/api/v1/geo.py#L66) | `knowledge.search(q, k, kinds={kind})` |
 | `POST /api/v1/knowledge/rebuild` | [geo.py:76](../../backend/src/gridwright/api/v1/geo.py#L76) | `knowledge.build()` |
 | `GET /api/v1/knowledge/graph/{node}?depth=1..2` | [geo.py:81](../../backend/src/gridwright/api/v1/geo.py#L81) | `ensure_built()` then `neighbourhood(node, depth)` |
-| `gridwright profile --eqp --net [--out|--db]` | [cli.py:208](../../backend/src/gridwright/cli.py#L208) | `import_cyme` → `build_design_profile` → JSON file or `kb_document` |
+| `gridwright profile --eqp --net [--out|--db]` | [cli.py:207](../../backend/src/gridwright/cli.py#L207) | `import_cyme` → `build_design_profile` → JSON file or `kb_document` |
 | First start with a database | [database.py:48](../../backend/src/gridwright/services/database.py#L48) `load_database_profile` | `get_document("design_profile")`, else `learn_profile` and `put_document` |
 | MCP server | [mcp_server.py:53](../../backend/src/gridwright/mcp_server.py#L53) | its own `KnowledgeService(services)` (hashing embedder, no persistence) |
 
@@ -124,12 +124,12 @@ why "DT" and "transformer" match with the hashing embedder. Because vectors are 
    |---|---|---|---|---|
    | `rule` | [`rule_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L78) | `rule:<id>` | id, severity, category, title, description, rationale, evidence, parameters, CIM classes, sources; "disabled" note | `rule:<id>`, `category:<c>`, `etype:<t>` per equipment type, the rule's `cim:*` references |
    | `practice` | [`practice_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L133) | `practice:typical`, `:envelope`, `:patterns`, `:protection`, `:construction` | from `services.profile` (typical equipment, envelope median/p90/max, top 10 section patterns, top 8 fuse/transformer pairs) plus a fixed text on how an 11 kV feeder is built | `equipment_id:<id>` (typical), `etype:*` |
-   | `substation` | [`hierarchy_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L237) | `substation:<code>` | name, aliases, location, sub-division, first 30 feeders | `substation:<code>`, `subdivision:<code>` |
-   | `feeder` | [`feeder_chunk`](../../backend/src/gridwright/knowledge/corpus.py#L203) | `feeder:<code>` | style (HVDS single-phase when more than half the DTs are 1-phase, else three-phase DT), DT count, installed and connected kVA, 3-phase and 1-phase km, switches, open points, top 6 equipment | `feeder:<code>`, `substation:<code>`, `equipment:<type>:<id>` for every equipment used |
+   | `substation` | [`hierarchy_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L256) | `substation:<code>` | name, aliases, location, sub-region, first 30 feeders | `substation:<code>`, `sub_region:<code>` |
+   | `feeder` | [`feeder_chunk`](../../backend/src/gridwright/knowledge/corpus.py#L222) | `feeder:<code>` | style (HVDS single-phase when more than half the DTs are 1-phase, else three-phase DT), DT count, installed and connected kVA, 3-phase and 1-phase km, switches, open points, top 6 equipment | `feeder:<code>`, `substation:<code>`, `equipment:<type>:<id>` for every equipment used |
    | `equipment` | [`equipment_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L112) | `equipment:<type>:<id>` | ratings and key params, plus "Used N times in existing networks" | `equipment:<type>:<id>`, `etype:<type>` |
    | `cim` | [`cim_chunks`](../../backend/src/gridwright/knowledge/cim_corpus.py#L33) | `cim:<Class>` | class, standard, package, description, inheritance chain, all attributes, associations, enumeration literals, platform concepts that map to it, governing rules | `cim:<Class>`, parent, association targets, `etype:`/`level:`/`concept:` refs, `rule:<id>` |
-   | `skill` | [`skill_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L259) | `skill:<folder>` | first 4000 characters of `agents/skills/*/SKILL.md` | — |
-   | `memory` | [`remember`](../../backend/src/gridwright/knowledge/service.py#L341) | `memory:<12 hex>` | the remembered fact | `feeder:<code>` when given |
+   | `skill` | [`skill_chunks`](../../backend/src/gridwright/knowledge/corpus.py#L278) | `skill:<folder>` | first 4000 characters of `agents/skills/*/SKILL.md` | — |
+   | `memory` | [`remember`](../../backend/src/gridwright/knowledge/service.py#L348) | `memory:<12 hex>` | the remembered fact | `feeder:<code>` when given |
 
    Feeders are loaded one by one with `store.get_network(code)`. A feeder that raises is logged
    (`feeder skipped in knowledge corpus`) and skipped; a feeder with no sections is skipped. While looping, the
@@ -147,15 +147,15 @@ why "DT" and "transformer" match with the hashing embedder. Because vectors are 
    vector is reused when its `embedder` equals the current `embedder_name` and either the chunk is a memory or the
    hash matches. All other chunks go to one `embedder.embed([...])` call.
 5. **Swaps the in-memory index**: `self.chunks` and `self.vectors` are replaced.
-6. **Builds the graph** with [`_build_graph`](../../backend/src/gridwright/knowledge/service.py#L178)
+6. **Builds the graph** with [`_build_graph`](../../backend/src/gridwright/knowledge/service.py#L181)
    (an undirected `networkx.Graph`):
    - every chunk is a node (`kind` attribute); every ref adds a `mentions` edge chunk → ref;
    - an `equipment:<type>:<id>` ref also adds `instance_of` → `etype:<type>`;
    - an `equipment_id:<id>` ref (from `practice:typical`) adds `same_as` edges to every equipment chunk with that id;
-   - hierarchy edges: `substation:* -part_of-> subdivision:*`, `subdivision:* -part_of-> division:*`;
+   - hierarchy edges: `substation:* -part_of-> sub_region:*`, `sub_region:* -part_of-> region:*`;
    - typed CIM edges from [`cim_edges`](../../backend/src/gridwright/knowledge/cim_corpus.py#L83): `subclass_of`
      (class → parent), `association` (with role and multiplicity), `maps_to` (`etype:cable` → `cim:ACLineSegment`,
-     `level:feeder` → `cim:Feeder`, from [`CONCEPTS`](../../backend/src/gridwright/cim/mapping.py#L69)) and `governs`
+     `level:feeder` → `cim:Feeder`, from [`CONCEPTS`](../../backend/src/gridwright/cim/mapping.py#L79)) and `governs`
      (`rule:CIM-003` → `cim:ACLineSegment`).
    Typed edges are added last, so on a pair that already had a `mentions` edge the typed relation wins (a simple
    graph keeps one edge per pair).
@@ -166,7 +166,7 @@ why "DT" and "transformer" match with the hashing embedder. Because vectors are 
    The file repository persists nothing here.
 8. Sets `built_at` and logs `knowledge built` with chunk, embedded, node and edge counts. Returns the chunk count.
 
-[`ensure_built`](../../backend/src/gridwright/knowledge/service.py#L203) calls `build(if_missing=True)` only when `built_at` is `None`.
+[`ensure_built`](../../backend/src/gridwright/knowledge/service.py#L206) calls `build(if_missing=True)` only when `built_at` is `None`.
 `search`, `remember` and the graph route call it, so the first query after startup waits for the build if the
 warm-up has not finished. `if_missing` re-checks `built_at` after taking the lock: a caller that queued behind the
 warm-up uses its result instead of building the corpus a second time (on the Azure database one build takes about
@@ -177,7 +177,7 @@ warm-up uses its result instead of building the corpus a second time (on the Azu
 | When | How | Notes |
 |---|---|---|
 | Startup | `warm()` task in [extensions.py:83](../../backend/src/gridwright/services/extensions.py#L83) | Runs after the overview warm-up. Failures are logged (`knowledge warm-up failed`); the app keeps running. |
-| After a chat turn that changed feeders | [agents/service.py:190](../../backend/src/gridwright/agents/service.py#L190) → `_refresh_knowledge` (line 197) | `ctx.changed_feeders` is filled by `create_feeder`, `edit_feeder`, `set_switch`, `undo_last_change` and `auto_fix` ([tools.py:674](../../backend/src/gridwright/agents/tools.py#L674), 713, 752, 761, 844). The task runs in the background; errors are logged. |
+| After a chat turn that changed feeders | [agents/service.py:190](../../backend/src/gridwright/agents/service.py#L190) → `_refresh_knowledge` (line 197) | `ctx.changed_feeders` is filled by `create_feeder`, `edit_feeder`, `set_switch`, `undo_last_change` and `auto_fix` ([tools.py:669](../../backend/src/gridwright/agents/tools.py#L669), 713, 752, 761, 844). The task runs in the background; errors are logged. |
 | On demand | `POST /api/v1/knowledge/rebuild` | Returns `{"chunks": n}`. |
 | First use | `ensure_built()` | If nothing built yet. |
 
@@ -186,7 +186,7 @@ next chat edit, a restart or `POST /knowledge/rebuild` picks them up.
 
 ### 4.5 Hybrid retrieval: `search(query, k=6, kinds=None, graph_expand=True)`
 
-[`search`](../../backend/src/gridwright/knowledge/service.py#L208):
+[`search`](../../backend/src/gridwright/knowledge/service.py#L212):
 
 1. `ensure_built()`, then embeds the query.
 2. **Vector scoring**: cosine against every stored vector (filtered by `kinds` when given). In a mixed search
@@ -210,13 +210,13 @@ next chat edit, a restart or `POST /knowledge/rebuild` picks them up.
 
 Specialised entry points:
 
-- [`similar_feeders(query, k=3)`](../../backend/src/gridwright/knowledge/service.py#L288) = `search(kinds={"feeder"}, graph_expand=False)`.
-- [`neighbourhood(node, depth)`](../../backend/src/gridwright/knowledge/service.py#L277): breadth-first reach up to
+- [`similar_feeders(query, k=3)`](../../backend/src/gridwright/knowledge/service.py#L292) = `search(kinds={"feeder"}, graph_expand=False)`.
+- [`neighbourhood(node, depth)`](../../backend/src/gridwright/knowledge/service.py#L281): breadth-first reach up to
   `depth`, grouped by node kind (or id prefix). Returns `{}` for an unknown node.
 
 ### 4.6 Feeder archetype → design spec: `spec_like`
 
-[`spec_like(feeder_code, substation_code, name, target_load_kva)`](../../backend/src/gridwright/knowledge/service.py#L291)
+[`spec_like(feeder_code, substation_code, name, target_load_kva)`](../../backend/src/gridwright/knowledge/service.py#L295)
 loads the network and library and derives a `FeederDesignSpec`:
 
 - `dt_strategy`: `HVDS_1P` when 1-phase DTs are at least as many as 3-phase DTs, else `THREE_PHASE`;
@@ -230,7 +230,7 @@ loads the network and library and derives a `FeederDesignSpec`:
 
 ### 4.7 Long-term memory
 
-- **[`remember(text, scope="user", thread_id, feeder)`](../../backend/src/gridwright/knowledge/service.py#L341)**:
+- **[`remember(text, scope="user", thread_id, feeder)`](../../backend/src/gridwright/knowledge/service.py#L348)**:
   `ensure_built()`, creates chunk `memory:<uuid4 hex[:12]>` (kind `memory`, title `"<scope> memory"`, metadata
   `scope`, `thread_id`, `feeder`, `at`), embeds the **raw text** (not `_embed_text`), adds it to `chunks`, `vectors`
   and a `mentions` edge to `feeder:<code>`, then calls `repository.add_memory`. Returns the id.
@@ -239,39 +239,42 @@ loads the network and library and derives a `FeederDesignSpec`:
   - File ([repository.py:110](../../backend/src/gridwright/knowledge/repository.py#L110)): appends the chunk (without
     vector) to `memories.json` and rewrites the whole file in a worker thread. The vector is recomputed at the next
     process's first build.
-- **[`recall(query, k=3, min_score=0.15)`](../../backend/src/gridwright/knowledge/service.py#L368)** = `search(kinds={"memory"},
+- **[`recall(query, k=3, min_score=0.15)`](../../backend/src/gridwright/knowledge/service.py#L375)** = `search(kinds={"memory"},
   graph_expand=False)` filtered by score.
 - **Chat use**: `ChatService._prepare` calls `recall(user text)` every turn and adds "Relevant long-term memories" to
   the context; errors are swallowed. The `remember` tool stores what the LLM decides is durable, with the thread id.
 
 ### 4.8 Design profile (`knowledge/profile.py`)
 
-[`build_design_profile(networks, library, source)`](../../backend/src/gridwright/knowledge/profile.py#L76) is pure
+[`build_design_profile(networks, library, source)`](../../backend/src/gridwright/knowledge/profile.py#L79) is pure
 computation:
 
-1. [`feeder_metrics`](../../backend/src/gridwright/knowledge/profile.py#L49) per feeder: sections, transformers,
+1. [`feeder_metrics`](../../backend/src/gridwright/knowledge/profile.py#L52) per feeder: sections, transformers,
    installed kVA (from library ratings), connected kVA, 3-phase and 1-phase conductor length (phase count from the
    conductor's equipment), switches, open points, breakers.
-2. `envelope`: for every metric, [`_quantiles`](../../backend/src/gridwright/knowledge/profile.py#L21) (min, p10, median,
+2. `envelope`: for every metric, [`_quantiles`](../../backend/src/gridwright/knowledge/profile.py#L24) (min, p10, median,
    p90, max, mean) across feeders.
 3. Counters: equipment usage per device type (top 15), section device patterns (`"fuse@from + transformer@to"`, top
    20 with share), phase usage per device type, fuse/transformer pairs on the same section (top 15), devices on the
    head sections, consumer classes with kVA quantiles.
-4. `typical` from [`_typical_choices`](../../backend/src/gridwright/knowledge/profile.py#L142): the most used
+4. `typical` from [`_typical_choices`](../../backend/src/gridwright/knowledge/profile.py#L192): the most used
    non-placeholder equipment per role (`trunk_cable_3p` needs ≥ 300 A, `feeder_breaker` ≥ 1000 A, `dt_1p`, `dt_3p`,
    `dt_fuse`, `rmu_switch`, ...).
-5. Returns a dict with `profile_version` 1, `source`, `feeders`, the sections above, `locations` (CYME location codes)
+5. `practice` from [`learn_practice`](../../backend/src/gridwright/knowledge/profile.py#L146): how the utility builds (nominal kV,
+   frequency, overhead or underground, single- or three-phase transformers, fuse rating over transformer current,
+   power factor). A key without evidence is left out; fuse sizing needs at least 30 pairs.
+6. Returns a dict with `profile_version` 2, `source`, `feeders`, the sections above, `locations` (CYME location codes)
    and `per_feeder`.
 
 How the profile reaches the running app:
 
-- **No database**: [`build_services`](../../backend/src/gridwright/services/container.py#L69) reads
+- **No database**: [`build_services`](../../backend/src/gridwright/services/container.py#L89) reads
   `GRIDWRIGHT_KNOWLEDGE_DIR/design_profile.json` with [`load_profile`](../../backend/src/gridwright/services/container.py#L23).
 - **Database**: [`load_database_profile`](../../backend/src/gridwright/services/database.py#L48) reads the
   `kb_document` row `design_profile`. If missing, [`learn_profile`](../../backend/src/gridwright/services/database.py#L35)
   builds it from every non-empty network in the store (source `"training data (database)"`); if that is empty it falls
-  back to the JSON file. The result is stored and applied.
-- [`Services.apply_profile`](../../backend/src/gridwright/services/container.py#L56) rebuilds `NetworkService` with
+  back to the JSON file. `gridwright-etl run --db --replace` stores a new one with the new network. The result is stored and applied.
+- [`Services.apply_profile`](../../backend/src/gridwright/services/container.py#L69) rebuilds `NetworkService` with
   [`params_from_profile`](../../backend/src/gridwright/services/container.py#L33) (`max_transformers`,
   `max_installed_kva`, `max_conductor_length_3p_m` from the envelope maxima) and `typical`, and `EquipmentService`
   with `typical`.
@@ -295,7 +298,7 @@ How the profile reaches the running app:
 ```
 
 `GET /api/v1/knowledge/graph/substation:RVSD?depth=1` → `{"node": "substation:RVSD", "neighbours": {"feeder":
-["feeder:RVSD-11KV-013272", ...], "subdivision": ["subdivision:UNASSIGNED-..."]}}`
+["feeder:RVSD-11KV-013272", ...], "sub_region": ["sub_region:HILLTOP"]}}`
 (scores and lists shortened; the substation chunk id equals its graph node id).
 
 Tool results: `search_knowledge` → `{"results": [{id, kind, title, text[:600], score}]}`; `similar_feeders` →
@@ -310,7 +313,7 @@ In-process types: [`Chunk`](../../backend/src/gridwright/knowledge/corpus.py#L24
 [`Memory`](../../backend/src/gridwright/knowledge/repository.py#L52),
 [`KnowledgeRepository`](../../backend/src/gridwright/knowledge/repository.py#L57) protocol.
 
-Database tables ([db/models.py](../../backend/src/gridwright/db/models.py#L314), created by migration `0001_initial`):
+Database tables ([db/models.py](../../backend/src/gridwright/db/models.py#L459), created by migration `0001_initial`):
 
 | Table | Columns | Written by | Read by |
 |---|---|---|---|
@@ -384,7 +387,7 @@ uv run pytest tests/integration/test_postgres.py -k knowledge   # with GRIDWRIGH
 ## 10. How to extend or change this flow
 
 - **Add a new chunk kind**: write a producer in `knowledge/corpus.py` (give it meaningful `refs`), call it in
-  `KnowledgeService.build`, add the kind to the `Literal` in `KnowledgeArgs` ([tools.py:895](../../backend/src/gridwright/agents/tools.py#L895))
+  `KnowledgeService.build`, add the kind to the `Literal` in `KnowledgeArgs` ([tools.py:890](../../backend/src/gridwright/agents/tools.py#L890))
   and to the `Chunk.kind` comment, and decide whether it belongs in `KIND_WEIGHT` or `SCHEMA_KINDS`.
 - **Add a typed relation**: return more `GraphEdge`s from `cim_edges` (or a new function) and pass them to
   `_build_graph`. Remember that `nx.Graph` keeps one edge per node pair.
@@ -405,3 +408,4 @@ uv run pytest tests/integration/test_postgres.py -k knowledge   # with GRIDWRIGH
 | 2026-10-14 | Rules from the rule book (rationale, evidence, sources) become chunks (ADR 0009) | `knowledge/corpus.py` |
 | 2026-10-19 | Flow documented | — |
 | 2026-12-07 | `ensure_built` no longer rebuilds after waiting for the warm-up (`build(if_missing=True)`); the first chat after a start had waited for two full builds (~5.5 min) | `knowledge/service.py`, `tests/unit/test_agents.py` |
+| 2026-12-26 | Design profile v2 with `practice`; chunks and graph use `region:*` and `sub_region:*`; the CIM corpus covers the grid classes | `knowledge/profile.py`, `knowledge/corpus.py`, `knowledge/service.py`, `cim/ontology.py` |

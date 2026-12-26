@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from gridwright.domain.hierarchy import Hierarchy
 from gridwright.voice.catalogue import CATALOGUE_FILE, builtin_catalogue, parse_catalogue
 from gridwright.voice.context import ScreenContext
 from gridwright.voice.router import VoiceRouter
@@ -592,10 +593,13 @@ def _planner_call(text: str, active: str | None) -> tuple[str, dict[str, Any]]:
     async def nothing(*args: Any, **kwargs: Any) -> list[Any]:
         return []
 
+    async def empty() -> Hierarchy:
+        return Hierarchy()
+
     ctx = SimpleNamespace(
         thread=SimpleNamespace(entities={"active_feeder": active} if active else {}),
         ui=SimpleNamespace(feeder_form=lambda: None),
-        services=SimpleNamespace(hierarchy=SimpleNamespace(search=nothing, get=nothing)),
+        services=SimpleNamespace(hierarchy=SimpleNamespace(search=nothing, get=empty)),
     )
     original = rules_planner.run_step
     rules_planner.run_step = fake_run_step  # type: ignore[assignment]

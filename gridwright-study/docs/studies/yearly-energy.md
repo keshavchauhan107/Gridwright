@@ -8,8 +8,9 @@ Example prompts: "What are the yearly losses on this feeder?", "Annual energy an
 1. **Profile** (`core/yearly.py`). A given year: `options.profile` (8760 values), `profiles.yearly`, or
    `options.profile` naming an 8760-value entry of `profiles`; PV may follow `profiles.pv_yearly` (8760). Otherwise
    the year is synthesised: daily shape (`load_shape`: the request's 24 values, a named profile or
-   `load.daily_default`) x a monthly factor x a weekend factor, from a climate preset (`options.climate`: `india`,
-   the default, summer peak, Sunday off; or `temperate`, winter peak, Saturday and Sunday off). The calendar is
+   `load.daily_default`) x a monthly factor x a weekend factor, from a climate preset: `options.climate`, else that of
+   the feeder's region (`tropical_south` in Brazil), else `india` (summer peak, Sunday off); `temperate` has a winter
+   peak with Saturday and Sunday off. The calendar is
    `options.year` (2026) with 29 February dropped. Monthly and weekend factors, PV monthly yield and ambient
    temperature are reported as assumptions (`yearly.climates.<climate>.*`) unless given (`monthly_factors`,
    `weekend_factor`, `weekend_days`, `pv_monthly`, `ambient_c`). The connected load is the yearly peak (factor 1.0).

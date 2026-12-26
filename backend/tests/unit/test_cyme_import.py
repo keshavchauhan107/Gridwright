@@ -6,7 +6,7 @@ from gridwright.domain.enums import DeviceLocation, DeviceType, EquipmentType, P
 from gridwright.domain.hierarchy import UNASSIGNED
 from gridwright.importers.cyme import CymeImportResult, InMemorySource
 from gridwright.importers.cyme.equipment import import_equipment
-from gridwright.importers.cyme.report import ImportReport
+from gridwright.importers.report import ImportReport
 from tests.fixtures.cyme_tables import EQUIPMENT_TABLES
 
 
@@ -42,8 +42,8 @@ class TestNetworkImport:
     def test_hierarchy(self, cyme_result: CymeImportResult) -> None:
         h = cyme_result.hierarchy
         assert h.integrity_errors() == []
-        assert [c.code for c in h.circles] == [UNASSIGNED]
-        assert [d.code for d in h.divisions] == ["HILLTOP"]
+        assert [c.code for c in h.regions] == [UNASSIGNED]
+        assert [d.code for d in h.sub_regions] == ["HILLTOP"]
         assert {s.code for s in h.substations} == {"RVSD", "HLTP"}
         hltp = h.substation("HLTP")
         assert hltp is not None and hltp.name == "HILLTOP GRID"
@@ -100,7 +100,7 @@ class TestNetworkImport:
             "DEVICE_TYPE_UNSUPPORTED",
             "NODE_WITHOUT_COORDINATES",
             "ADMIN_PLACEHOLDER_ID",
-            "CIRCLE_SUBDIVISION_UNASSIGNED",
+            "REGION_UNASSIGNED",
         } <= codes
         assert "REFERENCE_ERROR" not in codes
         assert "EQUIPMENT_NOT_IN_LIBRARY" not in codes

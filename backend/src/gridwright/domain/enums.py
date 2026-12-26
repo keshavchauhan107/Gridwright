@@ -199,8 +199,7 @@ class DesignStatus(StrEnum):
 
 
 class HierarchyLevel(StrEnum):
-    CIRCLE = "circle"
-    DIVISION = "division"
-    SUB_DIVISION = "sub_division"
+    REGION = "region"
+    SUB_REGION = "sub_region"
     SUBSTATION = "substation"
     FEEDER = "feeder"

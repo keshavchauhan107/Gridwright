@@ -1,4 +1,4 @@
-"""The part of the IEC Common Information Model (CIM) that describes an 11 kV distribution network.
+"""The part of the IEC Common Information Model (CIM) that describes a distribution network.
 
 CIM is a UML ontology standardised as IEC 61970 (transmission/EMS: Core, Topology, Wires, DiagramLayout in
 IEC 61970-301) and IEC 61968 (distribution: Common, Assets, AssetInfo, Metering in IEC 61968-11 and -9).
@@ -137,7 +137,7 @@ _CLASSES: tuple[CimClass, ...] = (
         "GeographicalRegion",
         "Core",
         IEC_61970_301,
-        "A geographical region of the utility's service territory (the platform's circle).",
+        "A geographical region of the utility's service territory (the platform's region).",
         parent="IdentifiedObject",
         associations=(_a("Regions", "SubGeographicalRegion", "0..*"),),
     ),
@@ -145,7 +145,7 @@ _CLASSES: tuple[CimClass, ...] = (
         "SubGeographicalRegion",
         "Core",
         IEC_61970_301,
-        "A subset of a geographical region (the platform's division and sub-division).",
+        "A subset of a geographical region (the platform's sub-region).",
         parent="IdentifiedObject",
         associations=(
             _a("Region", "GeographicalRegion", "0..1"),
@@ -176,6 +176,22 @@ _CLASSES: tuple[CimClass, ...] = (
             "lowVoltageLimit": "Lower voltage limit (kV)",
         },
         associations=(_a("Substation", "Substation", "1"), _a("BaseVoltage", "BaseVoltage", "1")),
+    ),
+    CimClass(
+        "Bay",
+        "Core",
+        IEC_61970_301,
+        "A collection of the switchgear of one circuit (line, feeder, transformer) in a substation.",
+        parent="EquipmentContainer",
+        associations=(_a("VoltageLevel", "VoltageLevel", "0..1"), _a("Substation", "Substation", "0..1")),
+    ),
+    CimClass(
+        "Line",
+        "Wires",
+        IEC_61970_301,
+        "A container of the ACLineSegments of one circuit between substations, e.g. a 138 kV line.",
+        parent="EquipmentContainer",
+        associations=(_a("Region", "SubGeographicalRegion", "0..1"),),
     ),
     CimClass(
         "Feeder",
@@ -519,6 +535,7 @@ _CLASSES: tuple[CimClass, ...] = (
         attributes={
             "xPosition": "Longitude",
             "yPosition": "Latitude",
+            "zPosition": "Elevation of the ground above the geoid (m)",
             "sequenceNumber": "Order along a line",
         },
     ),
@@ -542,6 +559,37 @@ _CLASSES: tuple[CimClass, ...] = (
             _a("AssetInfo", "AssetInfo", "0..1"),
             _a("PowerSystemResources", "PowerSystemResource", "0..*"),
         ),
+    ),
+    CimClass(
+        "Structure",
+        "Assets",
+        IEC_61968_11,
+        "A construction that holds conductors and equipment, e.g. a pole or tower. One structure can carry "
+        "several circuits.",
+        parent="Asset",
+        attributes={
+            "height": "Visible height above the ground, or depth of an underground structure (m)",
+            "materialKind": "Material: concrete, steel, wood or other",
+        },
+        associations=(_a("Location", "Location", "0..1"),),
+    ),
+    CimClass(
+        "Pole",
+        "Assets",
+        IEC_61968_11,
+        "A pole that supports overhead lines.",
+        parent="Structure",
+        attributes={"length": "Total length, with the part in the ground (m)"},
+    ),
+    CimClass(
+        "Tower", "Assets", IEC_61968_11, "A tower that supports high-voltage lines.", parent="Structure"
+    ),
+    CimClass(
+        "UndergroundStructure",
+        "Assets",
+        IEC_61968_11,
+        "An underground structure: a manhole, vault or cable box.",
+        parent="Structure",
     ),
     CimClass(
         "AssetInfo",

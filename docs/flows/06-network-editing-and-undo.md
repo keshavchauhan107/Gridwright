@@ -16,17 +16,17 @@ that code applies (ADR 0003).
 
 | Trigger | Where | Calls |
 |---|---|---|
-| Network tool click on the map (node, line, device, load) | [map-view.component.ts:549](../../frontend/src/app/features/map/map-view.component.ts#L549) `applyTool()` | `store.applyCommands()` → `POST /api/v1/feeders/{code}/commands` |
+| Network tool click on the map (node, line, device, load) | [map-view.component.ts:563](../../frontend/src/app/features/map/map-view.component.ts#L563) `applyTool()` | `store.applyCommands()` → `POST /api/v1/feeders/{code}/commands` |
 | Properties panel Apply / Remove | [device-properties.component.ts:205](../../frontend/src/app/features/map/device-properties.component.ts#L205), [:256](../../frontend/src/app/features/map/device-properties.component.ts#L256) | `store.applyCommands()` |
 | Properties panel load | [device-properties.component.ts:114](../../frontend/src/app/features/map/device-properties.component.ts#L114) | `GET /api/v1/feeders/{code}/devices/{type}/{id}` |
 | Undo button (map controls column, SLD editor top bar) | `map-view.component.ts`, `sld-view.component.ts` | `store.undo()` → `POST /api/v1/feeders/{code}/undo` |
-| Validate button / map settings | [workspace.store.ts:191](../../frontend/src/app/core/workspace.store.ts#L191) `validateActive()` | `POST /api/v1/feeders/{code}/validate` ([11](11-validation-and-rulebook.md)) |
+| Validate button / map settings | [workspace.store.ts:198](../../frontend/src/app/core/workspace.store.ts#L198) `validateActive()` | `POST /api/v1/feeders/{code}/validate` ([11](11-validation-and-rulebook.md)) |
 | REST batch | `POST /api/v1/feeders/{code}/commands` → [feeders.py:173](../../backend/src/gridwright/api/v1/feeders.py#L173) | `NetworkService.apply()` |
 | REST undo | `POST /api/v1/feeders/{code}/undo` → [feeders.py:178](../../backend/src/gridwright/api/v1/feeders.py#L178) | `NetworkService.undo()` |
 | REST history | `GET /api/v1/feeders/{code}/history?limit=` → [feeders.py:183](../../backend/src/gridwright/api/v1/feeders.py#L183) | `NetworkService.history()` |
 | REST auto-fix | `POST /api/v1/feeders/{code}/fix` → [feeders.py:197](../../backend/src/gridwright/api/v1/feeders.py#L197) | `NetworkService.auto_fix()` → `apply()` |
 | SLD view tools | [`SldViewComponent.applyTool`](../../frontend/src/app/features/sld/sld-view.component.ts#L334) | `store.applyCommands()` → `POST /commands` ([24](24-sld-diagram.md)) |
-| Agent tools | `edit_feeder`, `set_switch`, `undo_last_change`, `auto_fix` in [tools.py:708](../../backend/src/gridwright/agents/tools.py#L708) | `NetworkService.apply()` / `.undo()` ([14](14-agent-tools-and-specialists.md)) |
+| Agent tools | `edit_feeder`, `set_switch`, `undo_last_change`, `auto_fix` in [tools.py:703](../../backend/src/gridwright/agents/tools.py#L703) | `NetworkService.apply()` / `.undo()` ([14](14-agent-tools-and-specialists.md)) |
 
 ## 3. Flow at a glance
 
@@ -67,28 +67,28 @@ sequenceDiagram
 
 ### 4.1 The network model
 
-[`FeederNetwork`](../../backend/src/gridwright/domain/network.py#L98) holds `feeder_code`, `head_node_id`, `source`,
+[`FeederNetwork`](../../backend/src/gridwright/domain/network.py#L121) holds `feeder_code`, `head_node_id`, `source`,
 `nodes`, `sections`, `devices`, `loads`:
 
 - [`Node`](../../backend/src/gridwright/domain/network.py#L23): `id`, `lonlat` (map, EPSG:4326), `label`. Where a node
   is drawn on the single-line diagram lives in the SLD document ([24](24-sld-diagram.md)); a legacy `schematic_xy`
   in input is dropped.
-- [`Section`](../../backend/src/gridwright/domain/network.py#L32): edge `from_node` → `to_node`, `phase` (default `ABC`),
+- [`Section`](../../backend/src/gridwright/domain/network.py#L48): edge `from_node` → `to_node`, `phase` (default `ABC`),
   polyline `vertices`.
-- [`Device`](../../backend/src/gridwright/domain/network.py#L42): `id` (unique per type), `type`
+- [`Device`](../../backend/src/gridwright/domain/network.py#L60): `id` (unique per type), `type`
   ([`DeviceType`](../../backend/src/gridwright/domain/enums.py#L12): cable, overhead_line, transformer, breaker, switch,
   fuse, recloser, sectionalizer, shunt_capacitor, regulator, spot_load), `section_id`, `location`
-  ([`DeviceLocation`](../../backend/src/gridwright/domain/enums.py#L115) body/from/to), `equipment_id`, `phase` (closed
+  ([`DeviceLocation`](../../backend/src/gridwright/domain/enums.py#L128) body/from/to), `equipment_id`, `phase` (closed
   phases of switching devices), `state` (open/closed), `length_m` (conductors), `normal_feeding_node`, `label`,
   `attributes`. `uid = "<type>:<id>"`.
-- [`CustomerLoad`](../../backend/src/gridwright/domain/network.py#L66): keyed by `(device_id, customer_id)` on a
+- [`CustomerLoad`](../../backend/src/gridwright/domain/network.py#L84): keyed by `(device_id, customer_id)` on a
   `spot_load` device; `kva`, `power_factor_pct`, `consumer_class`, `phase`, `load_year`.
-- [`Source`](../../backend/src/gridwright/domain/network.py#L87): `node_id`, `equipment_id`, `kvll`, impedance.
+- [`Source`](../../backend/src/gridwright/domain/network.py#L109): `node_id`, `equipment_id`, `kvll`, impedance.
 - Enum helpers: `is_conductor` (cable, overhead_line), `is_protective`, `is_switching` (protective + switch),
-  [`Phase`](../../backend/src/gridwright/domain/enums.py#L66) set logic. CYME integer codes are kept for lossless
+  [`Phase`](../../backend/src/gridwright/domain/enums.py#L79) set logic. CYME integer codes are kept for lossless
   import/export.
-- [`reference_errors()`](../../backend/src/gridwright/domain/network.py#L121) and
-  [`summary()`](../../backend/src/gridwright/domain/network.py#L154) (the digest returned after every edit).
+- [`reference_errors()`](../../backend/src/gridwright/domain/network.py#L144) and
+  [`summary()`](../../backend/src/gridwright/domain/network.py#L177) (the digest returned after every edit).
 - Topology lives in [`NetworkGraph`](../../backend/src/gridwright/domain/graph.py#L28): a section with an open
   switching device does not conduct; BFS from the head gives the radial tree (`parent`, `depth`, `children`,
   `loop_sections`) used by rules, load flow and layout.
@@ -133,21 +133,21 @@ is only caught here, as a Pydantic `ValidationError` that no handler maps (see s
 
 ### 4.3 Applying a batch: `NetworkService.apply()`
 
-[`apply(feeder_code, commands, *, actor="user", thread_id=None, summary="", validate_after=True)`](../../backend/src/gridwright/services/network_service.py#L72):
+[`apply(feeder_code, commands, *, actor="user", thread_id=None, summary="", validate_after=True)`](../../backend/src/gridwright/services/network_service.py#L77):
 
 1. Accepts either command objects or raw dicts (decided by the first element); dicts go through `parse_commands`.
    Empty → `ValidationFailedError("No commands to apply")`.
 2. `store.get_network(code)` (404 if the feeder does not exist).
 3. `apply_batch(net, cmds)` → `(new_net, inverse)`.
 4. `store.save_network(new_net)`: `MemoryStore` replaces the network and schedules an autosave; `PostgresStore`
-   [`replace_network`](../../backend/src/gridwright/db/repository.py#L250) deletes the feeder's `customer_load`,
+   [`replace_network`](../../backend/src/gridwright/db/repository.py#L261) deletes the feeder's `customer_load`,
    `device`, `section`, `node` rows, updates `head_node_id`, `source` and increments `version` (which changes the
    overview fingerprint, see [05](05-map-overview-and-feeder-loading.md)), then bulk-inserts in chunks of 5000.
 5. `store.append_commands(CommandRecord(...))` with `actor`, `thread_id`, `summary or "<n> edit(s)"`, `commands`
    and `inverse` as JSON dumps. `MemoryStore` assigns `last id + 1` and keeps the last 500 records in the workspace
    provenance; `PostgresStore` inserts an `edit_command` row (`command = {summary, commands}`,
    `inverse = {commands}`).
-6. If `validate_after`, [`validate(code, net=new_net, trigger="edit", actor, thread_id)`](../../backend/src/gridwright/services/network_service.py#L226):
+6. If `validate_after`, [`validate(code, net=new_net, trigger="edit", actor, thread_id)`](../../backend/src/gridwright/services/network_service.py#L227):
    loads the feeder (voltage sets `nominal_kv`), the node index of other feeders and the library, runs a load flow
    when the network has a head and loads, evaluates the active rule book and records a validation run (trigger
    `edit`). See [11](11-validation-and-rulebook.md) and [10](10-load-flow-analysis.md).
@@ -159,7 +159,7 @@ Save and history append are separate store calls (in PostgreSQL, separate transa
 
 ### 4.4 Undo: `NetworkService.undo()`
 
-[`undo(feeder_code, actor="user")`](../../backend/src/gridwright/services/network_service.py#L116):
+[`undo(feeder_code, actor="user")`](../../backend/src/gridwright/services/network_service.py#L121):
 
 1. Reads the last 200 records of the feeder, newest first.
 2. Picks the first record that is not `undone` and whose actor is not `undo`. So repeated Undo walks back through
@@ -174,8 +174,8 @@ Save and history append are separate store calls (in PostgreSQL, separate transa
 
 ### 4.5 History, auto-fix, layout
 
-- [`history()`](../../backend/src/gridwright/services/network_service.py#L130) → newest first `CommandRecord`s.
-- [`auto_fix()`](../../backend/src/gridwright/services/network_service.py#L263) validates, collects the de-duplicated
+- [`history()`](../../backend/src/gridwright/services/network_service.py#L135) → newest first `CommandRecord`s.
+- [`auto_fix()`](../../backend/src/gridwright/services/network_service.py#L264) validates, collects the de-duplicated
   `fix` command dicts of all findings and applies them as one batch (`summary "Auto-fix N finding(s)"`); `None` when
   no finding has a fix (`{"applied": false}`).
 - Layout is no longer a network edit: `relayout()` was removed on 2026-10-28. The SLD layout is a separate
@@ -189,11 +189,11 @@ Save and history append are separate store calls (in PostgreSQL, separate transa
 > text below describes the rail as it was.
 
 [`NetworkToolsComponent`](../../frontend/src/app/features/map/network-tools.component.ts#L83) renders
-[`TOOL_GROUPS`](../../frontend/src/app/core/symbols.ts#L61) as a rail of six group buttons, then Undo and Validate
+[`TOOL_GROUPS`](../../frontend/src/app/core/symbols.ts#L65) as a rail of six group buttons, then Undo and Validate
 (both disabled without an active feeder). Clicking a group opens a flyout ([`toggle()`](../../frontend/src/app/features/map/network-tools.component.ts#L93));
 a single-tool group (Substation) selects its tool at once; opening loads the library for its tools
 ([07](07-equipment-library-and-picker.md)). Clicking a tool calls
-[`store.selectTool()`](../../frontend/src/app/core/workspace.store.ts#L144) (toggles; warns when there is no active
+[`store.selectTool()`](../../frontend/src/app/core/workspace.store.ts#L452) (toggles; warns when there is no active
 feeder, except for the substation tool). The active tool shows its equipment picker and hint.
 
 | Group | Tools (`id` → behaviour, device type, default location) |
@@ -207,18 +207,18 @@ feeder, except for the substation tool). The active tool shows its equipment pic
 
 ### 4.7 Frontend: drawing interactions on the map
 
-With a tool active, [`onClick()`](../../frontend/src/app/features/map/map-view.component.ts#L485) calls
-[`applyTool()`](../../frontend/src/app/features/map/map-view.component.ts#L549). New ids come from
-[`newId(prefix)`](../../frontend/src/app/features/map/map-view.component.ts#L540): `<feeder>:<prefix><base36 time><random>`.
+With a tool active, [`onClick()`](../../frontend/src/app/features/map/map-view.component.ts#L835) calls
+[`applyTool()`](../../frontend/src/app/features/map/map-view.component.ts#L910). New ids come from
+[`newId(prefix)`](../../frontend/src/app/features/map/map-view.component.ts#L901): `<feeder>:<prefix><base36 time><random>`.
 Coordinates come from `nodeProps()`: `lonlat` (the map tools work in the Map view only). In the Schematic view the
 same tools act on the SLD canvas instead: device on a clicked wire, load on a busbar/junction, node at the clicked
 point, line between anchors (length prompted); the new nodes are then placed where they were clicked in the SLD
 document ([24](24-sld-diagram.md) §4.7).
 
-- **substation**: [`placeSubstation()`](../../frontend/src/app/features/map/map-view.component.ts#L577) creates a
+- **substation**: [`placeSubstation()`](../../frontend/src/app/features/map/map-view.component.ts#L951) creates a
   hierarchy element, not a network edit ([04](04-hierarchy-management.md)).
 - **node**: one `add_node` (`label: "BUS"` for the bus tool).
-- **line**: [`drawLine()`](../../frontend/src/app/features/map/map-view.component.ts#L598). First click must hit an
+- **line**: [`drawLine()`](../../frontend/src/app/features/map/map-view.component.ts#L972). First click must hit an
   existing node or the source (the source maps to the head node); it sets `lineStart`, and `onMove()` draws a dashed
   draft line. Second click: an existing different node becomes the end, otherwise a new node is added. The batch is
   `[add_node?, add_section (phase A for tap, else ABC), add_device (conductor, id = section id, equipment from the
@@ -226,14 +226,14 @@ document ([24](24-sld-diagram.md) §4.7).
   so clicks continue the line.
 - **device**: the click must hit an active section; one `add_device` with the tool's type and location, equipment
   from the picker, `phase` = section phase for switching devices (`NONE` for the tie), `state` `open` for the tie.
-- **load**: [`placeLoad()`](../../frontend/src/app/features/map/map-view.component.ts#L630) needs a node, prompts for
+- **load**: [`placeLoad()`](../../frontend/src/app/features/map/map-view.component.ts#L1004) needs a node, prompts for
   kVA, then `[add_node (small offset), add_section, add_device spot_load, add_load (customer_id "<dev>-C1",
   class "Domestic" for the customer tool else "MIX", pf 95, ABC)]`.
 
 Esc or right-click cancels the tool (`cancelTool()` clears `lineStart` and the draft); Esc without a tool clears the
 selection.
 
-[`store.applyCommands(commands, summary)`](../../frontend/src/app/core/workspace.store.ts#L165) posts the batch,
+[`store.applyCommands(commands, summary)`](../../frontend/src/app/core/workspace.store.ts#L473) posts the batch,
 then `reloadActive()` (re-fetches the active feeder bypassing the view cache) and shows `summary` as a success toast;
 on error it shows the problem `detail` ("Command 1 (remove_node) failed: ...") and returns `false`.
 
@@ -327,7 +327,7 @@ Properties-panel batch (switch opened and relabelled, one customer changed):
 ```
 
 `GET /api/v1/feeders/{code}/history` → `CommandRecord[]`
-([store/base.py:22](../../backend/src/gridwright/store/base.py#L22)): `id`, `feeder_code`, `thread_id`, `actor`
+([store/base.py:23](../../backend/src/gridwright/store/base.py#L23)): `id`, `feeder_code`, `thread_id`, `actor`
 (`user`, `agent`, `undo`, `layout`, ...), `summary`, `commands`, `inverse`, `created_at`, `undone`.
 
 DB: `edit_command(id, feeder_code, thread_id, actor, command JSON {summary, commands, undone?}, inverse JSON

@@ -1,37 +1,5 @@
 {
   "$defs": {
-    "Circle": {
-      "additionalProperties": false,
-      "properties": {
-        "code": {
-          "description": "Unique code within its level",
-          "maxLength": 64,
-          "minLength": 1,
-          "title": "Code",
-          "type": "string"
-        },
-        "name": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "aliases": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Aliases",
-          "type": "array"
-        }
-      },
-      "required": [
-        "code",
-        "name"
-      ],
-      "title": "Circle",
-      "type": "object"
-    },
     "DesignStatus": {
       "enum": [
         "draft",
@@ -40,43 +8,6 @@
       ],
       "title": "DesignStatus",
       "type": "string"
-    },
-    "Division": {
-      "additionalProperties": false,
-      "properties": {
-        "code": {
-          "description": "Unique code within its level",
-          "maxLength": 64,
-          "minLength": 1,
-          "title": "Code",
-          "type": "string"
-        },
-        "name": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "aliases": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Aliases",
-          "type": "array"
-        },
-        "circle_code": {
-          "title": "Circle Code",
-          "type": "string"
-        }
-      },
-      "required": [
-        "code",
-        "name",
-        "circle_code"
-      ],
-      "title": "Division",
-      "type": "object"
     },
     "Feeder": {
       "additionalProperties": false,
@@ -111,6 +42,19 @@
           "title": "Voltage Kv",
           "type": "number"
         },
+        "power_transformer_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substation power transformer that feeds it (gridwright.domain.grid)",
+          "title": "Power Transformer Id"
+        },
         "mode": {
           "$ref": "#/$defs/NetworkMode",
           "default": "geo"
@@ -136,7 +80,39 @@
       "title": "NetworkMode",
       "type": "string"
     },
-    "SubDivision": {
+    "Region": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Unique code within its level",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "name"
+      ],
+      "title": "Region",
+      "type": "object"
+    },
+    "SubRegion": {
       "additionalProperties": false,
       "properties": {
         "code": {
@@ -160,17 +136,17 @@
           "title": "Aliases",
           "type": "array"
         },
-        "division_code": {
-          "title": "Division Code",
+        "region_code": {
+          "title": "Region Code",
           "type": "string"
         }
       },
       "required": [
         "code",
         "name",
-        "division_code"
+        "region_code"
       ],
-      "title": "SubDivision",
+      "title": "SubRegion",
       "type": "object"
     },
     "Substation": {
@@ -197,8 +173,8 @@
           "title": "Aliases",
           "type": "array"
         },
-        "sub_division_code": {
-          "title": "Sub Division Code",
+        "sub_region_code": {
+          "title": "Sub Region Code",
           "type": "string"
         },
         "voltage_primary_kv": {
@@ -268,7 +244,7 @@
       "required": [
         "code",
         "name",
-        "sub_division_code"
+        "sub_region_code"
       ],
       "title": "Substation",
       "type": "object"
@@ -277,25 +253,18 @@
   "additionalProperties": false,
   "description": "A complete hierarchy snapshot, as stored in a .nahb file.",
   "properties": {
-    "circles": {
+    "regions": {
       "items": {
-        "$ref": "#/$defs/Circle"
+        "$ref": "#/$defs/Region"
       },
-      "title": "Circles",
+      "title": "Regions",
       "type": "array"
     },
-    "divisions": {
+    "sub_regions": {
       "items": {
-        "$ref": "#/$defs/Division"
+        "$ref": "#/$defs/SubRegion"
       },
-      "title": "Divisions",
-      "type": "array"
-    },
-    "sub_divisions": {
-      "items": {
-        "$ref": "#/$defs/SubDivision"
-      },
-      "title": "Sub Divisions",
+      "title": "Sub Regions",
       "type": "array"
     },
     "substations": {
@@ -316,5 +285,5 @@
   "title": "Hierarchy",
   "type": "object",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gridplan.local/schemas/1.2.0/hierarchy.schema.json"
+  "$id": "https://gridplan.local/schemas/1.3.0/hierarchy.schema.json"
 }

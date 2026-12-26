@@ -1,10 +1,15 @@
-"""Administrative and electrical hierarchy: circle > division > sub-division > substation > feeder."""
+"""Utility hierarchy with the levels of IEC CIM (61970-301): region > sub-region > substation > feeder.
+
+``Region`` is a GeographicalRegion and ``SubRegion`` a SubGeographicalRegion; CIM has no further region level.
+Files written before .nahb 1.3 used circle > division > sub-division: they are converted when read (circle ->
+region, division -> sub-region, sub-division folded into its division)."""
 
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from gridwright.domain.enums import DesignStatus, NetworkMode
 from gridwright.domain.geometry import LonLat
@@ -20,20 +25,16 @@ class _Entity(BaseModel):
     aliases: tuple[str, ...] = ()
 
 
-class Circle(_Entity):
+class Region(_Entity):
     pass
 
 
-class Division(_Entity):
-    circle_code: str
-
-
-class SubDivision(_Entity):
-    division_code: str
+class SubRegion(_Entity):
+    region_code: str
 
 
 class Substation(_Entity):
-    sub_division_code: str
+    sub_region_code: str
     voltage_primary_kv: float | None = None
     voltage_secondary_kv: float = 11.0
     location: LonLat | None = None
@@ -44,8 +45,34 @@ class Substation(_Entity):
 class Feeder(_Entity):
     substation_code: str
     voltage_kv: float = 11.0
+    power_transformer_id: str | None = Field(
+        default=None, description="Substation power transformer that feeds it (gridwright.domain.grid)"
+    )
     mode: NetworkMode = NetworkMode.GEO
     status: DesignStatus = DesignStatus.DRAFT
+
+
+def upgrade_legacy_hierarchy(data: Any) -> Any:
+    """Convert a circle/division/sub-division hierarchy (.nahb up to 1.2) to region/sub-region."""
+    if not isinstance(data, dict) or not ({"circles", "divisions", "sub_divisions"} & data.keys()):
+        return data
+    out = {k: v for k, v in data.items() if k not in ("circles", "divisions", "sub_divisions")}
+    out["regions"] = data.get("circles") or []
+    out["sub_regions"] = [
+        {("region_code" if k == "circle_code" else k): v for k, v in d.items()}
+        for d in data.get("divisions") or []
+    ]
+    parent = {s["code"]: s["division_code"] for s in data.get("sub_divisions") or []}
+    out["substations"] = [
+        {
+            ("sub_region_code" if k == "sub_division_code" else k): (
+                parent.get(v, v) if k == "sub_division_code" else v
+            )
+            for k, v in s.items()
+        }
+        for s in data.get("substations") or []
+    ]
+    return out
 
 
 class Hierarchy(BaseModel):
@@ -53,11 +80,15 @@ class Hierarchy(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    circles: list[Circle] = Field(default_factory=list)
-    divisions: list[Division] = Field(default_factory=list)
-    sub_divisions: list[SubDivision] = Field(default_factory=list)
+    regions: list[Region] = Field(default_factory=list)
+    sub_regions: list[SubRegion] = Field(default_factory=list)
     substations: list[Substation] = Field(default_factory=list)
     feeders: list[Feeder] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_legacy(cls, data: Any) -> Any:
+        return upgrade_legacy_hierarchy(data)
 
     def substation(self, code: str) -> Substation | None:
         return next((s for s in self.substations if s.code == code), None)
@@ -72,9 +103,8 @@ class Hierarchy(BaseModel):
         """Return duplicate-code and parent-reference errors (rule HIER-001)."""
         errors: list[str] = []
         levels: tuple[tuple[str, list[_Entity]], ...] = (
-            ("circle", list(self.circles)),
-            ("division", list(self.divisions)),
-            ("sub_division", list(self.sub_divisions)),
+            ("region", list(self.regions)),
+            ("sub_region", list(self.sub_regions)),
             ("substation", list(self.substations)),
             ("feeder", list(self.feeders)),
         )
@@ -82,24 +112,18 @@ class Hierarchy(BaseModel):
             counts = Counter(i.code for i in items)
             errors += [f"duplicate {level} code {code!r}" for code, n in sorted(counts.items()) if n > 1]
 
-        circles = {c.code for c in self.circles}
-        divisions = {d.code for d in self.divisions}
-        sub_divisions = {s.code for s in self.sub_divisions}
+        regions = {c.code for c in self.regions}
+        sub_regions = {d.code for d in self.sub_regions}
         substations = {s.code for s in self.substations}
         errors += [
-            f"division {d.code!r} references unknown circle {d.circle_code!r}"
-            for d in self.divisions
-            if d.circle_code not in circles
+            f"sub-region {d.code!r} references unknown region {d.region_code!r}"
+            for d in self.sub_regions
+            if d.region_code not in regions
         ]
         errors += [
-            f"sub-division {s.code!r} references unknown division {s.division_code!r}"
-            for s in self.sub_divisions
-            if s.division_code not in divisions
-        ]
-        errors += [
-            f"substation {s.code!r} references unknown sub-division {s.sub_division_code!r}"
+            f"substation {s.code!r} references unknown sub-region {s.sub_region_code!r}"
             for s in self.substations
-            if s.sub_division_code not in sub_divisions
+            if s.sub_region_code not in sub_regions
         ]
         errors += [
             f"feeder {f.code!r} references unknown substation {f.substation_code!r}"

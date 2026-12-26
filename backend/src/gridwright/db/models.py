@@ -91,30 +91,21 @@ class TimestampMixin:
 
 
 # --------------------------------------------------------------------------- hierarchy
-class CircleRow(TimestampMixin, Base):
-    __tablename__ = "circle"
+class RegionRow(TimestampMixin, Base):
+    __tablename__ = "region"
 
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     aliases: Mapped[list[str]] = mapped_column(default=list)
 
 
-class DivisionRow(TimestampMixin, Base):
-    __tablename__ = "division"
+class SubRegionRow(TimestampMixin, Base):
+    __tablename__ = "sub_region"
 
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     aliases: Mapped[list[str]] = mapped_column(default=list)
-    circle_code: Mapped[str] = mapped_column(ForeignKey("circle.code", onupdate="CASCADE"), index=True)
-
-
-class SubDivisionRow(TimestampMixin, Base):
-    __tablename__ = "sub_division"
-
-    code: Mapped[str] = mapped_column(String(64), primary_key=True)
-    name: Mapped[str] = mapped_column(String(200))
-    aliases: Mapped[list[str]] = mapped_column(default=list)
-    division_code: Mapped[str] = mapped_column(ForeignKey("division.code", onupdate="CASCADE"), index=True)
+    region_code: Mapped[str] = mapped_column(ForeignKey("region.code", onupdate="CASCADE"), index=True)
 
 
 class SubstationRow(TimestampMixin, Base):
@@ -123,8 +114,8 @@ class SubstationRow(TimestampMixin, Base):
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     aliases: Mapped[list[str]] = mapped_column(default=list)
-    sub_division_code: Mapped[str] = mapped_column(
-        ForeignKey("sub_division.code", onupdate="CASCADE"), index=True
+    sub_region_code: Mapped[str] = mapped_column(
+        ForeignKey("sub_region.code", onupdate="CASCADE"), index=True
     )
     voltage_primary_kv: Mapped[float | None] = mapped_column(Float)
     voltage_secondary_kv: Mapped[float] = mapped_column(Float, default=11.0)
@@ -183,6 +174,7 @@ class FeederRow(TimestampMixin, Base):
     head_node_id: Mapped[str | None] = mapped_column(Text)
     source: Mapped[dict[str, Any] | None] = mapped_column()
     version: Mapped[int] = mapped_column(Integer, default=1)
+    power_transformer_id: Mapped[str | None] = mapped_column(Text)
     map_crs: Mapped[str] = mapped_column(
         ForeignKey("coordinate_system.id"), server_default=text("'EPSG:4326'")
     )  # coordinate system of node.lon/lat and section.vertices
@@ -199,6 +191,7 @@ class NodeRow(Base):
     lon: Mapped[float | None] = mapped_column(Float)
     lat: Mapped[float | None] = mapped_column(Float)
     label: Mapped[str | None] = mapped_column(Text)
+    structure_id: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (Index("ix_node_id", "id"),)
 
@@ -280,10 +273,162 @@ class CustomerLoadRow(Base):
     power_factor_pct: Mapped[float] = mapped_column(Float)
     phase: Mapped[str] = mapped_column(String(4), primary_key=True)  # CYME keeps one row per phase
     load_year: Mapped[int | None] = mapped_column(Integer)
+    customers: Mapped[int | None] = mapped_column(Integer)
+    energy_kwh_year: Mapped[float | None] = mapped_column(Float)
 
     __table_args__ = (
         ForeignKeyConstraint(["feeder_code"], ["feeder.code"], ondelete="CASCADE", onupdate="CASCADE"),
     )
+
+
+# --------------------------------------------------------------------------- grid around the feeders
+class StructureRow(Base):
+    """Poles, towers and other supports (``gridwright.domain.grid.Structure``)."""
+
+    __tablename__ = "structure"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    lon: Mapped[float] = mapped_column(Float)
+    lat: Mapped[float] = mapped_column(Float)
+    ground_elevation_m: Mapped[float | None] = mapped_column(Float)
+    height_m: Mapped[float | None] = mapped_column(Float)
+    material: Mapped[str | None] = mapped_column(String(32))
+    shape: Mapped[str | None] = mapped_column(String(32))
+    strength_dan: Mapped[float | None] = mapped_column(Float)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+    __table_args__ = (Index("ix_structure_lon_lat", "lon", "lat"),)
+
+
+class PowerTransformerRow(Base):
+    __tablename__ = "power_transformer"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    substation_code: Mapped[str] = mapped_column(
+        ForeignKey("substation.code", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    name: Mapped[str | None] = mapped_column(Text)
+    equipment_id: Mapped[str | None] = mapped_column(Text)
+    lon: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Float)
+    primary_kv: Mapped[float] = mapped_column(Float)
+    secondary_kv: Mapped[float] = mapped_column(Float)
+    tertiary_kv: Mapped[float | None] = mapped_column(Float)
+    rated_mva: Mapped[float] = mapped_column(Float)
+    forced_mva: Mapped[list[Any]] = mapped_column(JSONDoc, default=list)
+    vector_group: Mapped[str | None] = mapped_column(String(16))
+    r_pct: Mapped[float | None] = mapped_column(Float)
+    x_pct: Mapped[float | None] = mapped_column(Float)
+    no_load_loss_kw: Mapped[float | None] = mapped_column(Float)
+    primary_bus: Mapped[str | None] = mapped_column(Text)
+    secondary_bus: Mapped[str | None] = mapped_column(Text)
+    primary_node: Mapped[str | None] = mapped_column(Text)
+    secondary_node: Mapped[str | None] = mapped_column(Text)
+    in_service: Mapped[bool] = mapped_column(Boolean, default=True)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class SubstationEquipmentRow(Base):
+    """Busbars, bays, switchgear and capacitor banks inside substations."""
+
+    __tablename__ = "substation_equipment"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    substation_code: Mapped[str] = mapped_column(
+        ForeignKey("substation.code", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str | None] = mapped_column(Text)
+    nominal_kv: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Float)
+    from_node: Mapped[str | None] = mapped_column(Text)
+    to_node: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(8), default="closed")
+    rated_current_a: Mapped[float | None] = mapped_column(Float)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class HvLineRow(Base):
+    __tablename__ = "hv_line"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    nominal_kv: Mapped[float] = mapped_column(Float)
+    substation_codes: Mapped[list[str]] = mapped_column(default=list)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class HvSegmentRow(Base):
+    __tablename__ = "hv_segment"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    line_id: Mapped[str] = mapped_column(
+        ForeignKey("hv_line.id", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    from_node: Mapped[str] = mapped_column(Text)
+    to_node: Mapped[str] = mapped_column(Text)
+    from_structure: Mapped[str | None] = mapped_column(Text)
+    to_structure: Mapped[str | None] = mapped_column(Text)
+    phase: Mapped[str] = mapped_column(String(4))
+    equipment_id: Mapped[str | None] = mapped_column(Text)
+    length_m: Mapped[float] = mapped_column(Float)
+    underground: Mapped[bool] = mapped_column(Boolean, default=False)
+    path: Mapped[list[Any]] = mapped_column(JSONDoc)  # every [lon, lat] point, both ends included
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class LvSegmentRow(Base):
+    __tablename__ = "lv_segment"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    feeder_code: Mapped[str] = mapped_column(
+        ForeignKey("feeder.code", ondelete="CASCADE", onupdate="CASCADE")
+    )
+    transformer_id: Mapped[str] = mapped_column(Text)
+    from_node: Mapped[str] = mapped_column(Text)
+    to_node: Mapped[str] = mapped_column(Text)
+    from_structure: Mapped[str | None] = mapped_column(Text)
+    to_structure: Mapped[str | None] = mapped_column(Text)
+    phase: Mapped[str] = mapped_column(String(4))
+    equipment_id: Mapped[str | None] = mapped_column(Text)
+    length_m: Mapped[float] = mapped_column(Float)
+    underground: Mapped[bool] = mapped_column(Boolean, default=False)
+    path: Mapped[list[Any]] = mapped_column(JSONDoc)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+    __table_args__ = (Index("ix_lv_segment_feeder_transformer", "feeder_code", "transformer_id"),)
+
+
+class LvLoadRow(Base):
+    """Load totals per LV node, phase set and customer class (never one customer)."""
+
+    __tablename__ = "lv_load"
+
+    feeder_code: Mapped[str] = mapped_column(
+        ForeignKey("feeder.code", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    transformer_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    node: Mapped[str] = mapped_column(Text, primary_key=True)
+    consumer_class: Mapped[str] = mapped_column(String(64), primary_key=True)
+    phase: Mapped[str] = mapped_column(String(4), primary_key=True)
+    customers: Mapped[int] = mapped_column(Integer, default=0)
+    energy_kwh_year: Mapped[float] = mapped_column(Float, default=0.0)
+    kva: Mapped[float] = mapped_column(Float, default=0.0)
+    generation_kw: Mapped[float] = mapped_column(Float, default=0.0)
+    structure_id: Mapped[str | None] = mapped_column(Text)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class LoadProfileRow(Base):
+    __tablename__ = "load_profile"
+
+    owner_kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # consumer_class | feeder
+    owner: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    values: Mapped[list[Any]] = mapped_column(JSONDoc)
+    attributes: Mapped[dict[str, Any]] = mapped_column(default=dict)
 
 
 # --------------------------------------------------------------------------- single-line diagram

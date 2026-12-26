@@ -162,10 +162,12 @@ def enrich_equipment(
     voltage_kv: float | None,
     *,
     assume: bool = False,
+    nominal_kv: float = 11.0,
 ) -> None:
     """(Re)compute the derived attributes of one equipment; read and user values are left alone.
 
     ``assume`` (auto-complete): suggest the closest library item even when it is far from the written rating.
+    ``nominal_kv``: the utility's feeder voltage, suggested for a source when the sheet names none.
     """
     sym = catalogue.get(eq.symbol)
     if sym is None:
@@ -220,10 +222,10 @@ def enrich_equipment(
         else:
             eq.attributes["equipment_id"] = _missing(f"the library has no {etype.value} equipment")
     if sym.platform == "source" and not _settled_or_read(eq, "kv"):
-        kv = voltage_kv or 11.0
+        kv = voltage_kv or nominal_kv
         eq.attributes["kv"] = Attribute(
             value=kv, unit="kV", status=AttrStatus.SUGGESTED, confidence=0.6,
-            reason="feeder voltage written on the sheet" if voltage_kv else "nominal 11 kV feeder",
+            reason="feeder voltage written on the sheet" if voltage_kv else f"nominal {nominal_kv:g} kV feeder",
         )  # fmt: skip
     for key in sym.required:
         if key == "equipment_id" or key in eq.attributes:
@@ -242,8 +244,12 @@ def _settled_or_read(eq: IrEquipment, key: str) -> bool:
 
 
 def enrich(
-    ir: SketchIR, library: EquipmentLibrary, catalogue: Catalogue, defaults: dict[str, str] | None = None
+    ir: SketchIR,
+    library: EquipmentLibrary,
+    catalogue: Catalogue,
+    defaults: dict[str, str] | None = None,
+    nominal_kv: float = 11.0,
 ) -> SketchIR:
     for eq in ir.equipment:
-        enrich_equipment(eq, library, catalogue, defaults or {}, ir.meta.voltage_kv)
+        enrich_equipment(eq, library, catalogue, defaults or {}, ir.meta.voltage_kv, nominal_kv=nominal_kv)
     return ir

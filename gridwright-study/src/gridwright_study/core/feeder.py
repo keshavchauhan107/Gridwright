@@ -97,6 +97,16 @@ class Feeder:
     assumptions: list[Assumption] = field(default_factory=list)
 
     # ------------------------------------------------------------------ helpers
+    @property
+    def lonlat(self) -> tuple[float, float] | None:
+        """Where the feeder is: its head node, or any node with a position."""
+        return self.node_lonlat.get(self.head) or next(iter(self.node_lonlat.values()), None)
+
+    @property
+    def frequency_hz(self) -> float:
+        """Nominal frequency of the source (50 Hz when the network does not say)."""
+        return float((self.raw.get("source") or {}).get("frequency_hz") or 50.0)
+
     def item(self, device: dict[str, Any]) -> dict[str, Any] | None:
         eid = device.get("equipment_id")
         if not eid:
@@ -226,15 +236,27 @@ def build_feeder(network: dict[str, Any], equipment: list[dict[str, Any]]) -> Fe
         adjacency.setdefault(info.to_node, []).append(info.id)
 
     # Orientation and reach: BFS over every section (open switches included, so ties can be closed in a
-    # scenario), and a second pass that marks what is energised with switches as they are.
+    # scenario), and a second pass that marks what is energised with switches as they are. Open sections wait until
+    # every closed path is used up: a normally-open point inside the feeder must not decide which way power flows.
     seen = {feeder.head}
     feeder.order = [feeder.head]
     feeder.node_phases[feeder.head] = ("A", "B", "C")
     feeder.node_kv_ln[feeder.head] = kvll / SQRT3
     queue = deque([feeder.head])
-    while queue:
-        node = queue.popleft()
-        for sid in adjacency.get(node, []):
+    waiting: deque[tuple[str, str]] = deque()  # (node, open section)
+    while queue or waiting:
+        if queue:
+            node = queue.popleft()
+            candidates = []
+            for sid in adjacency.get(node, []):
+                if any(_is_open(d) for d in feeder.sections[sid].devices):
+                    waiting.append((node, sid))
+                else:
+                    candidates.append(sid)
+        else:
+            node, sid = waiting.popleft()
+            candidates = [sid]
+        for sid in candidates:
             sec = feeder.sections[sid]
             if sec.upstream is not None:
                 continue

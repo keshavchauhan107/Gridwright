@@ -5,7 +5,7 @@ export type View = 'geo' | 'schematic';
 export type Severity = 'error' | 'warning' | 'info';
 
 export interface TreeNode {
-  level: 'circle' | 'division' | 'sub_division' | 'substation' | 'feeder';
+  level: 'region' | 'sub_region' | 'substation' | 'feeder';
   code: string;
   name: string;
   children: TreeNode[];
@@ -22,6 +22,8 @@ export interface Meta {
   database: boolean;
   llm: { enabled: boolean; planner: string; keys: number };
   typical_equipment: Record<string, string>;
+  /** Feeder voltage of the utility, learned from its networks. */
+  nominal_kv?: number;
   enums: Record<string, unknown>;
 }
 

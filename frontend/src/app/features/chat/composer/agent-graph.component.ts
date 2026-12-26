@@ -20,7 +20,7 @@ interface AgentNode {
 
 /** The specialists the supervisor can delegate to (backend `agents/prompts.py` SPECIALISTS). */
 const SPECIALISTS: { key: string; name: string; role: string }[] = [
-  { key: 'hierarchy', name: 'Hierarchy', role: 'Circles, divisions, substations' },
+  { key: 'hierarchy', name: 'Hierarchy', role: 'Regions, sub-regions, substations' },
   { key: 'designer', name: 'Designer', role: 'Routes, feeders, equipment' },
   { key: 'validator', name: 'Validator', role: 'Rules, load flow, fixes' },
   { key: 'analyst', name: 'Analyst', role: 'Summaries, standards, comparisons' },

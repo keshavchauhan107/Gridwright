@@ -19,12 +19,12 @@ follow-up chat message; map buttons and feeder links move the map without a turn
 | Trigger | Where | Calls |
 |---|---|---|
 | Any successful tool call | [tools.py:165](../../backend/src/gridwright/agents/tools.py#L165) (`execute`) | `ctx.ui.from_tool(name, result)` |
-| Rule planner greets or needs a feeder location | [rules_planner.py:201](../../backend/src/gridwright/agents/rules_planner.py#L201), [:282](../../backend/src/gridwright/agents/rules_planner.py#L282) | `ctx.ui.feeder_form()` |
+| Rule planner greets or needs a feeder location | [rules_planner.py:216](../../backend/src/gridwright/agents/rules_planner.py#L216), [:282](../../backend/src/gridwright/agents/rules_planner.py#L296) | `ctx.ui.feeder_form()` |
 | `/examples [topic]` | [command_info.py](../../backend/src/gridwright/agents/command_info.py) (`render`, topic `examples`) | `ctx.ui.examples(groups)`: one `Card` per topic, each question a `Button` that sends it; the text is one line (since 2026-12-17) |
 | LLM answer with a fenced block | [service.py:150](../../backend/src/gridwright/agents/service.py#L150) (`_llm_agent`) | `split_fenced(result.content)` |
 | End of turn | [service.py:177](../../backend/src/gridwright/agents/service.py#L177) (`_finalize`) | `ctx.ui.program()` → `ChatMessage.ui` |
 | Approved pending action | [service.py:328](../../backend/src/gridwright/agents/service.py#L328) (`decide`) | `ctx.ui.program()` |
-| Supervisor prompt built at import | [prompts.py:49](../../backend/src/gridwright/agents/prompts.py#L49) | `genui.system_prompt()` appended to `SUPERVISOR` |
+| Supervisor prompt built at import | [prompts.py:51](../../backend/src/gridwright/agents/prompts.py#L51) | `genui.system_prompt()` appended to `SUPERVISOR` |
 | Assistant message rendered | [assistant-message.component.ts:22](../../frontend/src/app/features/chat/thread/assistant-message.component.ts#L22) | `@defer` → `<app-genui-message>` → `<openui-renderer>` |
 | Click on a button / map button / table link | [chat.service.ts:137](../../frontend/src/app/core/chat.service.ts#L137) (`handleUiAction`) | `store.focusFeeder` or `send(message)` |
 | Developer changes component schemas | `npm run genui:prompt` ([genui-prompt.mts](../../frontend/scripts/genui-prompt.mts)) | writes `system_prompt.txt` and `spec.json` |
@@ -98,9 +98,9 @@ reference copy that no Python code loads.
 ### 4.3 The LLM learns the language
 
 `genui.system_prompt()` ([genui/\_\_init\_\_.py:37](../../backend/src/gridwright/agents/genui/__init__.py#L37), cached)
-returns the file text or `""` when missing. At import of [prompts.py](../../backend/src/gridwright/agents/prompts.py#L49),
+returns the file text or `""` when missing. At import of [prompts.py](../../backend/src/gridwright/agents/prompts.py#L51),
 if it is non-empty, `SUPERVISOR += GENUI + system_prompt()`. `GENUI`
-([prompts.py:40](../../backend/src/gridwright/agents/prompts.py#L40)) tells the supervisor that results of
+([prompts.py:42](../../backend/src/gridwright/agents/prompts.py#L42)) tells the supervisor that results of
 `create_feeder`, `validate_feeder`, `run_load_flow`, `list_feeders` and `feeder_summary` already appear as cards
 (so it should not repeat their numbers as lists) and to add an `openui-lang` block only for comparisons or charts
 across feeders, follow-up buttons, or a `FeederForm` when key feeder inputs are missing. Specialists do not get the
@@ -137,16 +137,16 @@ Builders and block keys:
 
 | Tool | Builder | Block key | Card content |
 |---|---|---|---|
-| `create_feeder` | [`_create_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L142) | `feeder:<code>` | Metrics (DTs, connected kVA, conductor km, route km if routed, validation tone), bill-of-quantities Table, up to 3 warning Callouts, Actions: Show on map (with mode), Validate (primary when failing), Load flow |
-| `validate_feeder` | [`_validate_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L223) | `feeder:<code>` | Metrics (errors, warnings, notes), Findings (top 12, `more`), Actions: Apply automatic fixes (only if fixable) → "Fix CODE", Show on map, Load flow |
-| `feeder_summary` | [`_feeder_summary`](../../backend/src/gridwright/agents/genui/__init__.py#L309) | `feeder:<code>` | Metrics (DTs, kVA, km, open points), device count Table, Actions: Map (geo feeders only), Single-line, Validate, Load flow |
-| `run_load_flow` | [`_run_load_flow`](../../backend/src/gridwright/agents/genui/__init__.py#L258) | `loadflow:<code>` | Metrics (lowest pu, max drop % red above 5, max A, losses kW, load kW), BarChart vs 5 % limit, "did not converge" Callout, Actions |
-| `list_feeders` | [`_list_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L286) | `list_feeders` | Table of up to 15 feeders with `feederColumn = 0` (codes are map links), BarChart of connected load for the top 8 when more than one |
-| `hierarchy_overview` | [`_hierarchy_overview`](../../backend/src/gridwright/agents/genui/__init__.py#L337) | `hierarchy_overview` | Metrics (divisions, substations, feeders), top 10 substations by feeders |
-| `similar_feeders` | [`_similar_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L358) | `similar` | Feeder/design Table with map links |
-| `search_equipment` | [`_search_equipment`](../../backend/src/gridwright/agents/genui/__init__.py#L365) | `equipment` | Equipment Table (kV, phases, A, kVA) |
-| `recommend_equipment` | [`_recommend_equipment`](../../backend/src/gridwright/agents/genui/__init__.py#L375) | `recommend` | Equipment / Why Table |
-| `import_sld_sketch` | [`_import_sld_sketch`](../../backend/src/gridwright/agents/genui/__init__.py#L184) | `sketch:<id>` | Metrics (symbols, connections, to resolve, to check), non-info Findings, Callout pointing to the review panel |
+| `create_feeder` | [`_create_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L185) | `feeder:<code>` | Metrics (DTs, connected kVA, conductor km, route km if routed, validation tone), bill-of-quantities Table, up to 3 warning Callouts, Actions: Show on map (with mode), Validate (primary when failing), Load flow |
+| `validate_feeder` | [`_validate_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L266) | `feeder:<code>` | Metrics (errors, warnings, notes), Findings (top 12, `more`), Actions: Apply automatic fixes (only if fixable) → "Fix CODE", Show on map, Load flow |
+| `feeder_summary` | [`_feeder_summary`](../../backend/src/gridwright/agents/genui/__init__.py#L1053) | `feeder:<code>` | Metrics (DTs, kVA, km, open points), device count Table, Actions: Map (geo feeders only), Single-line, Validate, Load flow |
+| `run_load_flow` | [`_run_load_flow`](../../backend/src/gridwright/agents/genui/__init__.py#L301) | `loadflow:<code>` | Metrics (lowest pu, max drop % red above 5, max A, losses kW, load kW), BarChart vs 5 % limit, "did not converge" Callout, Actions |
+| `list_feeders` | [`_list_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L1030) | `list_feeders` | Table of up to 15 feeders with `feederColumn = 0` (codes are map links), BarChart of connected load for the top 8 when more than one |
+| `hierarchy_overview` | [`_hierarchy_overview`](../../backend/src/gridwright/agents/genui/__init__.py#L1081) | `hierarchy_overview` | Metrics (sub-regions, substations, feeders), top 10 substations by feeders |
+| `similar_feeders` | [`_similar_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L1102) | `similar` | Feeder/design Table with map links |
+| `search_equipment` | [`_search_equipment`](../../backend/src/gridwright/agents/genui/__init__.py#L1109) | `equipment` | Equipment Table (kV, phases, A, kVA) |
+| `recommend_equipment` | [`_recommend_equipment`](../../backend/src/gridwright/agents/genui/__init__.py#L1119) | `recommend` | Equipment / Why Table |
+| `import_sld_sketch` | [`_import_sld_sketch`](../../backend/src/gridwright/agents/genui/__init__.py#L227) | `sketch:<id>` | Metrics (symbols, connections, to resolve, to check), non-info Findings, Callout pointing to the review panel |
 | rule planner | `feeder_form()` | `feeder_form` | `FeederForm()` |
 
 Because `create_feeder`, `validate_feeder` and `feeder_summary` share the key `feeder:<code>`, "create then
@@ -241,7 +241,7 @@ Assistant message as sent in the SSE `message` event and stored in the thread:
 ```
 
 Types: `ChatMessage.ui: list[str]` ([threads.py:36](../../backend/src/gridwright/agents/threads.py#L36)); TS
-`ChatMessage.ui?: string[]` ([models.ts:86](../../frontend/src/app/core/models.ts#L86)); `ActionEvent` from
+`ChatMessage.ui?: string[]` ([models.ts:88](../../frontend/src/app/core/models.ts#L88)); `ActionEvent` from
 `@openuidev/angular-lang`; component props in [schema.ts](../../frontend/src/app/features/genui/schema.ts) and the
 signatures in [system_prompt.txt](../../backend/src/gridwright/agents/genui/system_prompt.txt).
 
@@ -324,3 +324,4 @@ Update this doc, its change history, the README change log, [docs/agents.md](../
 | 2026-10-14 | Chat rebuilt on OpenUI's AgentInterface structure; `AssistantMessageComponent` hosts the renderer (ADR 0008) | frontend/src/app/features/chat |
 | 2026-10-15 | Hand-drawn SLD card (`_import_sld_sketch`) (ADR 0010) | agents/genui/\_\_init\_\_.py |
 | 2026-10-19 | Flow documented | — |
+| 2026-12-26 | Hierarchy card counts sub-regions; the study card shows the loading of the substation transformer | agents/genui/\_\_init\_\_.py |

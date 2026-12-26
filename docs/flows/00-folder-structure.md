@@ -54,6 +54,15 @@ gridwright/                      repository root (ADR 0004)
 │   ├── docs/ · prompts/         architecture, contracts (JSON Schemas), studies, mapping, ADRs; engineer/narrator/UI prompts
 │   ├── schema/ · defaults/      vendored network/equipment schemas (drift-tested); assumptions.yaml
 │   └── tests/ · tools/          39 tests + fixture feeder; export_platform_feeders.py, ui_walkthrough.py
+├── gridwright-etl/                    command that reads, checks and loads a utility's network data (own uv env, package
+│                                `gridwright_etl`, CLI `gridwright-etl`; ADR 0018). Uses backend/ as a library; the app never
+│                                imports it [18]
+│   ├── src/gridwright_etl/      cli (sources, inspect, run), pipeline, model (SourceAdapter, Extract), check (consistency,
+│   │                            coverage, rule book), load (.nahb, database), gis (VectorSource, TableSource), elevation,
+│   │                            naming, selection, settings
+│   ├── src/gridwright_etl/sources/   list of adapters; cyme.py, cim.py, nahb.py; bdgd/: importer (616), network (812: trace
+│   │                            a feeder, split false loops), grid (435), equipment, fuses, loads, codes
+│   └── docs/ · tests/ · tools/  bdgd.md, adding-a-source.md; made-up test network; backend_fixture.py
 ├── gridwright-voice/                  standalone project (own uv env ~/.venvs/gridwright-voice, package `gridwright_voice`, CLI `gridwright_voice`,
 │                                port 8096): speech to text for voice control (Silero VAD + faster-whisper); no language
 │                                model and no dependency on backend/ (ADR 0014, docs/voice-control.md) [28]
@@ -129,7 +138,7 @@ backend/src/gridwright/
 │                                seed → profile → CIM reference → extensions), middleware, routers, SPA mount     [01] [02]
 ├── config.py (195)              Settings (pydantic-settings, every field = GRIDWRIGHT_<NAME>), key-file merging,
 │                                get_settings() (cached)                                                           [01]
-├── cli.py (454)                 Typer CLI `gridwright`: serve, import-cyme, import-cim, rulebook list/export/sync,
+├── cli.py (611)                 Typer CLI `gridwright`: serve, import-cyme, import-cim, rulebook list/export/sync,
 │                                profile, db upgrade/status/import-files, schemas, inspect, mcp, sketch read/eval   [20]
 ├── mcp_server.py (66)           build_mcp_server(): exposes the agent tools over MCP (stdio or streamable HTTP);
 │                                approval-gated tools (deletions) are not exposed                                   [20]
@@ -142,9 +151,11 @@ backend/src/gridwright/
 ├── domain/                      pure model, no I/O (Pydantic models + algorithms)
 │   ├── enums.py (193)           DeviceType, Phase, DeviceLocation, SwitchState, EquipmentType, NetworkMode,
 │   │                            DesignStatus, HierarchyLevel; values mirror CYME 9.0 codes (.cyme_code)       [06] [18]
-│   ├── hierarchy.py (109)       Circle > Division > SubDivision > Substation > Feeder entities, Hierarchy container  [04]
-│   ├── network.py (170)         FeederNetwork: Node, Section, Device, CustomerLoad, Source, SourceImpedance
+│   ├── hierarchy.py (133)       Region > SubRegion > Substation > Feeder entities, Hierarchy container  [04]
+│   ├── network.py (201)         FeederNetwork: Node, Section, Device, CustomerLoad, Source, SourceImpedance
 │   │                            (CYME section/device structure, ADR 0001)                                       [06]
+│   ├── grid.py (280)            GridModel around the feeders: Structure, PowerTransformer, SubstationEquipment, HvLine,
+│   │                            HvSegment, LvSegment, LvLoad, LoadProfile (ADR 0017)                             [18] [19]
 │   ├── equipment.py (88)        Equipment (typed key ratings + params + raw), EquipmentLibrary                     [07]
 │   ├── geometry.py (25)         haversine_m(), polyline_length_m() on WGS84 lon/lat                                 [08] [09]
 │   ├── graph.py (175)           NetworkGraph: energised radial tree from the head (open switches cut edges),
@@ -190,9 +201,10 @@ backend/src/gridwright/
 │                                apply_patch(), RulePatch, RuleChange, ValidationRun                               [11]
 │
 ├── cim/                         IEC CIM (IEC 61970 / 61968) ontology and export
-│   ├── ontology.py (611)        CimClass, Association, cim_classes(), is_a(): the CIM subset for 11 kV networks    [19] [17]
+│   ├── ontology.py (712)        CimClass, Association, cim_classes(), is_a(): the CIM subset for distribution networks [19] [17]
 │   ├── mapping.py (435)         feeder_to_cim(): CimModel of a feeder (nodes, terminals, AssetInfo, Location, …), mrid() [19]
-│   └── export_rdf.py (225)      feeder_to_rdf(): CIM RDF/XML (CIMXML), check_export()                                  [19]
+│   ├── grid.py (367)            grid_to_cim(): substations, HV and LV network, poles and loads as CIM objects         [19]
+│   └── export_rdf.py (233)      feeder_to_rdf(): CIM RDF/XML (CIMXML), check_export()                                  [19]
 │
 ├── formats/nahb/                the native `.nahb` file (ADR 0002, ADR 0013, docs/nahb-format.md)
 │   ├── __init__.py (57)         public API re-exports, json_schemas() (docs/nahb-schema/*.schema.json)                  [19]
@@ -207,8 +219,8 @@ backend/src/gridwright/
 │   │   ├── source.py (100)      TableSource port, InMemorySource, AccessOdbcSource (Access ODBC driver)               [18]
 │   │   ├── equipment.py (291)   EQP.mdb → EquipmentLibrary (equipment_from_row, import_equipment)                      [18] [07]
 │   │   ├── network.py (565)     NET.mdb → hierarchy + FeederNetwork (CymeNetworkImporter)                              [18]
-│   │   ├── naming.py (63)       feeder-id parsing, substation canonical names, voltage parsing                         [18] [04]
-│   │   └── report.py (56)       ImportReport, ImportIssue, IssueSeverity: explainable data-quality findings           [18]
+│   │   └── naming.py (63)       feeder-id parsing, substation canonical names, voltage parsing                         [18] [04]
+│   ├── report.py (56)           ImportReport, ImportIssue, IssueSeverity: explainable data-quality findings           [18]
 │   └── cim/                     IEC CIM terminal export (training data/CIM)
 │       ├── __init__.py (16)     import_cim()                                                                          [18]
 │       ├── source.py (137)      read_terminals(): CSV rows → TerminalRow, GeoFeature                                   [18]
@@ -319,15 +331,17 @@ backend/src/gridwright/
 │   └── postgres_sketches.py (144)     PostgresSketchStore: sketch_job, sketch_file, sketch_revision, sketch_correction [21]
 │
 ├── db/                          SQLAlchemy and Alembic
-│   ├── models.py (568)          ORM rows for every table (CircleRow … SketchCorrectionRow) in placeholder schema
+│   ├── models.py (818)          ORM rows for every table (RegionRow … SketchCorrectionRow) in placeholder schema
 │   │                            `gridplan`, translated to GRIDWRIGHT_DATABASE_SCHEMA; no PostGIS/pgvector needed        [03]
-│   ├── repository.py (558)      domain ↔ rows: bulk upserts, load_network(), network_fingerprint(), load_overview()  [03] [05]
+│   ├── repository.py (643)      domain ↔ rows: bulk upserts, load_network(), network_fingerprint(), load_overview()  [03] [05]
+│   ├── grid_repository.py (156) grid tables: save_grid(), load_grid() by substation or feeder, load_all()            [03]
 │   ├── session.py (89)          create_engine(), session_factory(), transaction(), ping(), upgrade_schema(), migrate() [03]
 │   └── migrations/
 │       ├── env.py (85)          Alembic environment (app-driven or CLI)                                              [03]
 │       ├── script.py.mako       revision template
 │       └── versions/            0001_initial · 0002_chat_attachments · 0003_rulebook_validation_llm ·
-│                                0004_sketch_import · 0005_network_read_indexes · 0006_sld_diagram                 [03] [24]
+│                                0004_sketch_import · 0005_network_read_indexes · 0006_sld_diagram ·
+│                                0007_sld_document · 0008_cim_hierarchy_grid                                    [03] [24]
 │
 └── api/                         HTTP layer (thin): parse, call a service, shape the response
     ├── deps.py (27)             get_services(), get_settings_dep(): FastAPI dependencies                               [02]
@@ -337,6 +351,7 @@ backend/src/gridwright/
     └── v1/
         ├── system.py (90)       /health, /ready (no prefix), /api/v1/meta                                                  [02] [01]
         ├── hierarchy.py (57)    /hierarchy: get, tree, search, create, update, delete                                 [04]
+        ├── grid.py (61)         /grid: records of a substation or feeder, overview for the map, cim.xml               [05] [19]
         ├── feeders.py (229)     /feeders: create, preview, overview/geojson, geojson, network, device detail,
         │                        commands, undo, history, validate, fix, layout, loadflow, boq, cim, cim.xml, delete
         │                                                                                    [05] [06] [08] [10] [11] [19]
@@ -647,6 +662,8 @@ docs/
 | [0012](../adr/0012-sld-editor-document-and-equipment-properties.md) | The SLD is the editor's `DiagramFile` with refs; edits map to network commands; properties from the equipment library. |
 | [0013](../adr/0013-sealed-nahb-files.md) | `.nahb` files are sealed with AES-256-GCM under a server key; plain ZIPs are refused. |
 | [0014](../adr/0014-voice-control-gridwright-voice.md) | Voice control: a separate speech service (Gridwright Voice) and a deterministic command catalogue in the main app; a structured screen context; mutations through the chat turn. |
+| [0017](../adr/0017-cim-grid-model-and-bdgd-import.md) | The hierarchy follows IEC CIM; the grid around the feeders is one model with its own tables. |
+| [0018](../adr/0018-gridwright-etl.md) | Imports are a package of their own with one pipeline; the platform is its library. |
 
 ---
 
@@ -667,7 +684,7 @@ docs/
 | New prompt text | `agents/prompts.py` | keep it short; facts come from tools |
 | New generative-UI component | `frontend/src/app/features/genui/schema.ts` + `library.ts` | `npm run genui:prompt` to regenerate the backend prompt/spec; `UiBuilder` in `agents/genui/__init__.py` |
 | New LLM provider or model role | `llm/gateway.py` | settings in `config.py`, `.env.example` |
-| New import source | a sub-package of `importers/` | CLI command in `cli.py`; bootstrap in `services/bootstrap.py` if it seeds the workspace |
+| New import source | an adapter in `gridwright-etl/src/gridwright_etl/sources/` | add it to `ADAPTERS`, a page in `gridwright-etl/docs/` ([how](../../gridwright-etl/docs/adding-a-source.md)); only a source that seeds the workspace at the first start belongs in `importers/` |
 | New sketch symbol | `sketch/symbols.yaml` | `sketch/interpret.py` mapping, `test_symbol_catalogue_is_consistent` |
 | New spoken (voice) command | `voice/catalogue.yaml` (patterns, slots, examples, actions / chat / control) | its examples become tests automatically; a new UI action also goes in `voice/actions.py`, `core/models.ts` `UiAction` and `WorkspaceStore.applyActions` ([28](28-voice-control.md)) |
 | New setting | `config.py` (`Settings`, read as `GRIDWRIGHT_<NAME>`) | `.env.example`, the flow doc's Configuration table |
@@ -703,7 +720,7 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | [15](15-llm-gateway.md) | LLM gateway | `llm/gateway.py`, `llm/partial_json.py`, `store/postgres_rules.py` (`PostgresLlmCallLog`) | — | `unit/test_llm_geo.py`, `unit/test_live_progress.py` |
 | [16](16-generative-ui-openui.md) | Generative UI (OpenUI) | `agents/genui/__init__.py`, `agents/genui/spec.json`, `agents/genui/system_prompt.txt` | `features/genui/*`, `thread/assistant-message.component.ts`, `scripts/genui-*.mts` | `unit/test_genui.py` |
 | [17](17-knowledge-graph-rag-and-memory.md) | Knowledge graph, RAG and memory | `knowledge/*`, `api/v1/geo.py` (`knowledge_router`) | — | `unit/test_agents.py` (`TestKnowledge`), `unit/test_profile.py`, `unit/test_cim.py`, `integration/test_postgres.py` |
-| [18](18-import-cyme-and-cim.md) | Import CYME and CIM | `importers/cyme/*`, `importers/cim/*`, `geo/crs.py`, `services/bootstrap.py`, `services/import_service.py` | — | `unit/test_cyme_import.py`, `unit/test_cim_import.py`, `unit/test_crs_and_naming.py`, `integration/test_real_mdb.py`, `integration/test_real_cim.py` |
+| [18](18-import-cyme-and-cim.md) | Import CYME, CIM and BDGD | `importers/cyme/*`, `importers/cim/*`, `gridwright-etl/`, `geo/crs.py`, `services/bootstrap.py`, `services/import_service.py` | — | `unit/test_cyme_import.py`, `unit/test_cim_import.py`, `gridwright-etl/tests/`, `integration/test_import_database.py`, `unit/test_crs_and_naming.py`, `integration/test_real_mdb.py`, `integration/test_real_cim.py` |
 | [19](19-nahb-files-and-cim-export.md) | .nahb files and CIM export | `formats/nahb/*`, `cim/*`, `api/v1/files.py`, `api/v1/feeders.py` (cim, cim.xml) | `WorkspaceStore.applyActions()` (`download`) | `unit/test_nahb_format.py`, `unit/test_cim.py`, `unit/test_api.py` |
 | [20](20-cli-and-mcp-server.md) | CLI and MCP server | `cli.py`, `mcp_server.py` | — | `unit/test_agents.py` (`test_mcp_server`) |
 | [21](21-sld-sketch-import.md) | Hand-drawn SLD import | `sketch/*`, `api/v1/sketches.py`, `store/postgres_sketches.py`, `agents/tools.py` (`import_sld_sketch`) | `features/sketch/*` | `unit/test_sketch.py`, `unit/test_sketch_api.py`, `unit/test_live_progress.py`, `e2e/test_ui.py` |
@@ -731,3 +748,4 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-10-11 | Repository layout decided (backend/, frontend/, docs/ at the root) | ADR 0004 |
 | 2026-10-19 | Folder structure documented | — |
 | 2026-12-13 | `backend/src/gridwright/domain/der.py` (DER attribute convention and checks); gridwright-study `core/economics.py`, `core/multifeeder.py`, `core/tcc.py`, `core/yearly.py`, `studies/{protection_coordination,arc_flash,motor_starting,yearly_energy,microgrid_island}/` |
+| 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |

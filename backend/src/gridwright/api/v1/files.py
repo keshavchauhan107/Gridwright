@@ -10,6 +10,7 @@ from fastapi.responses import Response
 
 from gridwright.api.deps import ServicesDep
 from gridwright.core.errors import FileFormatError, NotFoundError
+from gridwright.domain.grid import GridModel, merge_grids
 from gridwright.formats.nahb import (
     MEDIA_TYPE,
     NahbDocument,
@@ -66,6 +67,7 @@ async def import_nahb(
         await services.store.save_entity(entity)
     for net in doc.networks:
         await services.store.save_network(net)
+    await services.store.save_grid(doc.grid)
     imported = {net.feeder_code for net in doc.networks}
     diagrams = [d for d in doc.diagrams if d.feeder_code in imported]
     for diagram in diagrams:
@@ -78,40 +80,51 @@ async def import_nahb(
     }
 
 
+async def _grid_of(services: ServicesDep, stations: set[str], feeders: list[str]) -> GridModel:
+    """The grid records that belong to the exported substations and feeders."""
+    parts = [await services.store.grid(substation=code) for code in sorted(stations)]
+    parts += [await services.store.grid(feeder=code) for code in feeders]
+    return merge_grids(parts)
+
+
 @router.get("/nahb/export")
 async def export_nahb(
     services: ServicesDep,
     feeders: Annotated[str | None, Query(description="Comma-separated codes; all when empty")] = None,
     substation: str | None = None,
 ) -> Response:
+    """The chosen feeders with their substations as a .nahb file; the whole workspace when nothing is chosen."""
     h = await services.hierarchy.get()
     codes = [c.strip() for c in feeders.split(",")] if feeders else [f.code for f in h.feeders]
     if substation:
         codes = [f.code for f in h.feeders if f.substation_code == substation and f.code in codes]
     if not codes:
         raise NotFoundError("No feeders selected")
-    selected = set(codes)
-    stations = {f.substation_code for f in h.feeders if f.code in selected}
-    subdivs = {s.sub_division_code for s in h.substations if s.code in stations}
-    divisions = {s.division_code for s in h.sub_divisions if s.code in subdivs}
-    circles = {d.circle_code for d in h.divisions if d.code in divisions}
-    sub_h = h.model_copy(
-        update={
-            "circles": [c for c in h.circles if c.code in circles],
-            "divisions": [d for d in h.divisions if d.code in divisions],
-            "sub_divisions": [s for s in h.sub_divisions if s.code in subdivs],
-            "substations": [s for s in h.substations if s.code in stations],
-            "feeders": [f for f in h.feeders if f.code in selected],
-        }
-    )
+    if feeders or substation:
+        selected = set(codes)
+        stations = {f.substation_code for f in h.feeders if f.code in selected}
+        sub_regions = {s.sub_region_code for s in h.substations if s.code in stations}
+        regions = {d.region_code for d in h.sub_regions if d.code in sub_regions}
+        h = h.model_copy(
+            update={
+                "regions": [c for c in h.regions if c.code in regions],
+                "sub_regions": [d for d in h.sub_regions if d.code in sub_regions],
+                "substations": [s for s in h.substations if s.code in stations],
+                "feeders": [f for f in h.feeders if f.code in selected],
+            }
+        )
+        grid = await _grid_of(services, stations, codes)
+    else:  # a complete copy, also of substations without feeders
+        grid = await services.store.full_grid()
     networks = [await services.networks.get(c) for c in codes]
     stored = [await services.store.get_diagram(c) for c in codes]  # as stored; feeders never viewed have none
     doc = NahbDocument(
         title=f"Gridwright export ({len(codes)} feeders)",
-        hierarchy=sub_h,
+        hierarchy=h,
         networks=networks,
         diagrams=[d for d in stored if d is not None],
         equipment=await services.store.library(),
+        grid=grid,
     )
     name = (substation or (codes[0] if len(codes) == 1 else "network")).replace("/", "_")
     return Response(

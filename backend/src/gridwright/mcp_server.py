@@ -20,7 +20,7 @@ from gridwright.knowledge.service import KnowledgeService
 from gridwright.services.container import Services, build_services
 
 INSTRUCTIONS = (
-    "Gridwright plans 11 kV distribution networks. Use hierarchy_search to find substations and feeders, "
+    "Gridwright plans medium-voltage distribution networks. Use hierarchy_search to find substations and feeders, "
     "create_feeder to design feeders (geo or schematic), validate_feeder and auto_fix to check them, "
     "run_load_flow for voltage drop and loading. Call load_skill for step-by-step guidance."
 )

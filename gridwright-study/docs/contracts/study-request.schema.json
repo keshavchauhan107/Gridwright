@@ -190,6 +190,14 @@
             },
             "as_element": {
               "type": "boolean"
+            },
+            "tap_changer": {
+              "type": "boolean",
+              "description": "On-load tap changer holds the bus at its operating voltage (default true; not with as_element)"
+            },
+            "tap_range_pct": {
+              "type": "number",
+              "description": "Range of the tap changer around the nominal ratio, +/- % (default 10)"
             }
           }
         }

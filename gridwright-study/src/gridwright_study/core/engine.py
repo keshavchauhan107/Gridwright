@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import opendssdirect as dss
 
+from gridwright_study.config import load_defaults
 from gridwright_study.core.export import Export
 from gridwright_study.errors import EngineError
 
@@ -32,6 +33,7 @@ class Snapshot:
     losses_kvar: float = 0.0
     source_kw: float = 0.0
     source_kvar: float = 0.0
+    substation_loading_pct: float | None = None  # the substation transformer inside the source, if its kVA is known
     load_kw: float = 0.0
     load_kvar: float = 0.0
     der_kw: float = 0.0
@@ -69,10 +71,18 @@ class Snapshot:
             out.update(
                 max_transformer_loading_pct=round(self.transformer_loading_pct[t], 2), max_transformer_loading_device=t
             )
+        if self.substation_loading_pct is not None:
+            out["substation_transformer_loading_pct"] = round(self.substation_loading_pct, 2)
         if self.node_unbalance_pct:
             u = max(self.node_unbalance_pct, key=self.node_unbalance_pct.__getitem__)
             out.update(max_unbalance_pct=round(self.node_unbalance_pct[u], 3), max_unbalance_node=u)
         return out
+
+
+#: Below this load level a solve is a light-load check.
+LIGHT_LOAD = 0.5
+#: How close a tap changer brings the bus to its set point (pu).
+TAP_BAND = 0.0005
 
 
 class Engine:
@@ -86,6 +96,19 @@ class Engine:
         self.load_profiles: dict[str, list[float]] = {}
         self._profile_base: dict[str, tuple[float, float]] = {}
         self.named_profiles: dict[str, list[float]] = {}
+        # stored PV whose data gives the sun at the moment of the loads (``attributes.snapshot_irradiance``)
+        self.sunlit: dict[str, float] = dict(export.sunlit)
+        # substation transformer inside the source: the source voltage that holds the bus, by (load level, hour)
+        self.tap_changer = replace(export.tap_changer) if export.tap_changer else None
+        self._emf: dict[tuple[float, int | None], float] = {}
+
+    def _apply_sun(self, load_mult: float, hour: int | None) -> None:
+        """The sun that belongs to a load level: the hour's in a daily run, full sun for a light-load check (the
+        worst case for voltage rise), else the one in the data (a feeder that peaks in the evening has none)."""
+        daily = load_defaults()["pv"]["irradiance_daily"]
+        for name, snapshot in self.sunlit.items():
+            sun = daily[hour % 24] if hour is not None else 1.0 if load_mult < LIGHT_LOAD else snapshot
+            dss.Text.Command(f"Edit PVSystem.{name} irradiance={sun:.6g}")
 
     def _apply_profiles(self, load_mult: float, hour: int | None) -> None:
         for name, values in self.load_profiles.items():
@@ -169,11 +192,18 @@ class Engine:
             self._restore_controls()
         if self.load_profiles:
             self._apply_profiles(load_mult, hour)
+        if self.sunlit:
+            self._apply_sun(load_mult, hour)
+        level = (round(load_mult, 6), hour)
+        if self.tap_changer:
+            self._set_emf(self._emf.get(level, self.tap_changer.pu))
         self.command(f"Set mode={mode}")
         self.command(f"Set loadmult={load_mult:g}")
         self.command("Set controlmode=static")
         try:
             dss.Solution.Solve()
+            if self.tap_changer:
+                self._emf.setdefault(level, self.hold_bus())
         except Exception as exc:
             return (
                 Snapshot(converged=False, iterations=0, dead_nodes=[])
@@ -181,6 +211,49 @@ class Engine:
                 else self._raise(exc)
             )
         return self.read()
+
+    # ------------------------------------------------------------------ source voltage
+    @property
+    def source_pu(self) -> float:
+        """The voltage set point: of the bus a tap changer holds, else of the source itself."""
+        if self.tap_changer:
+            return self.tap_changer.pu
+        dss.Vsources.Name("source")
+        return dss.Vsources.PU()
+
+    @source_pu.setter
+    def source_pu(self, pu: float) -> None:
+        if self.tap_changer:
+            self.tap_changer.pu = pu
+            self._emf.clear()
+        self._set_emf(pu)
+
+    def _set_emf(self, pu: float) -> None:
+        self.command(f"Edit Vsource.source pu={pu:.7g}")
+
+    def hold_bus(self) -> float:
+        """After a solve: move the source voltage, as a tap changer would, until the bus is at its set point or the
+        tap changer at the end of its range, and solve again. Returns the source voltage (pu). A direct
+        ``dss.Solution.Solve`` (a motor start, a fault) leaves it alone: taps move in tens of seconds."""
+        tap = self.tap_changer
+        dss.Vsources.Name("source")
+        emf = dss.Vsources.PU()
+        if tap is None:
+            return emf
+        low, high = 1 - tap.range_pct / 100, 1 + tap.range_pct / 100
+        for _ in range(6):
+            dss.Circuit.SetActiveBus(tap.bus)
+            volts = dss.Bus.SeqVoltages()
+            bus_pu = volts[1] / 1000 / tap.kv_ln if len(volts) >= 3 else 0.0
+            if bus_pu < 0.05 or abs(tap.pu - bus_pu) <= TAP_BAND:  # not supplied, or there
+                break
+            new = min(high, max(low, emf + tap.pu - bus_pu))
+            if abs(new - emf) < 1e-6:
+                break
+            emf = new
+            self._set_emf(emf)
+            dss.Solution.Solve()
+        return emf
 
     @staticmethod
     def _raise(exc: Exception) -> Snapshot:
@@ -256,6 +329,13 @@ class Engine:
         snap.losses_kw, snap.losses_kvar = losses[0] / 1000, losses[1] / 1000
         total = dss.Circuit.TotalPower()
         snap.source_kw, snap.source_kvar = -total[0], -total[1]
+        if self.tap_changer and self.tap_changer.kva:
+            dss.Circuit.SetActiveElement("Vsource.source")
+            pw = dss.CktElement.Powers()
+            nc = dss.CktElement.NumConductors()
+            snap.substation_loading_pct = (
+                math.hypot(sum(pw[0 : 2 * nc : 2]), sum(pw[1 : 2 * nc : 2])) / self.tap_changer.kva * 100
+            )
         i = dss.Loads.First()
         while i > 0:
             pw = dss.CktElement.Powers()  # one terminal: every conductor's P, Q

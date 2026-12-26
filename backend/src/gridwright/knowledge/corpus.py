@@ -181,23 +181,42 @@ def practice_chunks(profile: dict[str, Any]) -> list[Chunk]:
                 refs=["etype:fuse", "etype:transformer"],
             )
         )
-    chunks.append(
-        Chunk(
-            id="practice:construction",
-            kind="practice",
-            title="How an 11 kV feeder is built",
-            text=(
-                "An 11 kV feeder starts at the grid substation 11 kV bus with a feeder breaker (11KV_3P_1250A), "
-                "runs an underground trunk (11KV_3P_300_AL_XLPE) through ring main units (RMU) with ring-in and "
-                "ring-out switches, and ends at a normally-open tie switch to a neighbouring feeder. HVDS practice: "
-                "single-phase taps (6.35KV_1P_1C X 95 SQ.MM) on phases A, B, C in rotation, each with a 10 A fuse "
-                "at the from-end and a 1P 25 kVA 6.35/0.24 kV transformer at the to-end feeding mixed loads. "
-                "Three-phase DTs (100-1600 kVA) are teed from RMUs through a breaker or fuse and a lateral cable."
-            ),
-            refs=["etype:breaker", "etype:cable", "etype:switch", "etype:fuse", "etype:transformer"],
+    if practice := profile.get("practice"):
+        chunks.append(
+            Chunk(
+                id="practice:construction",
+                kind="practice",
+                title="How a feeder is built",
+                text=_construction_text(practice, typical),
+                refs=["etype:breaker", "etype:cable", "etype:switch", "etype:fuse", "etype:transformer"],
+            )
         )
-    )
     return chunks
+
+
+def _construction_text(practice: dict[str, Any], typical: dict[str, Any]) -> str:
+    overhead = practice.get("construction") == "overhead"
+    one_phase = practice.get("dt_strategy") == "hvds_1p"
+    trunk = typical.get("trunk_overhead" if overhead else "trunk_cable_3p")
+    parts = [f"Feeders run at {practice['voltage_kv']:g} kV" if practice.get("voltage_kv") else "Feeders run"]
+    if practice.get("frequency_hz"):
+        parts.append(f"and {practice['frequency_hz']:g} Hz")
+    parts.append(f"with mostly {'overhead lines' if overhead else 'underground cables'}")
+    text = " ".join(parts) + (f" (trunk {trunk})." if trunk else ".")
+    text += " A feeder starts at the substation bus with a breaker"
+    text += f" ({typical['feeder_breaker']})" if typical.get("feeder_breaker") else ""
+    text += " and can end at a normally-open tie switch to a neighbouring feeder."
+    unit = typical.get("dt_1p" if one_phase else "dt_3p")
+    text += f" Most distribution transformers are {'single' if one_phase else 'three'}-phase"
+    text += f" (typically {unit})." if unit else "."
+    if ratio := practice.get("fuse_ratio"):
+        text += (
+            f" Transformer fuses are rated {ratio['median']:g} times the full-load current at the median "
+            f"({ratio['p10']:g} to {ratio['p90']:g} for most of {ratio['pairs']})."
+        )
+    if practice.get("power_factor_pct"):
+        text += f" Loads are modelled at a power factor of {practice['power_factor_pct']:g} %."
+    return text
 
 
 def feeder_chunk(
@@ -245,11 +264,11 @@ def hierarchy_chunks(h: Hierarchy) -> list[Chunk]:
                 kind="substation",
                 title=s.name,
                 text=(
-                    f"Substation {s.code} {s.name} ({', '.join(s.aliases) or 'no aliases'}){loc} in sub-division "
-                    f"{s.sub_division_code}, feeding {len(feeders)} feeders: "
+                    f"Substation {s.code} {s.name} ({', '.join(s.aliases) or 'no aliases'}){loc} in sub-region "
+                    f"{s.sub_region_code}, feeding {len(feeders)} feeders: "
                     + ", ".join(f"{f.code} {f.name}" for f in feeders[:30])
                 ),
-                refs=[f"substation:{s.code}", f"subdivision:{s.sub_division_code}"],
+                refs=[f"substation:{s.code}", f"sub_region:{s.sub_region_code}"],
                 metadata={"code": s.code},
             )
         )

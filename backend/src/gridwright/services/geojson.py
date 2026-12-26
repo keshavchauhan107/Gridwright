@@ -16,7 +16,8 @@ from enum import StrEnum
 from typing import Any
 
 from gridwright.domain.enums import DeviceLocation, DeviceType, NetworkMode
-from gridwright.domain.hierarchy import Feeder
+from gridwright.domain.grid import GridModel
+from gridwright.domain.hierarchy import Feeder, Substation
 from gridwright.domain.network import Device, FeederNetwork
 from gridwright.sld.document import DiagramFile
 from gridwright.sld.layout import auto_layout
@@ -204,3 +205,57 @@ def overview_collection(feeders: Iterable[Feeder], networks: Mapping[str, Feeder
         "bbox": None,
         "properties": {"feeders": len(feeders)},
     }
+
+
+def grid_collection(grid: GridModel, substations: list[Substation]) -> dict[str, Any]:
+    """HV lines, power transformers and substations as one GeoJSON collection."""
+    lines = {ln.id: ln for ln in grid.hv_lines}
+    features: list[dict[str, Any]] = [
+        {
+            "type": "Feature",
+            "id": f"hv_segment:{s.id}",
+            "geometry": {"type": "LineString", "coordinates": [list(p) for p in s.path]},
+            "properties": {
+                "layer": "hv_line",
+                "id": s.line_id,
+                "name": lines[s.line_id].name,
+                "kv": lines[s.line_id].nominal_kv,
+                "underground": s.underground,
+            },
+        }
+        for s in grid.hv_segments
+        if s.line_id in lines
+    ]
+    features += [
+        {
+            "type": "Feature",
+            "id": f"power_transformer:{t.id}",
+            "geometry": {"type": "Point", "coordinates": list(t.lonlat)},
+            "properties": {
+                "layer": "power_transformer",
+                "id": t.id,
+                "substation": t.substation_code,
+                "mva": t.rated_mva,
+                "ratio": f"{t.primary_kv:g}/{t.secondary_kv:g} kV",
+            },
+        }
+        for t in grid.power_transformers
+        if t.lonlat
+    ]
+    features += [
+        {
+            "type": "Feature",
+            "id": f"substation:{s.code}",
+            "geometry": {"type": "Point", "coordinates": list(s.location)},
+            "properties": {
+                "layer": "substation",
+                "id": s.code,
+                "name": s.name,
+                "kv": s.voltage_primary_kv,
+                "mva": s.capacity_mva,
+            },
+        }
+        for s in substations
+        if s.location
+    ]
+    return {"type": "FeatureCollection", "features": features}

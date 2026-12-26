@@ -85,4 +85,4 @@ async def test_cim_import_records_validation_runs(
     (run,) = await services.rulebook.history("CIM100-17.28KV-000042")
     assert run.trigger == "import" and run.actor == "cim-import"
     h = await services.hierarchy.get()
-    assert any(c.code == "CIMREF" for c in h.circles)
+    assert any(c.code == "CIMREF" for c in h.regions)

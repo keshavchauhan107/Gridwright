@@ -10,8 +10,8 @@ from gridwright.domain.hierarchy import Hierarchy
 from gridwright.domain.network import FeederNetwork
 from gridwright.importers.cyme.equipment import import_equipment
 from gridwright.importers.cyme.network import CymeNetworkImporter
-from gridwright.importers.cyme.report import ImportReport
 from gridwright.importers.cyme.source import AccessOdbcSource, InMemorySource, TableSource
+from gridwright.importers.report import ImportReport
 
 __all__ = [
     "AccessOdbcSource",

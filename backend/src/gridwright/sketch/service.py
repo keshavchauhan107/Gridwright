@@ -403,7 +403,14 @@ class SketchService:
         ir.meta.feeder_name = job.feeder_name or ir.meta.feeder_name
         ir.meta.substation_code = job.substation_code
         ir.meta.voltage_kv = job.voltage_kv or ir.meta.voltage_kv
-        enrich(ir, await self.services.store.library(), self.catalogue, self.services.networks.defaults)
+        networks = self.services.networks
+        enrich(
+            ir,
+            await self.services.store.library(),
+            self.catalogue,
+            networks.defaults,
+            networks.params.nominal_kv,
+        )
         timings["enrich_s"] = round(time.monotonic() - started, 3)
         await progress.finish("ratings", _ratings_detail(ir))
         if self.services.settings.sketch_verify_pass and isinstance(detector, VlmDetector):
@@ -586,14 +593,15 @@ class SketchService:
             raise ValidationFailedError("No corrections to apply")
         ops = parse_corrections(corrections)
         current = await self.store.get_revision(job.id)
-        ir, changed = apply_corrections(current.ir, ops, self.catalogue)
+        nominal_kv = self.services.networks.params.nominal_kv
+        ir, changed = apply_corrections(current.ir, ops, self.catalogue, nominal_kv)
         library = await self.services.store.library()
         auto = any(isinstance(op, AutoComplete) for op in ops)
         for eq in ir.equipment:
             if eq.id in changed or any(a.status is AttrStatus.MISSING for a in eq.attributes.values()):
                 enrich_equipment(
                     eq, library, self.catalogue, self.services.networks.defaults, ir.meta.voltage_kv,
-                    assume=auto,
+                    assume=auto, nominal_kv=nominal_kv,
                 )  # fmt: skip
         if auto:
             accept_suggestions(ir, None)  # the library items chosen just now
@@ -669,7 +677,7 @@ class SketchService:
             found = await hierarchy.find(HierarchyLevel.SUBSTATION, code)
             assert isinstance(found, Substation)
             station = found
-        kv = voltage_kv or station.voltage_secondary_kv or 11.0
+        kv = voltage_kv or station.voltage_secondary_kv
         existing = {f.code for f in (await hierarchy.get()).feeders}
         prefix = (
             "FDR"

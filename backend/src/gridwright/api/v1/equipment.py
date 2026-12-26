@@ -49,7 +49,7 @@ async def recommend(
     services: ServicesDep,
     type: EquipmentType,
     load_kva: float | None = None,
-    kv: float = 11.0,
+    kv: float | None = None,
     phases: Annotated[int | None, Query(ge=1, le=3)] = None,
 ) -> list[Recommendation]:
     return await services.equipment.recommend(type, load_kva=load_kva, kv=kv, phases=phases)

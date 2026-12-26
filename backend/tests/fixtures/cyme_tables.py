@@ -1,6 +1,6 @@
 """A small, synthetic CYME database used by unit tests.
 
-Feeder RVSD-11KV-000001 (substation RVSD, division HILLTOP):
+Feeder RVSD-11KV-000001 (substation RVSD, sub-region HILLTOP):
 
     N0 (head) --S1 [breaker@from + trunk cable]--> N1 (RMU bus)
     N1 --S2 [busbar + switch@from]--> N2

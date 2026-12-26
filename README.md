@@ -45,7 +45,7 @@ the app by voice.
 | ⚡ **Power-system studies** | Load flow, what-if scenarios, losses, contingency and more, through OpenDSS. |
 | 📷 **Photo → network** | Turn a photo or scan of a hand-drawn diagram into an editable feeder. |
 | 🎙️ **Voice control** | "Zoom to feeder 12", "open the study panel", or dictate into the chat. |
-| 🔌 **Standards** | IEC CIM (61970/61968) import and export, CYME import, and an open `.nahb` file format. |
+| 🔌 **Standards and open data** | IEC CIM (61970/61968) import and export, CYME import, whole substations from Brazil's open grid database (BDGD), and an open `.nahb` file format. |
 | 🤖 **Works with any AI** | OpenRouter, Google Gemini, Hugging Face or a self-hosted model. With no key, a built-in rule-based planner still works. |
 | 🧩 **MCP server** | Use Gridwright's tools from Claude Desktop or any other MCP client. |
 
@@ -121,6 +121,8 @@ Gridwright starts with an empty workspace. Try one of these:
 - In the chat, type: *"Create a feeder from <a substation> to <a place> with 10 transformers"*.
 - Use the drawing tools on the right of the map to draw lines and add equipment.
 - Import your own data: CYME (`.mdb`), IEC CIM exports, or `.nahb` files (see the [guide](docs/guide.md#import-your-own-data)).
+- Load a real network from open data: any substation of a Brazilian utility, with low voltage, poles and loads (see the
+  [BDGD guide](gridwright-etl/docs/bdgd.md)).
 
 ## Connectors
 
@@ -153,6 +155,7 @@ gridwright/
 ├── gridwright-study/     Connector: OpenDSS power-system studies
 ├── gridwright-vision/    Connector: single-line diagram image reader
 ├── gridwright-voice/     Connector: speech-to-text for voice control
+├── gridwright-etl/       Command that reads, checks and loads a utility's network data
 ├── docs/                 Guides, architecture, decisions (ADRs), and one page per feature flow
 ├── knowledge/            Learned design profile from your own data (optional; see knowledge/README.md)
 ├── start.ps1, stop.ps1   One-click start and stop on Windows
@@ -168,6 +171,9 @@ gridwright/
 | [Architecture](docs/architecture.md) | How the pieces fit together |
 | [Feature flows](docs/flows/README.md) | Step by step through every feature, with links to the code |
 | [Data model](docs/data-model.md) and [`.nahb` format](docs/nahb-format.md) | How networks are stored |
+| [Gridwright ETL](gridwright-etl/README.md) | Inspect, check and load a utility's network data; how to add a source |
+| [BDGD import](gridwright-etl/docs/bdgd.md) | How to load a real Brazilian network from open data |
+| [3D plan](docs/gridwright-3d-plan.md) | What the planned 3D view will do and how |
 | [Rule book](docs/rulebook.md) | The 51 design rules, with sources |
 | [Decisions (ADRs)](docs/adr/) | Why things are the way they are |
 | [Naming](docs/naming.md) | Names used across the project |

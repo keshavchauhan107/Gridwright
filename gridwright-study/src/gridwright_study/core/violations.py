@@ -135,6 +135,22 @@ def check(
                 suggestion="Uprate the transformer or move load to a neighbouring one",
             )
         )
+    bank = snap.substation_loading_pct
+    if bank is not None and bank > tmax:
+        out.append(
+            finding(
+                "STUDY-PF-004",
+                "warning" if bank < 120 else "error",
+                "Substation transformer overloaded",
+                f"The substation transformer is loaded to {bank:.0f}% of its rating{tag}",
+                code,
+                [f"node:{feeder.head}"],
+                value=bank,
+                limit=tmax,
+                level=level,
+                suggestion="Move load to a neighbouring substation or add transformer capacity",
+            )
+        )
     umax = limits["unbalance_max_pct"]
     unb = sorted(((v, n) for n, v in snap.node_unbalance_pct.items() if v > umax), reverse=True)
     for v, n in unb[:MAX_PER_RULE]:

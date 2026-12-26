@@ -1,4 +1,4 @@
-"""Hierarchy endpoints: circle, division, sub-division, substation, feeder."""
+"""Hierarchy endpoints: region, sub-region, substation, feeder."""
 
 from __future__ import annotations
 

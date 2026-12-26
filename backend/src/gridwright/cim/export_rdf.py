@@ -33,7 +33,10 @@ GP_NS = "https://gridplan.local/cim-extension#"
 _KV_ATTRS = {"nominalVoltage", "ratedU", "ratedVoltage", "nomU"}
 _KVA_ATTRS = {"ratedS", "ratedPower"}
 _KW_ATTRS = {"p"}
-_ENUMS = {("Terminal", "phases"): "PhaseCode"}
+_ENUMS = {("Terminal", "phases"): "PhaseCode", ("UsagePoint", "phaseCode"): "PhaseCode"} | {
+    (cls, "materialKind"): "StructureMaterialKind"
+    for cls in ("Structure", "Pole", "Tower", "UndergroundStructure")
+}
 _FALLBACK_OWNERS = {"name": "IdentifiedObject", "mRID": "IdentifiedObject", "description": "IdentifiedObject"}
 # Standard CIM properties whose owning end the compact ontology does not list.
 _ASSOCIATION_OWNERS = {
@@ -81,7 +84,7 @@ def _value(name: str, value: Any) -> str:
         number = float(value)
         if name in _KV_ATTRS or name in _KVA_ATTRS or name in _KW_ATTRS:
             number *= 1000
-        return f"{number:g}" if not number.is_integer() else str(int(number))
+        return f"{number:.10g}" if not number.is_integer() else str(int(number))
     return str(value)
 
 
@@ -93,12 +96,17 @@ def _point_objects(obj: CimObject) -> list[CimObject]:
     """Embedded coordinate lists as CIM point objects."""
     out = []
     if obj.cls == "Location":
-        for i, (x, y) in enumerate(obj.attributes.get("positionPoints") or [], start=1):
+        for i, (x, y, *z) in enumerate(obj.attributes.get("positionPoints") or [], start=1):
             out.append(
                 CimObject(
                     mrid=str(uuid.uuid5(uuid.UUID(int=0), f"{obj.mrid}/pp{i}")),
                     cls="PositionPoint",
-                    attributes={"xPosition": x, "yPosition": y, "sequenceNumber": i},
+                    attributes={
+                        "xPosition": x,
+                        "yPosition": y,
+                        "zPosition": z[0] if z else None,
+                        "sequenceNumber": i,
+                    },
                     refs={"Location": obj.mrid},
                 )
             )

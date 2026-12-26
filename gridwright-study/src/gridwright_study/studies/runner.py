@@ -53,9 +53,14 @@ def _levels(req: StudyRequest) -> list[float]:
     return [1.0]
 
 
+def _hz(value: object) -> float | None:
+    """A requested frequency; None keeps the network's own."""
+    return float(value) if value else None  # type: ignore[arg-type]
+
+
 def _fresh(req: StudyRequest) -> tuple[Feeder, Engine]:
     feeder = build_feeder(req.network, req.equipment)
-    freq = req.frequency_hz or float(req.options.get("frequency_hz") or 50.0)
+    freq = req.frequency_hz or _hz(req.options.get("frequency_hz"))
     engine = Engine(export_feeder(feeder, freq))
     engine.compile()
     return feeder, engine

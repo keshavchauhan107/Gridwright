@@ -88,7 +88,7 @@ parameters:
   max_voltage_drop_pct: {unit: "%", description: Largest voltage drop from the source (ANSI C84.1 Range A is 5 %)}
   feeder_code_pattern: {unit: regex, description: Pattern feeder codes must match}
   lv_max_kv: {unit: kV, description: Secondary voltage at or below which a transformer is a distribution transformer}
-  standard_transformer_kva: {unit: kVA, description: Preferred transformer ratings (IEEE C57.12 and IS 1180)}
+  standard_transformer_kva: {unit: kVA, description: Preferred transformer ratings (IEEE C57.12, IS 1180 and ABNT NBR 5440)}
   fuse_series_ratio_min: {unit: ratio, description: Smallest upstream-to-downstream fuse rating ratio}
   line_r_min_ohm_per_km: {unit: ohm/km, description: Smallest plausible positive-sequence resistance of a line type}
   line_x_min_ohm_per_km: {unit: ohm/km, description: Smallest plausible positive-sequence reactance of a line type}
@@ -633,7 +633,7 @@ rules:
     scope: hierarchy
     severity: error
     statement: Codes are unique per level and every entity references an existing parent.
-    rationale: The circle > division > sub-division > substation > feeder tree is how planners navigate.
+    rationale: The region > sub-region > substation > feeder tree is how planners navigate.
     references:
       - {source: cim17, clause: "GeographicalRegion, SubGeographicalRegion, Substation.Region"}
     cim_classes: [GeographicalRegion, SubGeographicalRegion, Substation]

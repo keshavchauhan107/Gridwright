@@ -28,10 +28,10 @@ describe('network tools catalogue', () => {
 describe('hierarchy flatten', () => {
   it('walks the tree depth-first', () => {
     const tree = [
-      { level: 'circle', code: 'C', name: 'C', children: [
-        { level: 'division', code: 'D', name: 'D', children: [{ level: 'feeder', code: 'F', name: 'F', children: [] }] },
+      { level: 'region', code: 'R', name: 'R', children: [
+        { level: 'sub_region', code: 'S', name: 'S', children: [{ level: 'feeder', code: 'F', name: 'F', children: [] }] },
       ] },
     ] as any;
-    expect(flatten(tree).map((n) => n.code)).toEqual(['C', 'D', 'F']);
+    expect(flatten(tree).map((n) => n.code)).toEqual(['R', 'S', 'F']);
   });
 });

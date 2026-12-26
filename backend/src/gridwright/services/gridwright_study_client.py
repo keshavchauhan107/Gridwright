@@ -7,6 +7,7 @@ items it references. Results come back as JSON in the contract of ``gridwright-s
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from typing import Any
 
@@ -15,6 +16,7 @@ import httpx
 from gridwright.config import Settings
 from gridwright.core.errors import DependencyUnavailableError, NotFoundError, ValidationFailedError
 from gridwright.core.logging import get_logger
+from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb.codec import referenced_equipment
 from gridwright.services.container import Services
 
@@ -22,8 +24,9 @@ log = get_logger(__name__)
 
 DIGEST_KEYS = (
     "min_voltage_pu", "min_voltage_node", "max_voltage_pu", "max_voltage_node", "max_line_loading_pct",
-    "max_line_loading_section", "max_transformer_loading_pct", "max_transformer_loading_device", "losses_kw",
-    "losses_pct", "load_kw", "source_kw", "reverse_flow_kw", "der_kw", "violations", "converged",
+    "max_line_loading_section", "max_transformer_loading_pct", "max_transformer_loading_device",
+    "substation_transformer_loading_pct", "losses_kw", "losses_pct", "load_kw", "source_kw", "reverse_flow_kw",
+    "der_kw", "violations", "converged",
     # phase-2 studies
     "devices", "devices_failing_duty", "devices_failing_reach", "ratings_assumed", "ratings_implausible",
     "sections_not_cleared", "max_fault_ka", "head_fault_3ph_ka", "banks", "total_kvar", "losses_before_kw",
@@ -107,7 +110,8 @@ class GridStudyClient:
         library = await services.store.library()
         keys = referenced_equipment([net])
         equipment = [e.model_dump(mode="json", exclude={"raw"}) for e in library.items if e.key in keys]
-        return {"network": net.model_dump(mode="json"), "equipment": equipment}
+        body = {"network": net.model_dump(mode="json"), "equipment": equipment}
+        return body | await _measured(services, [net])
 
     @staticmethod
     async def payload_substation(services: Services, substation: str) -> dict[str, Any]:
@@ -145,7 +149,8 @@ class GridStudyClient:
             }
             if sub.location:
                 body["substation"]["lonlat"] = list(sub.location)
-        return body
+            body["substation"] |= await _infeed(services, sub.code, sub.voltage_secondary_kv)
+        return body | await _measured(services, nets)
 
     async def submit(self, body: dict[str, Any], what_if: bool) -> dict[str, Any]:
         """Queue a study and wait up to ``sync_wait`` seconds. Returns the result, or ``{study_id, status}``."""
@@ -168,6 +173,58 @@ class GridStudyClient:
     async def overlay(self, study_id: str, name: str, level: float | None = None) -> dict[str, Any]:
         params = {"level": level} if level is not None else None
         return (await self._call("GET", f"/studies/{study_id}/overlays/{name}", params=params)).json()
+
+
+async def _measured(services: Services, nets: list[FeederNetwork]) -> dict[str, Any]:
+    """``profiles`` of a request: 24 hourly multipliers from the imported load curves, ``{}`` without any.
+
+    ``load`` is a working day of the feeders (weighted by their load); ``saturday``, ``sunday`` and the consumer
+    classes can be chosen by name in a study's options.
+    """
+    records = await services.store.load_profiles([n.feeder_code for n in nets])
+    weight = {n.feeder_code: sum(ld.kva for ld in n.loads) for n in nets}
+    out: dict[str, list[float]] = {}
+    for day, name in (("workday", "load"), ("saturday", "saturday"), ("sunday", "sunday")):
+        total = [0.0] * 24
+        for r in records:
+            if r.owner_kind == "feeder" and r.day_type == day:
+                total = [t + weight[r.owner] * v for t, v in zip(total, r.hourly(), strict=True)]
+        if (peak := max(total)) > 0:
+            out[name] = [round(v / peak, 4) for v in total]
+    for r in records:
+        if r.owner_kind == "consumer_class" and r.day_type == "workday" and max(r.values) > 0:
+            out[r.owner.lower()] = r.hourly()
+    return {"profiles": out} if out else {}
+
+
+async def _infeed(services: Services, substation: str, kv: float) -> dict[str, Any]:
+    """The transformers that feed a substation's bus as one, and the fault level of the grid behind them: they
+    share the load of the feeders studied together. ``{}`` when the grid model has none."""
+    grid = await services.store.grid(substation=substation)
+    units = [
+        t
+        for t in grid.power_transformers
+        if t.substation_code == substation
+        and t.in_service
+        and abs(t.secondary_kv - kv) < 0.1 * kv
+        and t.x_pct
+    ]
+    if not units:
+        return {}
+    mva = sum(t.rated_mva for t in units)
+    x = mva / sum(t.rated_mva / (t.x_pct or 1.0) for t in units)  # in parallel, on their total rating
+    r = sum(t.rated_mva * (t.r_pct or 0.0) for t in units) / mva
+    out: dict[str, Any] = {
+        "kva": round(mva * 1000),
+        "z_pct": round(math.hypot(r, x), 3),
+        "hv_kv": units[0].primary_kv,
+    }
+    if r > 0:
+        out["x_r"] = round(x / r, 1)
+    if losses := sum(t.no_load_loss_kw or 0.0 for t in units):
+        out["no_load_loss_kw"] = round(losses, 2)
+    fault = next((v for t in units if (v := t.attributes.get("grid_fault_mva_assumed"))), None)
+    return {"transformer": out} | ({"mva_sc": float(fault)} if fault else {})
 
 
 def _pick(m: dict[str, Any] | None) -> dict[str, Any] | None:

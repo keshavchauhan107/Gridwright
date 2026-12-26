@@ -29,7 +29,7 @@ TRAINING_DATA_DIR = REPO_ROOT / "training data"
 STATION = Substation(
     code="RVSD",
     name="RIVERSIDE GRID",
-    sub_division_code="UNASSIGNED-HILLTOP",
+    sub_region_code="HILLTOP",
     location=(77.2555, 28.7123),
     source_equipment_ids=("RIVERSIDE GRID_11KV",),
 )

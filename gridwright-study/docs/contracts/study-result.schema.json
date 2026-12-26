@@ -394,6 +394,10 @@
         "max_transformer_loading_device": {
           "type": "string"
         },
+        "substation_transformer_loading_pct": {
+          "type": "number",
+          "description": "Several feeders with substation.transformer: throughput over its rating"
+        },
         "losses_kw": {
           "type": "number"
         },

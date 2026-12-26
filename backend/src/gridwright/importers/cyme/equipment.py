@@ -10,8 +10,8 @@ from typing import Any
 from gridwright.domain.enums import EquipmentType
 from gridwright.domain.equipment import Equipment, EquipmentLibrary, ParamValue
 from gridwright.importers.cyme.naming import parse_voltage_kv
-from gridwright.importers.cyme.report import ImportReport, IssueSeverity
 from gridwright.importers.cyme.source import Row, TableSource
+from gridwright.importers.report import ImportReport, IssueSeverity
 
 _PHASE_IN_ID = re.compile(r"(?:^|[_\-\s])([13])P(?:[_\-\s]|$)", re.IGNORECASE)
 _DROP_RAW = frozenset({"ComponentMask", "Flags", "Favorite"})

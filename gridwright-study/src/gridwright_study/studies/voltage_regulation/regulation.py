@@ -188,12 +188,11 @@ def run(
         )
     for name in engine.names.loads:
         engine.command(f"Edit Load.{name} model=4 CVRwatts={cvr_w:g} CVRvars={cvr_v:g}")
-    dss.Vsources.Name("source")
-    pu0 = dss.Vsources.PU()
+    pu0 = engine.source_pu
     vreg0 = {r["name"]: r["vreg"] for r in regs}
 
     def at(pu: float) -> list[Snapshot]:
-        engine.command(f"Edit Vsource.source pu={pu:.6g}")
+        engine.source_pu = pu
         for r in regs:
             engine.command(f"Edit RegControl.{r['name']} vreg={vreg0[r['name']] * pu / pu0:.6g}")
         return _day(engine, shape, regs, caps)["snaps"]

@@ -158,6 +158,22 @@ plus `index.sqlite`). The app keeps only the study id in the chat message's acti
 18. **DER devices.** `pv`, `bess`, `generator` are device types (`backend/src/gridwright/domain/der.py`); the export
     writes them like `add_der`, so `apply_study_recommendation` can add DER and the study's figures hold.
 
+### Networks that know more (2026-12-26)
+
+19. **What the network says goes before what the service assumes.** The system frequency is the network's
+    `Source.frequency_hz`. Climate (sunlight and temperature through the year) and costs with their currency depend on
+    where the feeder is: `regions` in [assumptions.yaml](../../gridwright-study/defaults/assumptions.yaml), chosen by the
+    position of its head. Measured load curves of the feeder and its consumer classes travel in
+    the request (`profiles`), and customer counts and yearly energy per load feed reliability and energy studies.
+20. **Substation transformer.** When the source is a transformer datasheet, its impedance and rating are part of the
+    circuit. Its on-load tap changer holds the busbar at the operating voltage
+    ([engine.py](../../gridwright-study/src/gridwright_study/core/engine.py) `hold_bus`), and every power flow reports
+    `substation_transformer_loading_pct`, shown in the card, the scenario table and the comparison.
+21. **Run time.** A power flow of a whole substation (16 feeders, 11,000 nodes) takes seconds. Studies that calculate a
+    fault at every node (protection, coordination, arc flash, harmonics) take about three minutes there, capacitor
+    placement up to five and N-1 contingencies about seven: longer than `GRIDWRIGHT_STUDY_SYNC_WAIT`, so the chat
+    answers with `status: running` and `study_status` fetches the result. The same studies on one feeder take seconds.
+
 ## 9. Tests
 
 `gridwright-study/tests` (125 since phase 10, 63 since phase 5, 39 in phase 1: hand-checked voltage drop, energy balance, voltage levels, scenarios, contracts, API, MCP,
@@ -175,6 +191,7 @@ plus `index.sqlite`). The app keeps only the study id in the chat message's acti
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | Values per region, the network's own frequency, measured load profiles, customer counts and energy; substation transformer with tap changer and its loading; settings file read once (whole-substation protection studies 4 times faster) |
 | 2026-12-13 | Phases 6-10 (in parallel): EV and load profiles (`set_profile`, `add_load.profile`), cost / benefit on recommendations, MAIFI / fuse-saving / customer weighting, spectra per class; `protection_coordination` (TCC), `arc_flash` (IEEE 1584-2018), `motor_starting` (locked rotor + IndMach012 dynamics), `yearly_energy` (representative days / 8760), `microgrid_island` and reliability islanding, several feeders of a substation (`networks`, `substation` tool argument, per-feeder card); stored PV / battery / generator devices exported like `add_der` and applicable; device ids keyed by type (fuse/cable id clash fixed) |
 | 2026-12-11 | Design written: architecture, names, contracts, scenario DSL, study pages, prompts, `.claude/` agents and commands |
 | 2026-12-13 | A what-if runs any study type on the changed network (one card per study); planner adds studies named in the question; question catalogue workbook; harmonics with added PV fixed |

@@ -7,6 +7,7 @@ as the baseline in agent evaluations. It calls exactly the same tools as the LLM
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -111,24 +112,31 @@ def parse_feeder_brief(text: str) -> dict[str, Any]:
     return brief
 
 
+def _level_of(word: str) -> str:
+    """Hierarchy level a word names (old names included)."""
+    w = word.lower()
+    if "station" in w:
+        return "substation"
+    if w == "feeder":
+        return "feeder"
+    return "sub_region" if "div" in w or w.startswith("sub") else "region"
+
+
 def parse_hierarchy(text: str) -> list[dict[str, Any]]:
-    """'Create circle EAST, division HILLTOP, sub-division RIVERSIDE and substation X at 28.71, 77.25'."""
+    """'Create region EAST, sub-region HILLTOP and substation X at 28.71, 77.25'.
+
+    The older words circle (region), division and sub-division (sub-region) are understood too."""
     pattern = re.compile(
-        r"\b(circle|sub[- ]?division|sub division|division|sub[- ]?station|substation)\s+(?:named\s+|called\s+)?"
+        r"\b(circle|sub[- ]?region|region|sub[- ]?division|division|sub[- ]?station|substation)\s+(?:named\s+|called\s+)?"
         r"([A-Za-z0-9][A-Za-z0-9 ./&\-]*?)(?=\s*(?:,|;|\band\b|\bunder\b|\bin\b|\bat\b|\bwith\b|\(|$))",
         re.IGNORECASE,
     )
     items: list[dict[str, Any]] = []
     for m in pattern.finditer(text):
         if re.search(r"\b(?:under|in|inside|within)\s+$", text[: m.start()], re.IGNORECASE):
-            continue  # "under circle EAST" names a parent, not a new element
+            continue  # "under region EAST" names a parent, not a new element
         word = m.group(1).lower()
-        if "div" in word:
-            level = "sub_division" if word.startswith("sub") else "division"
-        elif "station" in word:
-            level = "substation"
-        else:
-            level = "circle"
+        level = _level_of(word)
         name = _clean(m.group(2))
         ratio = re.search(r"\s+(\d+(?:\.\d+)?)\s*/\s*\d+(?:\.\d+)?\s*kv\b.*$", name, re.IGNORECASE)
         primary_kv = float(ratio.group(1)) if ratio else None
@@ -155,9 +163,9 @@ def parse_hierarchy(text: str) -> list[dict[str, Any]]:
         if v := re.match(r".*?(\d+)\s*/\s*11\s*kv", tail, re.IGNORECASE):
             item["voltage_primary_kv"] = float(v.group(1))
         items.append(item)
-    parent_key = {"division": "circle", "sub_division": "division", "substation": "sub_division"}
+    parent_key = {"sub_region": "region", "substation": "sub_region"}
     explicit = re.findall(
-        r"\b(?:under|in)\s+(circle|division|sub[- ]?division)\s+([A-Za-z0-9 \-]+?)(?=\s*(?:,|\.|$|\bat\b))",
+        r"\b(?:under|in)\s+(circle|sub[- ]?region|region|sub[- ]?division|division)\s+([A-Za-z0-9 \-]+?)(?=\s*(?:,|\.|$|\bat\b))",
         text,
         re.IGNORECASE,
     )
@@ -169,18 +177,25 @@ def parse_hierarchy(text: str) -> list[dict[str, Any]]:
         if previous:
             item["parent_name"] = previous["name"]
         for lvl, name in explicit:
-            lvl_key = "sub_division" if "sub" in lvl.lower() else lvl.lower()
-            if lvl_key == needed:
+            if _level_of(lvl) == needed:
                 item["parent_name"] = _clean(name)
     return items
 
 
-SUGGESTIONS = [
-    "Create a feeder from RIVERSIDE GRID to Elm Grove with 30 single-phase DTs and 3 RMUs",
-    "Create a connectivity-only feeder from HILLTOP GRID with 6 three-phase 400 kVA DTs",
-    "List feeders of RIVERSIDE GRID with more than 100 DTs",
-    "Validate feeder RVSD-11KV-013272",
-]
+async def _suggestions(ctx: ToolContext) -> list[str]:
+    """Things to try, with names of this network: its substation with the most feeders and one of them."""
+    h = await ctx.services.hierarchy.get()
+    if not h.feeders:
+        return ["Create a connectivity-only feeder with 6 DTs", "/help"]
+    count = Counter(f.substation_code for f in h.feeders)
+    feeder = max(h.feeders, key=lambda f: count[f.substation_code])
+    name = next((s.name for s in h.substations if s.code == feeder.substation_code), feeder.substation_code)
+    return [
+        f"Create a feeder from {name} with 12 DTs",
+        f"Create a connectivity-only feeder from {name} with 6 DTs",
+        f"List feeders of {name}",
+        f"Validate feeder {feeder.code}",
+    ]
 
 
 class RulePlanner:
@@ -205,11 +220,11 @@ class RulePlanner:
         if re.fullmatch(r"(hi|hello|hey|help|what can you do\??|namaste)[!. ]*", low):
             ctx.ui.feeder_form()
             return done(
-                "I design and check 11 kV networks and run OpenDSS studies on them: power flow, what-ifs (PV, "
+                "I design and check distribution networks and run OpenDSS studies on them: power flow, what-ifs (PV, "
                 "batteries, EV chargers, load growth), capacitors, protection and coordination, arc flash, "
                 "reliability, harmonics, batteries, a year of energy, microgrids and motor starting. Ask in words, "
                 "or type **/** for commands (/help lists them).",
-                ["/help", *SUGGESTIONS[:2], "/powerflow"],
+                ["/help", *(await _suggestions(ctx))[:2], "/powerflow"],
             )
 
         if re.search(r"\bundo\b", low):
@@ -218,13 +233,12 @@ class RulePlanner:
 
         feeder_words = re.search(r"\bfeeders?\b|\bnetwork\b|\bline\b", low)
         if m := re.search(
-            r"\b(?:assign|move|attach|link|put|connect)\s+(?:the\s+)?(substation|feeder|sub[- ]?division|division)\s+"
-            r"(.+?)\s+(?:to|under|into|in)\s+(?:the\s+)?(?:sub[- ]?division|substation|division|circle)?\s*(.+?)\s*$",
+            r"\b(?:assign|move|attach|link|put|connect)\s+(?:the\s+)?(substation|feeder|sub[- ]?region|sub[- ]?division|division)\s+"
+            r"(.+?)\s+(?:to|under|into|in)\s+(?:the\s+)?(?:sub[- ]?region|sub[- ]?division|substation|division|region|circle)?\s*(.+?)\s*$",
             t,
             re.IGNORECASE,
         ):
-            word = m.group(1).lower()
-            level = "sub_division" if word.startswith("sub") and "div" in word else word
+            level = _level_of(m.group(1))
             r = await call(
                 "update_hierarchy_element",
                 level=level,
@@ -289,7 +303,9 @@ class RulePlanner:
 
         if (
             re.search(rf"\b{_CREATE}\b", low)
-            and re.search(r"\b(circle|division|sub[- ]?division|substation|sub-station)\b", low)
+            and re.search(
+                r"\b(circle|division|(?:sub[- ]?)?region|sub[- ]?division|substation|sub-station)\b", low
+            )
             and not re.search(r"\bfeeders?\b", low)
         ):
             return await self._hierarchy(ctx, t, call, done)
@@ -303,7 +319,7 @@ class RulePlanner:
                     "Where should the new feeder go? Name a substation or a place (for example 'at Linden, "
                     "Fairview'), or ask for a connectivity-only (schematic) design. The substation is optional; "
                     "the feeder can be attached to one later.",
-                    SUGGESTIONS[:2],
+                    (await _suggestions(ctx))[:2],
                 )
             place = brief.get("destination_query") or brief.get("start_query") or "NEW FEEDER"
             brief.setdefault("name", place.upper()[:60])
@@ -414,8 +430,8 @@ class RulePlanner:
             if station:
                 target = _clean(station.group(1))
                 hits = await ctx.services.hierarchy.search(target, limit=1)
-                if hits and hits[0].level.value == "division":
-                    args["division"] = target
+                if hits and hits[0].level.value == "sub_region":
+                    args["sub_region"] = target
                 else:
                     args["substation"] = target
             if minimum is not None:
@@ -441,14 +457,14 @@ class RulePlanner:
         r = await call("search_knowledge", query=t)
         results = r.get("results", [])
         if not results:
-            return done("I did not understand that. Try one of these:", SUGGESTIONS)
+            return done("I did not understand that. Try one of these:", await _suggestions(ctx))
         top = "\n".join(f"- **{x['title']}**: {x['text'][:220]}" for x in results[:3])
-        return done(f"Here is what I found:\n\n{top}", SUGGESTIONS[:2])
+        return done(f"Here is what I found:\n\n{top}", (await _suggestions(ctx))[:2])
 
     async def _hierarchy(self, ctx: ToolContext, text: str, call: Any, done: Any) -> PlannedReply:
         items = parse_hierarchy(text)
         if not items:
-            return done("Tell me the level and name, e.g. 'create circle EAST'.")
+            return done("Tell me the level and name, e.g. 'create region EAST'.")
         created: list[str] = []
         last_entity: tuple[str, dict[str, Any]] | None = None
         codes: dict[str, str] = {}
@@ -457,9 +473,8 @@ class RulePlanner:
             parent = item.get("parent_name")
             if parent:
                 parent_level = {
-                    "division": "circle",
-                    "sub_division": "division",
-                    "substation": "sub_division",
+                    "sub_region": "region",
+                    "substation": "sub_region",
                 }[item["level"]]
                 code = codes.get(parent)
                 if code is None:
@@ -496,8 +511,8 @@ class RulePlanner:
             hint.append(f"Create a feeder from {entity_name} with 20 DTs")
             if not last_entity[1].get("location"):
                 hint.insert(0, f"Set the location of substation {entity_name} to ")
-            if last_entity[1].get("sub_division_code") == "UNASSIGNED":
-                hint.append(f"Assign substation {entity_name} to sub-division ")
+            if last_entity[1].get("sub_region_code") == "UNASSIGNED":
+                hint.append(f"Assign substation {entity_name} to sub-region ")
         return done("\n".join(c if c.startswith(" ") else f"- {c}" for c in created), hint)
 
     async def _command(self, ctx: ToolContext, text: str, call: Any, done: Any) -> PlannedReply:
@@ -545,8 +560,8 @@ def _hierarchy_overview(r: dict[str, Any]) -> str:
         return str(r["error"])
     subs = r.get("substations", [])
     lines = [
-        f"**{len(r.get('circles', []))}** circle(s), **{len(r.get('divisions', []))}** division(s), "
-        f"**{len(r.get('sub_divisions', []))}** sub-division(s), **{len(subs)}** substation(s), "
+        f"**{len(r.get('regions', []))}** region(s), **{len(r.get('sub_regions', []))}** sub-region(s), "
+        f"**{len(subs)}** substation(s), "
         f"**{r.get('feeders', 0)}** feeder(s).",
     ]
     unplaced = [s["name"] for s in subs if not s.get("has_location")]
@@ -835,6 +850,8 @@ def _study_intent(text: str, low: str) -> tuple[str, dict[str, Any]] | None:
     if re.search(r"load growth|how much (more )?load|until (the )?limits?|growth (study|curve)", low):
         return "run_study", {"study_type": "load_growth"}
     if re.search(r"\b(opendss|power ?flow study)\b", low):
+        return "run_study", {"study_type": "powerflow"}
+    if re.search(r"\bpower ?flow\b", low) and not re.match(r"(what|why|how|explain|define)\b", low):
         return "run_study", {"study_type": "powerflow"}
     return None
 

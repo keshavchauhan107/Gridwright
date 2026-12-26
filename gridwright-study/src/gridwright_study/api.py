@@ -120,7 +120,7 @@ def create_app(settings: Settings | None = None, inline: bool = False) -> FastAP
         if "network" not in body:
             raise InvalidRequest("Give network and equipment")
         feeder = build_feeder(body["network"], body.get("equipment") or [])
-        ex = export_feeder(feeder, float(body.get("frequency_hz") or 50.0))
+        ex = export_feeder(feeder, float(body["frequency_hz"]) if body.get("frequency_hz") else None)
         out: dict[str, Any] = {
             "dss": ex.script,
             "counts": ex.counts,

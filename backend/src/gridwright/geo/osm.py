@@ -114,7 +114,9 @@ class GeoService:
         return places[:limit]
 
     async def _nominatim(self, query: str, near: tuple[float, float] | None, limit: int) -> list[Place]:
-        params: dict[str, Any] = {"q": query, "format": "jsonv2", "limit": limit, "countrycodes": "in"}
+        params: dict[str, Any] = {"q": query, "format": "jsonv2", "limit": limit}
+        if countries := self.settings.geocode_countries.replace(" ", "").lower():
+            params["countrycodes"] = countries
         if near is not None:
             lon, lat = near
             params |= {"viewbox": f"{lon - 0.15},{lat + 0.15},{lon + 0.15},{lat - 0.15}", "bounded": 0}

@@ -4,8 +4,8 @@ Mapping (see prompt.md section 3 and 4):
 
 * ``CYMNETWORK`` row       -> :class:`Feeder` + :class:`FeederNetwork`
 * ``Group1``               -> substation (code from the feeder-id prefix, aliases merged)
-* ``Group3``               -> division
-* circle / sub-division    -> ``UNASSIGNED`` placeholders (not present in CYME data)
+* ``Group3``               -> sub-region
+* region                   -> ``UNASSIGNED`` placeholder (not present in CYME data)
 * ``CYMNODE`` X/Y          -> WGS84 lon/lat through the CRS in ``CYMDBPARAMETERS``
 """
 
@@ -28,11 +28,10 @@ from gridwright.domain.enums import (
 from gridwright.domain.equipment import EquipmentLibrary
 from gridwright.domain.hierarchy import (
     UNASSIGNED,
-    Circle,
-    Division,
     Feeder,
     Hierarchy,
-    SubDivision,
+    Region,
+    SubRegion,
     Substation,
 )
 from gridwright.domain.network import (
@@ -52,8 +51,8 @@ from gridwright.importers.cyme.naming import (
     parse_voltage_kv,
     to_code,
 )
-from gridwright.importers.cyme.report import ImportReport, IssueSeverity
 from gridwright.importers.cyme.source import Row, TableSource
+from gridwright.importers.report import ImportReport, IssueSeverity
 
 W = IssueSeverity.WARNING
 I = IssueSeverity.INFO  # noqa: E741
@@ -239,12 +238,12 @@ class CymeNetworkImporter:
         nodes: dict[Any, list[Row]],
         transformer: CoordinateTransformer,
     ) -> tuple[Hierarchy, dict[str, str]]:
-        circle = Circle(code=UNASSIGNED, name="Unassigned circle")
-        divisions: dict[str, Division] = {}
+        region = Region(code=UNASSIGNED, name="Unassigned region")
+        sub_regions: dict[str, SubRegion] = {}
         feeders: list[Feeder] = []
         feeder_codes: dict[str, str] = {}
         station_names: dict[str, Counter[str]] = defaultdict(Counter)
-        station_divisions: dict[str, Counter[str]] = defaultdict(Counter)
+        station_sub_regions: dict[str, Counter[str]] = defaultdict(Counter)
         station_sources: dict[str, set[str]] = defaultdict(set)
         station_kv: dict[str, Counter[float]] = defaultdict(Counter)
         station_points: dict[str, list[tuple[float, float]]] = defaultdict(list)
@@ -275,13 +274,13 @@ class CymeNetworkImporter:
                 code = to_code(nid)
             feeder_codes[nid] = code
 
-            division_code = to_code(group3)
-            divisions.setdefault(
-                division_code, Division(code=division_code, name=group3, circle_code=UNASSIGNED)
+            sub_region_code = to_code(group3)
+            sub_regions.setdefault(
+                sub_region_code, SubRegion(code=sub_region_code, name=group3, region_code=UNASSIGNED)
             )
             if group1:
                 station_names[station_code][group1] += 1
-            station_divisions[station_code][division_code] += 1
+            station_sub_regions[station_code][sub_region_code] += 1
             station_kv[station_code][kv] += 1
             for s in sources.get(nid, []):
                 if s.get("EquipmentId"):
@@ -311,12 +310,8 @@ class CymeNetworkImporter:
                 ", ".join(sorted(voltage_labels)),
             )
 
-        sub_divisions = {
-            code: SubDivision(code=f"{UNASSIGNED}-{code}", name=f"Unassigned ({d.name})", division_code=code)
-            for code, d in divisions.items()
-        }
         substations: list[Substation] = []
-        for station_code in sorted(station_divisions):
+        for station_code in sorted(station_sub_regions):
             names = station_names.get(station_code, Counter())
             canonical = Counter({canonical_substation_name(n): c for n, c in names.items()})
             display = canonical.most_common(1)[0][0] if canonical else station_code
@@ -335,13 +330,13 @@ class CymeNetworkImporter:
                     "Substation name variants merged",
                     f"{display} <- {list(aliases)}",
                 )
-            div_counts = station_divisions[station_code]
-            division_code = div_counts.most_common(1)[0][0]
+            div_counts = station_sub_regions[station_code]
+            sub_region_code = div_counts.most_common(1)[0][0]
             if len(div_counts) > 1:
                 self.report.add(
-                    "SUBSTATION_MULTI_DIVISION",
+                    "SUBSTATION_MULTI_SUB_REGION",
                     W,
-                    "Substation feeds feeders of several divisions; assigned to the majority",
+                    "Substation feeds feeders of several sub-regions; assigned to the majority",
                     f"{station_code}: {dict(div_counts)}",
                 )
             pts = station_points.get(station_code) or []
@@ -355,7 +350,7 @@ class CymeNetworkImporter:
                     code=station_code,
                     name=display,
                     aliases=aliases,
-                    sub_division_code=sub_divisions[division_code].code,
+                    sub_region_code=sub_region_code,
                     voltage_secondary_kv=station_kv[station_code].most_common(1)[0][0],
                     location=location,
                     source_equipment_ids=tuple(sorted(station_sources[station_code])),
@@ -363,15 +358,14 @@ class CymeNetworkImporter:
             )
 
         self.report.add(
-            "CIRCLE_SUBDIVISION_UNASSIGNED",
+            "REGION_UNASSIGNED",
             I,
-            "CYME data has no circle or sub-division; placeholders were created",
+            "CYME data has no region; a placeholder was created",
             UNASSIGNED,
         )
         hierarchy = Hierarchy(
-            circles=[circle],
-            divisions=sorted(divisions.values(), key=lambda d: d.code),
-            sub_divisions=sorted(sub_divisions.values(), key=lambda s: s.code),
+            regions=[region],
+            sub_regions=sorted(sub_regions.values(), key=lambda d: d.code),
             substations=substations,
             feeders=sorted(feeders, key=lambda f: f.code),
         )
@@ -558,7 +552,7 @@ class CymeNetworkImporter:
 
     def _count(self, hierarchy: Hierarchy, networks: list[FeederNetwork]) -> None:
         c = self.report.counts
-        c["divisions"] = len(hierarchy.divisions)
+        c["sub_regions"] = len(hierarchy.sub_regions)
         c["substations"] = len(hierarchy.substations)
         c["feeders"] = len(hierarchy.feeders)
         c["nodes"] = sum(len(n.nodes) for n in networks)

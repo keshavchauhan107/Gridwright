@@ -96,7 +96,7 @@ def merge(
     order of ``networks``. ``substation`` (all keys optional): ``id``, ``name``, ``code``, ``lonlat``, ``kvll``,
     ``mva_sc`` (three-phase fault level), ``mva_sc1``, ``x_r``, ``impedance`` {r1,x1,r0,x0 ohm at the bus},
     ``operating_kv_ln`` [3] or ``pu``, ``transformer`` {``kva``, ``z_pct``, ``x_r``, ``hv_kv``, ``count``,
-    ``no_load_loss_kw``, ``as_element``}.
+    ``no_load_loss_kw``, ``as_element``, ``tap_changer`` (default true: the bus is held at its set point)}.
 
     The id map: ``code``, ``feeders``, ``bus``, ``links`` (feeder -> link section), ``feeder_of`` (``node:<id>``,
     ``section:<id>``, ``<type>:<id>`` -> feeder code, by which feeder's head supplies it with switches as they are),
@@ -455,6 +455,8 @@ def _source(
                 f"the source of {code} is replaced by the substation bus ({origin}); it modelled the same grid",
             )
 
+    if hz := next((s["frequency_hz"] for s in srcs if s.get("frequency_hz")), None):
+        src["frequency_hz"] = hz
     hv = _num((tx or {}).get("hv_kv"))
     if sub.get("operating_kv_ln"):
         src["operating_kv_ln"] = list(sub["operating_kv_ln"])
@@ -525,8 +527,26 @@ def _source(
             "substation_transformer",
             {"kva": kva, "z_pct": z_pct, "x_r": tx_xr, "z_ohm": round(zt, 5)},
             SOURCE,
-            f"the {name} transformer is folded into the source impedance (no element, no tap changer, no losses)",
+            f"the {name} transformer is folded into the source impedance (no element, its own losses not counted)",
         )
+        if not src.get("operating_kv_ln"):
+            known_kv = [sum(op) / len(op) for s in srcs if (op := [v for v in s.get("operating_kv_ln") or [] if v])]
+            if known_kv:
+                src["operating_kv_ln"] = [round(sum(known_kv) / len(known_kv), 5)] * 3
+        if tx.get("tap_changer", True):
+            rng = float(_num(tx.get("tap_range_pct")) or load_defaults()["transformer"]["tap_range_pct"])
+            src["tap_changer"] = {"kva": kva, "range_pct": rng}
+            nominal_ln = kv / math.sqrt(3)
+            operating: Any = src.get("operating_kv_ln") or [nominal_ln]
+            pu = sum(operating) / len(operating) / nominal_ln
+            _assume(
+                assumptions,
+                "source",
+                "tap_changer",
+                {"set_point_pu": round(pu, 4), "range_pct": rng},
+                SOURCE,
+                f"the on-load tap changer of {name} holds the bus at {pu:.3f} pu, the feeders' operating voltage",
+            )
         return src, [], [], []
 
     # As an element: the source sits on the HV side, the transformer feeds the bus

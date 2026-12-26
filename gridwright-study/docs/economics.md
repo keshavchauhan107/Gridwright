@@ -17,7 +17,9 @@ Installed cost from the edits: capacitor kvar x `capacitor_per_kvar` (+ `switche
 `simple_payback_years` (0 = no investment), `npv` over `lifetime_years` at `discount_rate`, and `basis` (the
 arithmetic in words).
 
-Defaults in `defaults/assumptions.yaml#economics` (INR; reported as an assumption); give your own per request:
+Defaults in `defaults/assumptions.yaml#economics` (INR), or `#regions.<region>.economics` where the feeder lies in a
+region with its own prices (Brazil: BRL, orders of magnitude). They are reported as an assumption; give your own per
+request:
 
 ```json
 "options": {"economics": {"energy_price_per_kwh": 8.2, "demand_charge_per_kw_month": 350, "voll_per_kwh": 150,

@@ -19,15 +19,14 @@ def _walk(nodes: list[dict]) -> list[dict]:
 
 async def _chain(services: Services) -> None:
     h = services.hierarchy
-    await h.create(HierarchyLevel.CIRCLE, {"name": "East"})
-    await h.create(HierarchyLevel.DIVISION, {"name": "Eastgate", "circle_code": "EAST"})
-    await h.create(HierarchyLevel.SUB_DIVISION, {"name": "Eastgate North", "division_code": "EASTGATE"})
+    await h.create(HierarchyLevel.REGION, {"name": "East"})
+    await h.create(HierarchyLevel.SUB_REGION, {"name": "Eastgate", "region_code": "EAST"})
     await h.create(
         HierarchyLevel.SUBSTATION,
         {
             "code": "SHDN",
             "name": "Eastgate North Grid",
-            "sub_division_code": "EASTGATE_NORTH",
+            "sub_region_code": "EASTGATE",
             "location": [77.29, 28.68],
             "source_equipment_ids": ["RIVERSIDE GRID_11KV"],
         },
@@ -39,7 +38,7 @@ class TestHierarchy:
         await _chain(services)
         tree = await services.hierarchy.tree()
         east = next(c for c in tree if c["code"] == "EAST")
-        assert east["children"][0]["children"][0]["children"][0]["code"] == "SHDN"
+        assert east["children"][0]["children"][0]["code"] == "SHDN"
 
     async def test_tree_says_where_each_feeder_can_be_drawn(self, services: Services) -> None:
         tree = await services.hierarchy.tree()
@@ -59,16 +58,16 @@ class TestHierarchy:
 
     async def test_parent_must_exist_and_codes_unique(self, services: Services) -> None:
         with pytest.raises(NotFoundError, match="Parent"):
-            await services.hierarchy.create(HierarchyLevel.DIVISION, {"name": "X", "circle_code": "NOPE"})
-        await services.hierarchy.create(HierarchyLevel.CIRCLE, {"name": "West"})
+            await services.hierarchy.create(HierarchyLevel.SUB_REGION, {"name": "X", "region_code": "NOPE"})
+        await services.hierarchy.create(HierarchyLevel.REGION, {"name": "West"})
         with pytest.raises(ConflictError):
-            await services.hierarchy.create(HierarchyLevel.CIRCLE, {"name": "west"})
+            await services.hierarchy.create(HierarchyLevel.REGION, {"name": "west"})
 
     async def test_delete_requires_cascade(self, services: Services) -> None:
         await _chain(services)
         with pytest.raises(ConflictError, match="cascade"):
-            await services.hierarchy.delete(HierarchyLevel.CIRCLE, "EAST")
-        deleted = await services.hierarchy.delete(HierarchyLevel.CIRCLE, "EAST", cascade=True)
+            await services.hierarchy.delete(HierarchyLevel.REGION, "EAST")
+        deleted = await services.hierarchy.delete(HierarchyLevel.REGION, "EAST", cascade=True)
         assert "substation:SHDN" in deleted
         assert await services.hierarchy.search("Eastgate") == []
 

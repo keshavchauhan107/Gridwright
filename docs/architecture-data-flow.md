@@ -364,7 +364,8 @@ on every read.
 ```mermaid
 flowchart LR
     subgraph DBT["PostgreSQL (one schema) or MemoryStore"]
-        H[("circle · division · sub_division<br/>substation · feeder (map_crs)")]
+        H[("region · sub_region<br/>substation · feeder (map_crs)")]
+        GR[("structure · power_transformer · hv_line<br/>lv_segment · lv_load · load_profile · …")]
         NT[("node · section · device<br/>customer_load · equipment")]
         SD[("sld_diagram<br/>JSONB parts · revision · source")]
         CS[("coordinate_system<br/>EPSG:4326 · SLD-GRID")]
@@ -619,9 +620,9 @@ These are the dashed arrows above, checked against the code on 2026-10-28.
 | # | Gap | Where | Effect |
 |---|---|---|---|
 | 1 | No automated route from gridwright-vision output into the platform. Nothing packages `network.json` + `sld.json` into a `.nahb` with a hierarchy and equipment, and the backend never calls `POST /convert`. | `prompt.md` §19.8 (open question) | Converted drawings stay in `--out` until someone builds a `.nahb` by hand. |
-| 2 | `.nahb` import over REST and `gridwright db import-files` save networks but not `diagrams/<f>.sld.json`. Only the `MemoryStore` workspace load keeps them. | [files.py `import_nahb`](../backend/src/gridwright/api/v1/files.py#L40), [file_migration.py](../backend/src/gridwright/services/file_migration.py) | An imported vision SLD is replaced by an automatic layout on the first `GET /sld`, so the "over the drawing" placement is lost. |
+| 2 | `.nahb` import over REST and `gridwright db import-files` save networks but not `diagrams/<f>.sld.json`. Only the `MemoryStore` workspace load keeps them. | [files.py `import_nahb`](../backend/src/gridwright/api/v1/files.py#L41), [file_migration.py](../backend/src/gridwright/services/file_migration.py) | An imported vision SLD is replaced by an automatic layout on the first `GET /sld`, so the "over the drawing" placement is lost. |
 | 3 | gridwright-vision's underlay `href` is a relative file name, and no backend route serves it. Sketch underlays use `/api/v1/sketches/{job}/files/processed`. | `sld.build_sld`, [sld_service.py](../backend/src/gridwright/services/sld_service.py) | Even with gap 2 fixed, the canvas cannot show the drawing under a vision SLD. |
-| 4 | Vision networks have `lonlat = null` on every node. | `build.build_network`; [geojson.py `node_coordinates`](../backend/src/gridwright/services/geojson.py#L54) | The feeder is missing from the geo map and GEO rules have nothing to check until it is placed on the map. The schematic view still works from the SLD anchors. |
+| 4 | Vision networks have `lonlat = null` on every node. | `build.build_network`; [geojson.py `node_coordinates`](../backend/src/gridwright/services/geojson.py#L55) | The feeder is missing from the geo map and GEO rules have nothing to check until it is placed on the map. The schematic view still works from the SLD anchors. |
 | 5 | Resolved by design on 2026-11-02: the SLD view always shows the automatic layout, never the drawing. `POST /sld/redraw` is gone, and a stored diagram over a drawing (`source = sketch` or an underlay) is laid out again on read. | [`_over_drawing`](../backend/src/gridwright/services/sld_service.py#L114), [`SldService.get`](../backend/src/gridwright/services/sld_service.py#L62) | The drawing with the SLD over it is shown only in the sketch review; a vision SLD over its drawing would also be laid out again (gaps 2 and 3 only matter for that review-style view). |
 | 6 | The two image→feeder routes duplicate the symbol catalogue and kind boxes: `catalogue.SYMBOLS` ↔ `sketch/symbols.yaml`, and `sld.KINDS` ↔ backend `KINDS` ↔ `sld-symbols.ts`. | flow docs [23](flows/23-gridwright-vision-standalone.md) §10, [24](flows/24-sld-diagram.md) | They must be changed together. Only the schemas are drift-tested. |
 

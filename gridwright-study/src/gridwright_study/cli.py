@@ -75,7 +75,7 @@ def export(
     library: Annotated[Path | None, typer.Option(help="equipment list JSON")] = None,
     out: Annotated[Path | None, typer.Option()] = None,
     check: bool = True,
-    frequency: Annotated[float, typer.Option(help="Hz")] = 50.0,
+    frequency: Annotated[float | None, typer.Option(help="Hz (default: the network's own)")] = None,
 ) -> None:
     """Export a feeder to an OpenDSS script. NETWORK may also be {network, equipment} in one file."""
     from gridwright_study.core.engine import Engine

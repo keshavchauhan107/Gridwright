@@ -1,6 +1,6 @@
 # Persistence: store port and database
 
-> Part of the [flow docs](README.md). Last verified against the code: 2026-10-19.
+> Part of the [flow docs](README.md). Last verified against the code: 2026-12-26.
 
 ## 1. What it does
 
@@ -15,7 +15,7 @@ Services never talk to a database directly. They depend on the `Store` protocol,
   schema.
 
 The schema needs no extensions. Coordinates are `lon`/`lat` float columns, and embeddings are `real[]`. A user with
-rights only inside its own schema can run it. Alembic migrations `0001`…`0005` create the schema and run on startup.
+rights only inside its own schema can run it. Alembic migrations `0001`…`0008` create the schema and run on startup.
 Reads are designed for a **remote** database at about 0.5 s per round trip: a feeder or the whole hierarchy loads in
 **one statement** via JSON aggregation, and the map overview is set-based and cached by a fingerprint.
 
@@ -26,13 +26,15 @@ ADRs: [0005 store port](../adr/0005-store-port.md) and
 
 | Trigger | Where | Calls |
 |---|---|---|
-| App startup | [container.py:69](../../backend/src/gridwright/services/container.py#L69) `build_services` | `MemoryStore(workspace_file)` or `PostgresStore(create_engine(...), session_factory(...))` |
+| App startup | [container.py:83](../../backend/src/gridwright/services/container.py#L83) `build_services` | `MemoryStore(workspace_file)` or `PostgresStore(create_engine(...), session_factory(...))` |
 | App startup (DB) | [database.py:25](../../backend/src/gridwright/services/database.py#L25) `prepare_database` | `db.session.migrate` → Alembic `upgrade head` |
-| Every service read/write | `services.store.*` (e.g. [network_service.py:72](../../backend/src/gridwright/services/network_service.py#L72) `apply`) | `get_network`, `save_network`, `append_commands`, … |
-| `gridwright db upgrade` | [cli.py:254](../../backend/src/gridwright/cli.py#L254) | `migrate(engine, schema)` |
-| `gridwright db status` | [cli.py:271](../../backend/src/gridwright/cli.py#L271) | row count of every table in the schema |
-| `gridwright db import-files [--var DIR]` | [cli.py:302](../../backend/src/gridwright/cli.py#L302) | [`import_workspace_files`](../../backend/src/gridwright/services/file_migration.py#L25) |
-| `gridwright import-cyme --db` | [cli.py:76](../../backend/src/gridwright/cli.py#L76) | `import_service.persist_import` (one transaction + `import_job` row) |
+| Every service read/write | `services.store.*` (e.g. [network_service.py:77](../../backend/src/gridwright/services/network_service.py#L77) `apply`) | `get_network`, `save_network`, `append_commands`, … |
+| `gridwright db upgrade` | [cli.py:253](../../backend/src/gridwright/cli.py#L253) | `migrate(engine, schema)` |
+| `gridwright db status` | [cli.py:270](../../backend/src/gridwright/cli.py#L270) | row count of every table in the schema |
+| `gridwright db import-files [--var DIR]` | [cli.py:303](../../backend/src/gridwright/cli.py#L303) | [`import_workspace_files`](../../backend/src/gridwright/services/file_migration.py#L26) |
+| `gridwright import-cyme --db` | [cli.py:31](../../backend/src/gridwright/cli.py#L31) | `import_service.persist_import` (one transaction + `import_job` row) |
+| `gridwright-etl run PATH --db [--replace]` | [cli.py:56](../../gridwright-etl/src/gridwright_etl/cli.py#L56) | `import_service.persist_document` (one transaction; `--replace` clears the old networks first) |
+| `GET /api/v1/grid…` | [grid.py](../../backend/src/gridwright/api/v1/grid.py) | `Store.grid(substation=, feeder=)`, `Store.save_grid` (`.nahb` import) → [`db/grid_repository.py`](../../backend/src/gridwright/db/grid_repository.py) |
 | `alembic …` (manual) | [backend/alembic.ini](../../backend/alembic.ini) → [migrations/env.py](../../backend/src/gridwright/db/migrations/env.py) | builds an engine from `Settings` |
 
 ## 3. Flow at a glance
@@ -73,13 +75,13 @@ sequenceDiagram
 
 ### 4.1 The port: `store/base.py`
 
-[`Store`](../../backend/src/gridwright/store/base.py#L34) is a `typing.Protocol`. Adapters do not inherit from it; they
+[`Store`](../../backend/src/gridwright/store/base.py#L35) is a `typing.Protocol`. Adapters do not inherit from it; they
 match it structurally.
 
 | Method | Contract |
 |---|---|
-| `hierarchy() -> Hierarchy` | all five levels (circles … feeders) |
-| `save_entity(entity)` | upsert one `Circle \| Division \| SubDivision \| Substation \| Feeder` |
+| `hierarchy() -> Hierarchy` | all four levels (regions … feeders) |
+| `save_entity(entity)` | upsert one `Region \| SubRegion \| Substation \| Feeder` |
 | `delete_entity(kind, code)` | delete one entity. Raises `NotFoundError` if absent. |
 | `get_network(code) -> FeederNetwork` | full feeder content. Raises `NotFoundError` if the feeder does not exist. |
 | `save_network(net)` | replace the feeder's full content (the feeder entity must exist) |
@@ -92,9 +94,9 @@ match it structurally.
 | `mark_undone(id)` | flag a record as undone |
 | `close()` | flush or dispose |
 
-[`CommandRecord`](../../backend/src/gridwright/store/base.py#L22) has the fields `id`, `feeder_code`, `thread_id`,
+[`CommandRecord`](../../backend/src/gridwright/store/base.py#L23) has the fields `id`, `feeder_code`, `thread_id`,
 `actor`, `summary`, `commands`, `inverse`, `created_at` and `undone`.
-[`hierarchy_entities(h)`](../../backend/src/gridwright/store/base.py#L17) lists entities parents first. Importers use it
+[`hierarchy_entities(h)`](../../backend/src/gridwright/store/base.py#L18) lists entities parents first. Importers use it
 so that foreign keys are satisfied.
 
 Other stores follow the same pattern: a protocol with a file adapter and a Postgres adapter, chosen in
@@ -130,7 +132,7 @@ Other stores follow the same pattern: a protocol with a file adapter and a Postg
      `etag=None`, so there is no 304 in workspace mode.
    - `history()` filters `_history` newest first.
 3. **Writes.** Every mutator takes `self._lock` (an `asyncio.Lock`), changes the dicts and calls
-   [`_save()`](../../backend/src/gridwright/store/memory.py#L52).
+   [`_save()`](../../backend/src/gridwright/store/memory.py#L62).
    - `save_entity` sorts the level list by code. For a new `Feeder` it also creates an empty
      `FeederNetwork(head_node_id="")`.
    - `delete_entity` of a feeder also drops its network.
@@ -140,7 +142,7 @@ Other stores follow the same pattern: a protocol with a file adapter and a Postg
    - `mark_undone` sets `undone=True` on the record.
 4. **Coalesced autosave.** `_save()` only marks the store dirty and starts one `_delayed_flush` task if none is
    running. The task sleeps `save_delay_s = 0.5` s and then calls
-   [`flush()`](../../backend/src/gridwright/store/memory.py#L64). `flush()`:
+   [`flush()`](../../backend/src/gridwright/store/memory.py#L65). `flush()`:
    - Builds a `NahbDocument` with all networks, the full library (`prune_equipment=False`) and the **last 500**
      history records. It does this under the lock, unless the lock is already held.
    - Serialises and seals it with `nahb_bytes(..., keyring=self.keyring)`.
@@ -156,24 +158,24 @@ There are no transactions in workspace mode. Each method is atomic with respect 
 
 ### 4.3 `PostgresStore` (database mode)
 
-[`PostgresStore(engine, sessions)`](../../backend/src/gridwright/store/postgres.py#L44) holds the `AsyncEngine`, an
+[`PostgresStore(engine, sessions)`](../../backend/src/gridwright/store/postgres.py#L43) holds the `AsyncEngine`, an
 `async_sessionmaker` and two process-local caches: `_library` and `_overview`. Every method opens its own session:
 
 | Method | Session | SQL (via `db/repository.py`) |
 |---|---|---|
-| [`hierarchy`](../../backend/src/gridwright/store/postgres.py#L53) | read | `load_hierarchy`: **1 statement** |
-| [`save_entity`](../../backend/src/gridwright/store/postgres.py#L57) | `transaction` | `upsert_hierarchy` with a one-entity `Hierarchy`: `INSERT … ON CONFLICT (code) DO UPDATE` |
-| [`delete_entity`](../../backend/src/gridwright/store/postgres.py#L61) | `transaction` | `DELETE … WHERE code=`. `rowcount == 0` raises `NotFoundError`. FK `ON DELETE CASCADE` removes a feeder's nodes, sections, devices, loads and SLD diagram. |
-| [`get_network`](../../backend/src/gridwright/store/postgres.py#L68) | read | `load_network`: **1 statement** |
-| [`save_network`](../../backend/src/gridwright/store/postgres.py#L72) | `transaction` | `replace_network` (§4.4) |
-| [`get_diagram`](../../backend/src/gridwright/store/postgres.py#L76) / [`save_diagram`](../../backend/src/gridwright/store/postgres.py#L80) | read / `transaction` | [`load_diagram`](../../backend/src/gridwright/db/repository.py#L564) (`session.get`), [`save_diagram`](../../backend/src/gridwright/db/repository.py#L580) (`INSERT … ON CONFLICT (feeder_code) DO UPDATE`) |
-| [`node_index`](../../backend/src/gridwright/store/postgres.py#L84) | read | `SELECT feeder_code, id FROM node` |
-| [`overview`](../../backend/src/gridwright/store/postgres.py#L92) | read, under `_overview_lock` | `network_fingerprint` (1 statement). `load_overview` runs only when the fingerprint changed. |
-| [`library`](../../backend/src/gridwright/store/postgres.py#L100) | read once | `list_equipment(limit=100_000)`, cached in `_library` |
-| [`save_equipment`](../../backend/src/gridwright/store/postgres.py#L106) | `transaction` | `upsert_equipment` (chunks of 5000), then `_library = None` |
-| [`append_commands`](../../backend/src/gridwright/store/postgres.py#L111) | `transaction` | `INSERT edit_command` with `command={summary, commands}` and `inverse={commands}`. `flush` returns the `id`. |
-| [`history`](../../backend/src/gridwright/store/postgres.py#L124) | read | `SELECT … WHERE feeder_code= ORDER BY id DESC LIMIT n`, which uses `ix_edit_command_feeder_id` |
-| [`mark_undone`](../../backend/src/gridwright/store/postgres.py#L149) | `transaction` | `UPDATE edit_command SET command = command ‖ {"undone": true}` |
+| [`hierarchy`](../../backend/src/gridwright/store/postgres.py#L52) | read | `load_hierarchy`: **1 statement** |
+| [`save_entity`](../../backend/src/gridwright/store/postgres.py#L56) | `transaction` | `upsert_hierarchy` with a one-entity `Hierarchy`: `INSERT … ON CONFLICT (code) DO UPDATE` |
+| [`delete_entity`](../../backend/src/gridwright/store/postgres.py#L60) | `transaction` | `DELETE … WHERE code=`. `rowcount == 0` raises `NotFoundError`. FK `ON DELETE CASCADE` removes a feeder's nodes, sections, devices, loads and SLD diagram. |
+| [`get_network`](../../backend/src/gridwright/store/postgres.py#L67) | read | `load_network`: **1 statement** |
+| [`save_network`](../../backend/src/gridwright/store/postgres.py#L71) | `transaction` | `replace_network` (§4.4) |
+| [`get_diagram`](../../backend/src/gridwright/store/postgres.py#L75) / [`save_diagram`](../../backend/src/gridwright/store/postgres.py#L79) | read / `transaction` | [`load_diagram`](../../backend/src/gridwright/db/repository.py#L604) (`session.get`), [`save_diagram`](../../backend/src/gridwright/db/repository.py#L626) (`INSERT … ON CONFLICT (feeder_code) DO UPDATE`) |
+| [`node_index`](../../backend/src/gridwright/store/postgres.py#L83) | read | `SELECT feeder_code, id FROM node` |
+| [`overview`](../../backend/src/gridwright/store/postgres.py#L103) | read, under `_overview_lock` | `network_fingerprint` (1 statement). `load_overview` runs only when the fingerprint changed. |
+| [`library`](../../backend/src/gridwright/store/postgres.py#L127) | read once | `list_equipment(limit=100_000)`, cached in `_library` |
+| [`save_equipment`](../../backend/src/gridwright/store/postgres.py#L133) | `transaction` | `upsert_equipment` (chunks of 5000), then `_library = None` |
+| [`append_commands`](../../backend/src/gridwright/store/postgres.py#L138) | `transaction` | `INSERT edit_command` with `command={summary, commands}` and `inverse={commands}`. `flush` returns the `id`. |
+| [`history`](../../backend/src/gridwright/store/postgres.py#L151) | read | `SELECT … WHERE feeder_code= ORDER BY id DESC LIMIT n`, which uses `ix_edit_command_feeder_id` |
+| [`mark_undone`](../../backend/src/gridwright/store/postgres.py#L176) | `transaction` | `UPDATE edit_command SET command = command ‖ {"undone": true}` |
 | `close` | — | `engine.dispose()` |
 
 `undone` is not a column. It is stored inside the `command` JSONB.
@@ -185,14 +187,14 @@ Services never see ORM objects.
 
 **Writes (bulk Core statements)**
 
-- [`_upsert(session, model, rows, keys)`](../../backend/src/gridwright/db/repository.py#L51) issues
+- [`_upsert(session, model, rows, keys)`](../../backend/src/gridwright/db/repository.py#L55) issues
   `INSERT … VALUES (…) ON CONFLICT (keys) DO UPDATE SET <non-key cols> = excluded.*` in chunks of
   `CHUNK = 5000` rows. With no non-key columns it issues `DO NOTHING`.
-- [`_insert`](../../backend/src/gridwright/db/repository.py#L63) runs an executemany `INSERT` per 5000-row chunk.
-- [`upsert_equipment`](../../backend/src/gridwright/db/repository.py#L69) upserts on the key `(type, id)`.
-- [`upsert_hierarchy`](../../backend/src/gridwright/db/repository.py#L121) upserts level by level, parents first. A
+- [`_insert`](../../backend/src/gridwright/db/repository.py#L69) runs an executemany `INSERT` per 5000-row chunk.
+- [`upsert_equipment`](../../backend/src/gridwright/db/repository.py#L75) upserts on the key `(type, id)`.
+- [`upsert_hierarchy`](../../backend/src/gridwright/db/repository.py#L127) upserts level by level, parents first. A
   substation's `location` becomes `lon`/`lat`.
-- [`replace_network(session, net)`](../../backend/src/gridwright/db/repository.py#L250) replaces a feeder's content
+- [`replace_network(session, net)`](../../backend/src/gridwright/db/repository.py#L261) replaces a feeder's content
   wholesale:
   1. `session.get(FeederRow, code)`. Raises `NotFoundError` if the row is missing.
   2. `DELETE` the `customer_load`, `device`, `section` and `node` rows of the feeder, children first.
@@ -205,20 +207,20 @@ Services never see ORM objects.
 
 **Reads (one round trip each)**
 
-- [`_rows_json(columns, order_by, *where)`](../../backend/src/gridwright/db/repository.py#L333) builds a scalar
+- [`_rows_json(columns, order_by, *where)`](../../backend/src/gridwright/db/repository.py#L345) builds a scalar
   subquery:
   `SELECT coalesce(json_agg(json_build_array(cols…) ORDER BY …), '[]'::json) FROM t WHERE …`. It returns all
   matching rows as one JSON array of arrays. `_json()` decodes the value when the driver returns a string.
-- [`load_hierarchy`](../../backend/src/gridwright/db/repository.py#L175) runs **one `SELECT` with five `_rows_json`
-  subqueries**, one per level, and rebuilds `Circle`/`Division`/`SubDivision`/`Substation`/`Feeder`.
-- [`load_network(session, code)`](../../backend/src/gridwright/db/repository.py#L351) runs **one `SELECT`** from
+- [`load_hierarchy`](../../backend/src/gridwright/db/repository.py#L178) runs **one `SELECT` with four `_rows_json`
+  subqueries**, one per level, and rebuilds `Region`/`SubRegion`/`Substation`/`Feeder`.
+- [`load_network(session, code)`](../../backend/src/gridwright/db/repository.py#L369) runs **one `SELECT`** from
   `feeder WHERE code = :code`. It returns `head_node_id`, `source` and four `_rows_json` subqueries: nodes (by id),
   sections (by id), devices (by type, id) and customer loads (by device, customer). No row means `NotFoundError`.
   The tuples are mapped back to `Node`, `Section`, `Device` and `CustomerLoad`, and enums are re-validated.
-- [`network_fingerprint`](../../backend/src/gridwright/db/repository.py#L455) computes
+- [`network_fingerprint`](../../backend/src/gridwright/db/repository.py#L483) computes
   `md5(string_agg(concat_ws(':', code, version, mode, updated_at), ',' ORDER BY code))` over `feeder`. The value
   changes when a feeder is added, removed or edited, or when its mode changes.
-- [`load_overview`](../../backend/src/gridwright/db/repository.py#L473) builds the overview set-based:
+- [`load_overview`](../../backend/src/gridwright/db/repository.py#L512) builds the overview set-based:
   - **Sections:** one join `section ⋈ feeder ⋈ node a (from) ⋈ node b (to)` for non-schematic feeders with
     coordinates on both ends. An `EXISTS` subquery on open switching devices (served by the partial index
     `ix_device_open_switch`) marks a section as open.
@@ -228,14 +230,14 @@ Services never see ORM objects.
   The result is a GeoJSON `FeatureCollection` with `section:<id>` LineStrings (with `vertices`) and `source:<id>`
   Points. `PostgresStore.overview` caches it as `(fingerprint, collection)`, and the route sends the fingerprint as
   the `ETag`. See [05-map-overview-and-feeder-loading.md](05-map-overview-and-feeder-loading.md).
-- [`list_equipment`](../../backend/src/gridwright/db/repository.py#L105) runs `SELECT … ORDER BY type, id` with an
+- [`list_equipment`](../../backend/src/gridwright/db/repository.py#L111) runs `SELECT … ORDER BY type, id` with an
   optional type filter and an `ILIKE` on the id.
 
 ### 4.5 `db/session.py`: engine, sessions, transactions
 
 - [`async_url`](../../backend/src/gridwright/db/session.py#L22) rewrites `postgres://` and `postgresql://` to
   `postgresql+asyncpg://`.
-- [`create_engine(settings)`](../../backend/src/gridwright/db/session.py#L30) calls `create_async_engine` with:
+- [`create_engine(settings)`](../../backend/src/gridwright/db/session.py#L51) calls `create_async_engine` with:
   - `pool_size=GRIDWRIGHT_DB_POOL_SIZE`. `max_overflow` is SQLAlchemy's default.
   - `pool_pre_ping=GRIDWRIGHT_DB_POOL_PRE_PING` (default **off**). A ping costs one extra round trip per checkout, about
     0.5–0.8 s to a remote cloud database.
@@ -247,13 +249,13 @@ Services never see ORM objects.
     statement is rewritten to the configured schema.
 
   It raises `DependencyUnavailableError` when no URL is set.
-- [`session_factory(engine)`](../../backend/src/gridwright/db/session.py#L44) returns an
+- [`session_factory(engine)`](../../backend/src/gridwright/db/session.py#L68) returns an
   `async_sessionmaker(expire_on_commit=False)`. Objects stay readable after commit, e.g. the `id` returned by
   `append_commands`.
-- [`transaction(factory)`](../../backend/src/gridwright/db/session.py#L48) is `async with factory() as session,
+- [`transaction(factory)`](../../backend/src/gridwright/db/session.py#L73) is `async with factory() as session,
   session.begin()`. It commits on normal exit and rolls back on exception. Read methods use a plain
   `async with self.sessions()`, whose implicit transaction is rolled back on close.
-- [`ping`](../../backend/src/gridwright/db/session.py#L54) runs `SELECT 1`, used by `/ready`.
+- [`ping`](../../backend/src/gridwright/db/session.py#L78) runs `SELECT 1`, used by `/ready`.
 
 **Transaction boundaries are per store call, not per service operation.** For example:
 
@@ -266,10 +268,10 @@ A failure between the calls leaves the earlier ones committed.
 
 ### 4.6 Migrations: Alembic
 
-- [`migrate(engine, schema)`](../../backend/src/gridwright/db/session.py#L86) opens `engine.begin()` and calls
+- [`migrate(engine, schema)`](../../backend/src/gridwright/db/session.py#L148) opens `engine.begin()` and calls
   `conn.run_sync(upgrade_schema, schema)`.
-  [`upgrade_schema`](../../backend/src/gridwright/db/session.py#L73) does three things:
-  1. Runs [`ensure_schema`](../../backend/src/gridwright/db/session.py#L64), which issues `CREATE SCHEMA` only if
+  [`upgrade_schema`](../../backend/src/gridwright/db/session.py#L107) does three things:
+  1. Runs [`ensure_schema`](../../backend/src/gridwright/db/session.py#L88), which issues `CREATE SCHEMA` only if
      `information_schema.schemata` lacks it. An existing schema needs no database-level rights.
   2. Builds an Alembic `Config` in code, with `script_location` = `db/migrations` and `attributes["connection"]` /
      `attributes["schema"]` set.
@@ -294,13 +296,16 @@ A failure between the calls leaves the earlier ones committed.
 | [`0003_rulebook_validation_llm`](../../backend/src/gridwright/db/migrations/versions/0003_rulebook_validation_llm.py) | 2026-10-14 | `rulebook`, `rule_definition`, `rule_change`, `validation_run`, `validation_finding`, `llm_call`. The rows come from startup sync, not from the migration. |
 | [`0004_sketch_import`](../../backend/src/gridwright/db/migrations/versions/0004_sketch_import.py) | 2026-10-15 | `sketch_job`, `sketch_file`, `sketch_revision`, `sketch_correction` |
 | [`0005_network_read_indexes`](../../backend/src/gridwright/db/migrations/versions/0005_network_read_indexes.py) | 2026-10-17 | partial index `ix_device_open_switch (feeder_code, section_id) WHERE state='open'` and `ix_edit_command_feeder_id (feeder_code, id)` |
+| [`0006_sld_diagram`](../../backend/src/gridwright/db/migrations/versions/0006_sld_diagram.py) | 2026-10-28 | `coordinate_system`, `sld_diagram`, `feeder.map_crs`; drops `node.schematic_x/y` |
+| [`0007_sld_document`](../../backend/src/gridwright/db/migrations/versions/0007_sld_document.py) | 2026-11-12 | diagrams become SLD documents 2.0 |
+| [`0008_cim_hierarchy_grid`](../../backend/src/gridwright/db/migrations/versions/0008_cim_hierarchy_grid.py) | 2026-12-25 | `circle` → `region`, `division` → `sub_region` (rows kept), `sub_division` folded into its division; the grid tables `structure`, `power_transformer`, `substation_equipment`, `hv_line`, `hv_segment`, `lv_segment`, `lv_load`, `load_profile`; new columns `node.structure_id`, `feeder.power_transformer_id`, `customer_load.customers` and `.energy_kwh_year` |
 
 `tests/integration/test_postgres.py::test_migrations_match_the_models` asserts that the Alembic head equals the ORM
 models (no drift).
 
 ### 4.7 Moving a workspace into the database: `gridwright db import-files`
 
-[`import_workspace_files(settings, var_dir=None)`](../../backend/src/gridwright/services/file_migration.py#L25):
+[`import_workspace_files(settings, var_dir=None)`](../../backend/src/gridwright/services/file_migration.py#L26):
 
 1. `create_engine` + `migrate`.
 2. If `<var>/workspace.nahb` exists, it calls `read_nahb`. Then, in **one transaction**, it runs `upsert_equipment`,
@@ -322,17 +327,22 @@ All tables live in the configured schema. "TS" means `created_at` + `updated_at`
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `circle` / `division` / `sub_division` | upper hierarchy levels | PK `code`; `name`, `aliases text[]`; parent FK `circle_code` / `division_code` (`ON UPDATE CASCADE`); TS |
-| `substation` | grid substation | PK `code`; `sub_division_code` FK; `voltage_primary_kv`, `voltage_secondary_kv`, `lon`, `lat`, `source_equipment_ids text[]`, `capacity_mva`; TS |
+| `region` / `sub_region` | upper hierarchy levels | PK `code`; `name`, `aliases text[]`; parent FK `region_code` (`ON UPDATE CASCADE`); TS |
+| `substation` | grid substation | PK `code`; `sub_region_code` FK; `voltage_primary_kv`, `voltage_secondary_kv`, `lon`, `lat`, `source_equipment_ids text[]`, `capacity_mva`; TS |
 | `coordinate_system` | coordinate systems positions are stored in (migration 0006) | PK `id`; `kind` (`geographic`/`diagram`, check), `name`, `units`, `axis_order`, `y_axis`, `epsg`, `grid`, `definition` JSONB. Seeded: `EPSG:4326` (map) and `SLD-GRID` (diagram units, y down, grid 20) |
-| `feeder` | feeder entity + network header | PK `code`; `substation_code` FK; `voltage_kv`, `mode` (geo/schematic), `status` (draft/approved/imported), `head_node_id`, `source` JSONB, **`version`** (+1 per save), `map_crs` FK → `coordinate_system` (default `EPSG:4326`: the system of `node.lon/lat` and `section.vertices`); TS |
-| `node` | network node | PK (`feeder_code`, `id`); `lon`, `lat` (map, `feeder.map_crs`), `label`; FK feeder `ON DELETE CASCADE`; `ix_node_id`. `schematic_x`/`schematic_y` were dropped in 0006 |
+| `feeder` | feeder entity + network header | PK `code`; `substation_code` FK; `voltage_kv`, `power_transformer_id`, `mode` (geo/schematic), `status` (draft/approved/imported), `head_node_id`, `source` JSONB, **`version`** (+1 per save), `map_crs` FK → `coordinate_system` (default `EPSG:4326`: the system of `node.lon/lat` and `section.vertices`); TS |
+| `node` | network node | PK (`feeder_code`, `id`); `lon`, `lat` (map, `feeder.map_crs`), `label`, `structure_id`; FK feeder `ON DELETE CASCADE`; `ix_node_id`. `schematic_x`/`schematic_y` were dropped in 0006 |
 | `section` | edge between two nodes | PK (`feeder_code`, `id`); `from_node`, `to_node` (composite FKs to `node`), `phase`, `vertices` JSONB; `ix_section_from`, `ix_section_to` |
 | `device` | device on a section | PK (`feeder_code`, `type`, `id`); `section_id` (FK to section), `location`, `equipment_id`, `phase`, `state`, `length_m`, `normal_feeding_node`, `label`, `attributes` JSONB; `ix_device_section`, `ix_device_equipment`, partial `ix_device_open_switch` |
 | `sld_diagram` | single-line diagram of a feeder ([24](24-sld-diagram.md)) | PK/FK `feeder_code` (`ON DELETE/UPDATE CASCADE`); `coordinate_system_id` FK (default `SLD-GRID`), `format_version`, `source` (auto/sketch/vision/user/migrated), `revision`, `elements`, `buses`, `junctions`, `wires` JSONB arrays, `underlay` JSONB, `updated_by`, `updated_at` |
-| `customer_load` | spot load per customer **per phase** | PK (`feeder_code`, `device_id`, `customer_id`, `phase`); `consumer_class`, `kva`, `power_factor_pct`, `load_year` |
+| `customer_load` | spot load per customer **per phase** | PK (`feeder_code`, `device_id`, `customer_id`, `phase`); `consumer_class`, `kva`, `power_factor_pct`, `load_year`, `customers`, `energy_kwh_year` |
+| `structure` | pole, tower or other support ([data model](../data-model.md#the-grid-around-the-feeders)) | PK `id`; `kind`, `lon`, `lat`, `ground_elevation_m`, `height_m`, `material`, `shape`, `strength_dan`, `attributes` JSONB; `ix_structure_lon_lat` |
+| `power_transformer`, `substation_equipment` | equipment inside a substation | PK `id`; `substation_code` FK (`ON DELETE CASCADE`), indexed; ratings, nodes, `lon`, `lat` |
+| `hv_line` / `hv_segment` | high-voltage lines and their spans | PK `id`; `hv_segment.line_id` FK (cascade), indexed; `path` JSONB, `from_structure`, `to_structure` |
+| `lv_segment` / `lv_load` | low-voltage spans and load totals | `feeder_code` FK (cascade); `ix_lv_segment_feeder_transformer`; load PK (`feeder_code`, `transformer_id`, `node`, `consumer_class`, `phase`) |
+| `load_profile` | daily curve of a consumer class or feeder | PK (`owner_kind`, `owner`, `day_type`); `values` JSONB |
 | `equipment` | library record | PK (`type`, `id`); `description`, `rated_kv`, `phases`, `rated_current_a`, `rated_kva`, `params` JSONB, `raw` JSONB, `source`; `ix_equipment_type_kv`; TS |
-| `import_job` | `import-cyme --db` audit | PK uuid `id`; `source`, `status`, `started_at`, `finished_at`, `counts`, `report` JSONB |
+| `import_job` | audit of `import-cyme --db` and `gridwright-etl run --db` | PK uuid `id`; `source`, `status`, `started_at`, `finished_at`, `counts`, `report` JSONB |
 | `edit_command` | edit log / undo | PK bigserial `id`; `feeder_code`, `thread_id`, `actor`, `command` JSONB (`summary`, `commands`, `undone`), `inverse` JSONB, `created_at`; `ix_edit_command_feeder_id`. No FK, so it outlives deleted feeders. |
 | `chat_thread` | conversation | PK `id`; `title`, `created_at`, `updated_at` (indexed), `summary`, `summarised_until`, `entities` JSONB, `pending` JSONB |
 | `chat_message` | message in a thread | PK (`thread_id`, `seq`); `id`, `role`, `content`, `agent`, `steps`, `actions`, `suggestions`, `ui`, `attachments` JSONB |
@@ -470,3 +480,4 @@ GRIDWRIGHT_TEST_DATABASE_URL=postgresql://user:pass@host/db GRIDWRIGHT_TEST_DATA
 | 2026-10-19 | Flow documented | — |
 | 2026-10-28 | Map and SLD separated: `coordinate_system` table, `feeder.map_crs`, `sld_diagram` table, `node.schematic_x/y` dropped (0006); store port `get_diagram`/`save_diagram`; memory store keeps diagrams in the workspace `.nahb` | `db/models.py`, `db/repository.py`, `db/migrations/versions/0006_sld_diagram.py`, `store/*` |
 | 2026-11-15 | Workspace file is a sealed `.nahb` (ADR 0013): `MemoryStore(keyring=)`, `import_workspace_files` opens it with the settings' key ring; convert an old plain workspace with `gridwright nahb seal var/workspace.nahb` | `store/memory.py`, `services/container.py`, `services/file_migration.py` |
+| 2026-12-26 | CIM hierarchy (`region`, `sub_region`) and the grid tables (migration 0008); store port gains the grid; the workspace `.nahb` keeps it in `grid.json`; `persist_document` and `clear_networks` | `db/models.py`, `db/grid_repository.py`, `store/*`, `services/import_service.py` |

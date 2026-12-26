@@ -220,6 +220,7 @@ def _customers(feeder: Feeder, tree: _Tree, options: dict[str, Any]) -> tuple[di
     given = {str(k): float(v) for k, v in (options.get("customers") or {}).items()}
     supply_points = options.get("basis") == "supply_points"
     cust: dict[str, float] = {}
+    counted: set[str] = set()
     info = {"supply_points": 0, "customers_given": 0, "customers_estimated": 0}
     for ld in feeder.loads:
         node = feeder.load_node(ld)
@@ -227,7 +228,17 @@ def _customers(feeder: Feeder, tree: _Tree, options: dict[str, Any]) -> tuple[di
             continue
         info["supply_points"] += 1
         attrs = (feeder.device(ld["device_id"], "spot_load") or {}).get("attributes") or {}
-        n = given.get(ld["device_id"], attrs.get("customers") or attrs.get("customer_count"))
+        # A device total (option or attribute) covers all its load records; a record can also carry its own count.
+        n = given.get(ld["device_id"])
+        if n is None:
+            n = ld.get("customers")
+        elif ld["device_id"] in counted:
+            continue
+        if n is None and ld["device_id"] not in counted:
+            n = attrs.get("customers") or attrs.get("customer_count")
+        elif n is None:
+            n = 0.0 if attrs.get("customers") or attrs.get("customer_count") else None
+        counted.add(ld["device_id"])
         if supply_points:
             n = 1.0
         elif n is not None:

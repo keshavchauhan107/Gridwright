@@ -73,7 +73,7 @@ sequenceDiagram
 
 ### 4.1 Middleware order
 
-[`create_app`](../../backend/src/gridwright/main.py#L77) adds the middleware in this order: CORS, GZip, security,
+[`create_app`](../../backend/src/gridwright/main.py#L39) adds the middleware in this order: CORS, GZip, security,
 request context. Starlette puts each newly added middleware **outside** the ones added before it. The stack a
 request passes through is therefore:
 
@@ -142,7 +142,7 @@ wrong or missing → close 1008 before the socket is accepted) and gets no rate 
 ### 4.5 Routing and dependencies
 
 1. **Router assembly.** `api/v1/__init__.py` is empty. The routers are mounted in
-   [`create_app`](../../backend/src/gridwright/main.py#L89):
+   [`create_app`](../../backend/src/gridwright/main.py#L39):
    - `system.health_router` (no prefix).
    - `system`, `hierarchy`, `feeders`, `equipment`, `files`, `rules`, `sld`, `studies` and `voice` under `/api/v1`
      (`main.py`'s module loop; `voice` includes the WebSocket route, see §4.3).
@@ -216,7 +216,7 @@ go through the browser `fetch`. Two consequences: browser HTTP caching applies, 
    | Chat | `threads`, `thread`, `deleteThread`, `uploadAttachment` (FormData), `decide` |
    | Sketches | `sketchCatalogue`, `uploadSketch`, `sketch`, `correctSketch`, `approveSketch`, `rejectSketch`, `reprocessSketch` |
 
-3. **Chat streaming.** [`streamMessage`](../../frontend/src/app/core/api.service.ts#L141) uses `fetch` directly,
+3. **Chat streaming.** [`streamMessage`](../../frontend/src/app/core/api.service.ts#L242) uses `fetch` directly,
    because `HttpClient` cannot hand over a readable stream or be aborted mid-stream as easily.
    - It POSTs to `/api/v1/chat/threads/{id|new}/messages` with `Accept: text/event-stream`.
    - It reads `response.body` with a `TextDecoder` and splits on blank lines (`\n\n`).
@@ -229,7 +229,7 @@ go through the browser `fetch`. Two consequences: browser HTTP caching applies, 
    - **There is no HTTP interceptor**, so no global error handling, retry or auth header.
    - Callers convert the Observable with `firstValueFrom` and `try/catch`. They show `err?.error?.detail`, the
      problem-details `detail`, or a fallback message in a toast (`WorkspaceStore.notify`) or in the chat. Examples:
-     [workspace.store.ts:174](../../frontend/src/app/core/workspace.store.ts#L174) ("The edit was rejected") and
+     [workspace.store.ts:181](../../frontend/src/app/core/workspace.store.ts#L181) ("The edit was rejected") and
      [chat.service.ts:132](../../frontend/src/app/core/chat.service.ts#L132).
    - Some reads swallow errors with `.catch(() => [])`, e.g. thread list and place search.
    - The frontend never sends `X-API-Key`. With `GRIDWRIGHT_API_KEYS` set, the bundled UI gets 401 on every API call.
@@ -272,9 +272,9 @@ In database mode `/ready` runs `SELECT 1` through `db.session.ping`.
 ```json
 {"version": "0.1.0", "nahb_format_version": "1.0.0", "database": false,
  "llm": {"enabled": true, "planner": "~anthropic/claude-sonnet-latest", "keys": 2, "providers": ["openrouter"]},
- "typical_equipment": {"trunk_cable_3p": "11KV_3P_300_AL_XLPE"},
+ "typical_equipment": {"trunk_cable_3p": "11KV_3P_300_AL_XLPE"}, "nominal_kv": 11.0,
  "enums": {"device_type": {"transformer": 5}, "phase": ["NONE", "A", "B", "C", "AB", "..."], "device_location": ["..."],
-           "equipment_type": ["..."], "network_mode": ["geo", "schematic"], "hierarchy_level": ["circle", "division", "sub_division", "substation", "feeder"]}}
+           "equipment_type": ["..."], "network_mode": ["geo", "schematic"], "hierarchy_level": ["region", "sub_region", "substation", "feeder"]}}
 ```
 
 ### 5.3 Route table
@@ -287,18 +287,27 @@ All routes below are under `/api/v1` except `/health` and `/ready`.
 |---|---|---|
 | GET | `/health` | liveness: `{status: ok, version}` |
 | GET | `/ready` | readiness: DB ping, LLM mode, feeder count |
-| GET | `/meta` | enums, LLM status, typical equipment for the UI |
+| GET | `/meta` | enums, LLM status, typical equipment and feeder voltage of the utility for the UI |
 
 **hierarchy** ([hierarchy.py](../../backend/src/gridwright/api/v1/hierarchy.py)): [04](04-hierarchy-management.md)
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/hierarchy` | the full `Hierarchy` (five levels) |
+| GET | `/hierarchy` | the full `Hierarchy` (four levels) |
 | GET | `/hierarchy/tree` | nested tree for the sidebar |
 | GET | `/hierarchy/search?q=` | search entities by code, name or alias |
-| POST | `/hierarchy/{level}` | create a circle/division/sub-division/substation/feeder |
+| POST | `/hierarchy/{level}` | create a region/sub-region/substation/feeder |
 | PATCH | `/hierarchy/{level}/{code}` | update an entity |
 | DELETE | `/hierarchy/{level}/{code}?cascade=` | delete (with children when `cascade`) |
+
+**grid** ([grid.py](../../backend/src/gridwright/api/v1/grid.py)): substations, high-voltage lines, low voltage and poles
+around the feeders ([data model](../data-model.md#the-grid-around-the-feeders))
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/grid?substation=\|feeder=` | grid records of one substation or feeder; without a filter the high-voltage grid |
+| GET | `/grid/overview` | high-voltage lines, power transformers and substations as GeoJSON |
+| GET | `/grid/cim.xml?substation=\|feeder=` | the same as CIM RDF/XML |
 
 **feeders** ([feeders.py](../../backend/src/gridwright/api/v1/feeders.py)):
 [05](05-map-overview-and-feeder-loading.md), [06](06-network-editing-and-undo.md), [08](08-feeder-design-and-builder.md),
@@ -513,3 +522,4 @@ cd frontend && npx ng test --watch=false
 | 2026-10-28 | `POST /feeders/{code}/layout` replaced by the SLD endpoints `GET/PUT /sld`, `POST /sld/layout`, `POST /sld/redraw` | `api/v1/feeders.py` |
 | 2026-11-02 | `POST /feeders/{code}/sld/redraw` removed (the SLD view never shows the drawing) | `api/v1/feeders.py` |
 | 2026-12-20 | `sld`, `studies` and `voice` routers mounted with the core routers; `WS /voice/stream` is the first WebSocket route: the HTTP middleware does not see it, so it checks `GRIDWRIGHT_API_KEYS` itself (close 1008) and gets no rate limit, request id or access log; voice route table added ([28](28-voice-control.md)) | `main.py`, `api/v1/voice.py` |
+| 2026-12-26 | `grid` router (`/grid`, `/grid/overview`, `/grid/cim.xml`); hierarchy levels region, sub_region, substation, feeder; `/meta` carries `nominal_kv` | `api/v1/grid.py`, `api/v1/hierarchy.py`, `api/v1/system.py` |

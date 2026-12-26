@@ -108,6 +108,11 @@ export class ApiService {
     return this.http.get<FeatureCollection>(`${API}/feeders/overview/geojson`);
   }
 
+  /** The grid above the feeders: high-voltage lines, power transformers and substations. */
+  gridOverview(): Observable<FeatureCollection> {
+    return this.http.get<FeatureCollection>(`${API}/grid/overview`);
+  }
+
   commands(feeder: string, commands: Record<string, unknown>[], summary = ''): Observable<any> {
     return this.http.post(`${API}/feeders/${encodeURIComponent(feeder)}/commands`, { commands, summary });
   }

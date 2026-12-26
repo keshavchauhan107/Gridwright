@@ -103,7 +103,7 @@ the CIM rules check the same structure on both data sets.
 
 The importer also builds the hierarchy and the equipment library:
 
-- **Hierarchy.** Feeders go into circle `CIMREF`, with one substation per voltage.
+- **Hierarchy.** Feeders go into region `CIMREF`, with one substation per voltage.
 - **Feeder codes.** `CKT_9024_07660` becomes `CIM9024-17.28KV-007660`, and the feeder name comes from its tie
   cables (e.g. `ALBACORE`).
 - **Equipment.** 422 distinct datasheets are added to the library with `source = "cim"`.
@@ -114,7 +114,7 @@ The builder (`design/builder.py`), the agents and planners drawing by hand follo
 rules that check it. Every feeder is validated after it is created and after every edit, and the run is stored
 (section 5).
 
-1. **Place the feeder in the hierarchy.** Circle > division > sub-division > substation > feeder. Codes are unique
+1. **Place the feeder in the hierarchy.** Region > sub-region > substation > feeder. Codes are unique
    and parents exist (HIER-001). The feeder code follows `<SS>-<kV>KV-<6 digits>` (NAME-001).
 2. **Start at the source.** There is one head node carrying the substation source at the feeder's voltage
    (TOPO-001, CIM-008), followed directly by the feeder breaker (PROT-001).
@@ -652,7 +652,7 @@ Rule book `gridplan-network-rulebook` version **2026.12.1**: 53 rules (29 errors
 
 **Parameters.**
 
-- `standard_transformer_kva` = 5, 10, 15, 16, 25, 37.5, 45, 50, 63, 75, 100, 112.5, 150, 160, 167, 200, 225, 250, 300, 315, 333, 400, 500, 630, 750, 800, 990, 1000, 1250, 1500, 1600, 2000, 2500, 3150, 3750, 5000 kVA — Preferred transformer ratings (IEEE C57.12 and IS 1180)
+- `standard_transformer_kva` = 5, 10, 15, 16, 20, 25, 30, 37.5, 45, 50, 63, 75, 100, 112.5, 150, 160, 167, 200, 225, 250, 300, 315, 333, 400, 500, 630, 750, 800, 990, 1000, 1250, 1500, 1600, 2000, 2500, 3150, 3750, 5000 kVA — Preferred transformer ratings (IEEE C57.12
 
 **Sources.**
 
@@ -911,7 +911,7 @@ Rule book `gridplan-network-rulebook` version **2026.12.1**: 53 rules (29 errors
 
 **Rule.** Codes are unique per level and every entity references an existing parent.
 
-**Why.** The circle > division > sub-division > substation > feeder tree is how planners navigate.
+**Why.** The region > sub-region > substation > feeder tree is how planners navigate.
 
 **Sources.**
 

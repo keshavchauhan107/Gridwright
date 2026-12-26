@@ -19,7 +19,7 @@ from typing import Any
 
 from gridwright.core.logging import get_logger
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import UNASSIGNED, Circle, Division, Hierarchy, SubDivision, Substation
+from gridwright.domain.hierarchy import UNASSIGNED, Hierarchy, Region, SubRegion, Substation
 from gridwright.formats.nahb.codec import write_nahb
 from gridwright.formats.nahb.models import Manifest, NahbDocument
 from gridwright.sketch.catalogue import Catalogue
@@ -34,11 +34,10 @@ from gridwright.sketch.service import prepare_drawing, recognise
 log = get_logger(__name__)
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".pdf")
-_STATION = Substation(code=UNASSIGNED, name="Unassigned substation", sub_division_code=UNASSIGNED)
+_STATION = Substation(code=UNASSIGNED, name="Unassigned substation", sub_region_code=UNASSIGNED)
 _PLACEHOLDERS = Hierarchy(
-    circles=[Circle(code=UNASSIGNED, name="Unassigned circle")],
-    divisions=[Division(code=UNASSIGNED, name="Unassigned division", circle_code=UNASSIGNED)],
-    sub_divisions=[SubDivision(code=UNASSIGNED, name="Unassigned sub-division", division_code=UNASSIGNED)],
+    regions=[Region(code=UNASSIGNED, name="Unassigned region")],
+    sub_regions=[SubRegion(code=UNASSIGNED, name="Unassigned sub-region", region_code=UNASSIGNED)],
     substations=[_STATION],
 )
 

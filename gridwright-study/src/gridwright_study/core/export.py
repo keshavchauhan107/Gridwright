@@ -82,13 +82,27 @@ class NameMap:
 
 
 @dataclass
+class TapChanger:
+    """On-load tap changer of a substation transformer whose impedance is part of the source: the source voltage
+    follows the load so the bus stays at its set point (``Engine.solve``)."""
+
+    bus: str  # the OpenDSS bus it holds
+    kv_ln: float
+    pu: float  # set point
+    range_pct: float
+    kva: float | None = None
+
+
+@dataclass
 class Export:
     feeder: Feeder
     commands: list[str]
     names: NameMap
     frequency_hz: float
     counts: dict[str, int]
+    sunlit: dict[str, float] = field(default_factory=dict)  # PV system -> irradiance at the moment of the loads
     builder: Any = None  # the _Builder, so scenarios can add line codes the same way
+    tap_changer: TapChanger | None = None
 
     @property
     def script(self) -> str:
@@ -126,6 +140,8 @@ class _Builder:
     def __init__(self, feeder: Feeder, frequency_hz: float) -> None:
         self.f = feeder
         self.freq = frequency_hz
+        self.sunlit: dict[str, float] = {}  # PV system -> irradiance at the moment of the loads
+        self.tap_changer: TapChanger | None = None
         self.names = NameMap()
         self.cmds: list[str] = []
         self.linecodes: dict[tuple[str, int, int], str] = {}
@@ -146,6 +162,9 @@ class _Builder:
         op = [v for v in (src.get("operating_kv_ln") or []) if _num(v)]
         if op:
             pu = round(sum(op) / len(op) / (f.kvll / SQRT3), 6)
+        if tap := src.get("tap_changer"):
+            rng = _num(tap.get("range_pct")) or float(self.defaults["transformer"]["tap_range_pct"])
+            self.tap_changer = TapChanger(bus.lower(), f.kvll / SQRT3, pu, rng, _num(tap.get("kva")))
         z = src.get("impedance") or {}
         item = f.equipment.get(("source", src.get("equipment_id") or "")) or {}
         params = item.get("params") or {}
@@ -544,9 +563,12 @@ class _Builder:
             if d["type"] == "pv":
                 kva = kva or kw * float(self.defaults["pv"]["kva_over_kw"])
                 name = self.names.unique(f"pv_{d['id']}")
+                sun = _num(attrs.get("snapshot_irradiance"))
+                if sun is not None:
+                    self.sunlit[name] = sun
                 self.add(
                     f"New PVSystem.{name} phases={len(phases)} bus1={bus} kV={kv:.6g} kVA={kva:.6g} "
-                    f"Pmpp={kw:.6g} irradiance=1 pf={pf:g} %cutin=0.1 %cutout=0.1 conn=wye",
+                    f"Pmpp={kw:.6g} irradiance={1 if sun is None else sun:g} pf={pf:g} %cutin=0.1 %cutout=0.1 conn=wye",
                     "PVSystem",
                 )
                 full = f"pvsystem.{name.lower()}"
@@ -614,8 +636,9 @@ class _Builder:
         self.add("Set maxiterations=100 maxcontroliter=50 tolerance=0.000001")
 
 
-def export_feeder(feeder: Feeder, frequency_hz: float = 50.0) -> Export:
+def export_feeder(feeder: Feeder, frequency_hz: float | None = None) -> Export:
     """Build the DSS command list for a feeder; the commands compile with nothing else."""
+    frequency_hz = frequency_hz or feeder.frequency_hz
     b = _Builder(feeder, frequency_hz)
     b._lc_amps = {}
     b.source()
@@ -626,7 +649,7 @@ def export_feeder(feeder: Feeder, frequency_hz: float = 50.0) -> Export:
     b.capacitors()
     b.ders()
     b.finish()
-    return Export(feeder, list(b.cmds), b.names, frequency_hz, b.counts, b)
+    return Export(feeder, list(b.cmds), b.names, frequency_hz, b.counts, b.sunlit, b, b.tap_changer)
 
 
 def _sections_from(feeder: Feeder, node: str) -> list[str]:

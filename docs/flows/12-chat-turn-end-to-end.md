@@ -168,7 +168,7 @@ sequenceDiagram
    - It calls `ApiService.streamMessage(threadId, body, onEvent, signal)`.
    - In `finally` it resets `streaming`, `status` and the controller.
    - A non-abort error becomes a local assistant bubble: "Sorry, the request failed: ...".
-6. **`ApiService.streamMessage`** ([api.service.ts:141](../../frontend/src/app/core/api.service.ts#L141)):
+6. **`ApiService.streamMessage`** ([api.service.ts:146](../../frontend/src/app/core/api.service.ts#L146)):
    - It uses `fetch`, not `HttpClient`, so it can read a `ReadableStream` and abort. It POSTs to
      `/api/v1/chat/threads/{threadId ?? 'new'}/messages` with `Accept: text/event-stream`.
    - A non-2xx status throws `Chat request failed (<status>)`. That happens for unknown threads or attachments
@@ -255,7 +255,7 @@ sequenceDiagram
         order, empty values and `map.bbox` dropped, at most 10 selected ids as `type:id`. The common prompt says
         that "this", "it", "here" and "the selected ..." refer to it ([prompts.py](../../backend/src/gridwright/agents/prompts.py)).
       - `Relevant long-term memories:` from `knowledge.recall(text)`. This returns the top 3 `memory` chunks with
-        score ≥ 0.15 ([knowledge/service.py:368](../../backend/src/gridwright/knowledge/service.py#L368)). A recall
+        score ≥ 0.15 ([knowledge/service.py:371](../../backend/src/gridwright/knowledge/service.py#L371)). A recall
         failure is swallowed. See [doc 17](17-knowledge-graph-rag-and-memory.md).
     - It emits `status` "Thinking" or "Looking at the photo".
     - It loads each attachment's bytes and turns them into `data:` URLs (`data_url`). These go into
@@ -316,14 +316,14 @@ sequenceDiagram
         done so far."
     - `_delegate` (L91):
       - It validates `DelegateArgs {agent, task}`. The agent must be one of `hierarchy | designer | validator | analyst`
-        ([prompts.py:52](../../backend/src/gridwright/agents/prompts.py#L52)).
+        ([prompts.py:54](../../backend/src/gridwright/agents/prompts.py#L54)).
       - Specialists cannot delegate further (`depth > 0` returns an error).
       - It runs a nested `loop` with the specialist's system prompt plus `_entity_context`. That is the working
         entities, with `last_route` reduced to `last_route_ref`, and the turn's `Screen:` line.
       - The specialist gets one user message: the task.
       - It returns `{agent, report, tool_calls, steps:[{tool,status,summary}]}` as the delegate tool's output.
     - **To-do list:** the supervisor prompt asks it to call `write_todos` first for multi-step requests
-      ([tools.py:1090](../../backend/src/gridwright/agents/tools.py#L1090)). That tool stores `ctx.todos` and emits a
+      ([tools.py:1085](../../backend/src/gridwright/agents/tools.py#L1085)). That tool stores `ctx.todos` and emits a
       `plan` event. Todos are not stored in the thread.
     - **Prompts** ([prompts.py](../../backend/src/gridwright/agents/prompts.py)):
       - `COMMON` (L7) holds domain rules: never invent ids, parents optional, CIM, units.
@@ -363,7 +363,7 @@ sequenceDiagram
       - Mutating handlers add to `ctx.changed_feeders`.
 
 18. **`_rule_agent`** ([service.py:161](../../backend/src/gridwright/agents/service.py#L161)) calls
-    `RulePlanner.reply(ctx, text)` ([rules_planner.py:185](../../backend/src/gridwright/agents/rules_planner.py#L185)).
+    `RulePlanner.reply(ctx, text)` ([rules_planner.py:200](../../backend/src/gridwright/agents/rules_planner.py#L200)).
     If the turn had photos, it puts `PHOTOS_NEED_LLM` in front of the text. With photos and no text, it uses only
     `PHOTOS_NEED_LLM`. The reply has `agent: "planner"` and carries the planner's `suggestions`.
 
@@ -380,7 +380,7 @@ the events and steps look the same as on the LLM path.
 | 3 | `assign/move/attach/link/put/connect <level> X to/under Y` | `update_hierarchy_element` | L213 |
 | 4 | loose `move/assign/shift/...` | `update_hierarchy_element(level=feeder)` when a feeder code (or the active feeder) and a target are known; otherwise asks which substation | L233 |
 | 5 | `set location of <substation> to <place>` | `update_hierarchy_element(location_query)` | L260 |
-| 6 | create word + circle/division/sub-division/substation, without "feeder" | `_hierarchy`: `parse_hierarchy` gives an ordered item list; each item becomes `create_hierarchy_element`, and parents are resolved from earlier items or `hierarchy.search` | L271, L420 |
+| 6 | create word + region/sub-region/substation, without "feeder" | `_hierarchy`: `parse_hierarchy` gives an ordered item list; each item becomes `create_hierarchy_element`, and parents are resolved from earlier items or `hierarchy.search` | L271, L420 |
 | 7 | create word + feeder/network/line | `parse_feeder_brief` (L46) gives substation, start/destination query, DT count/kVA, RMUs, load, trunk length, schematic mode, DT strategy, overhead, tie, like-feeder, name. Without a location and not schematic it asks "Where should the new feeder go?" with a `FeederForm`. Otherwise it calls `create_feeder` | L278 |
 | 8 | question words (what/why/how/explain...) without a feeder code | `search_knowledge` and shows the top 3 hits | L303 |
 | 9 | validate/check/verify/audit | `validate_feeder` | L311 |
@@ -391,7 +391,7 @@ the events and steps look the same as on the LLM path.
 | 14 | delete/remove + feeder | `delete_feeder`, which ends as an approval request | L359 |
 | 15 | export/download | `export_nahb` | L367 |
 | 16 | `remember (that) ...` | `remember` | L372 |
-| 17 | list/which/how many + feeders | `list_feeders(substation|division, min_transformers)` | L376 |
+| 17 | list/which/how many + feeders | `list_feeders(substation|sub_region, min_transformers)` | L376 |
 | 18 | show/open/summary/details... with a feeder ref or an active feeder | `feeder_summary` | L401 |
 | 19 | anything else | `search_knowledge(text)`. With no hits it says "I did not understand that" and shows `SUGGESTIONS` | L413 |
 
@@ -483,7 +483,7 @@ or after the user clicks a feeder on the map.
       is a port of OpenUI's loader. Two comet trails orbit a 5×5 grid (4×4 compact), painted with
       `requestAnimationFrame`. It respects `prefers-reduced-motion`.
 24. **UI actions on the map.** `WorkspaceStore.applyActions`
-    ([workspace.store.ts:200](../../frontend/src/app/core/workspace.store.ts#L200)) first clears the GeoJSON
+    ([workspace.store.ts:207](../../frontend/src/app/core/workspace.store.ts#L207)) first clears the GeoJSON
     cache, because the agent may have edited feeders. Then it handles each action:
 
 | Action | Effect |
@@ -550,12 +550,12 @@ The wire format is `event: <type>\ndata: <json>\n\n`. The JSON always contains `
 | `done` | `_run_turn` (always last) | `{"type":"done","thread_id":"9f2c…"}` |
 
 The finished `tool` event has no `name` key. The frontend reads `event.tool ?? event.name`. The TypeScript union
-of these types is `ChatEvent` ([models.ts:122](../../frontend/src/app/core/models.ts#L122)).
+of these types is `ChatEvent` ([models.ts:124](../../frontend/src/app/core/models.ts#L124)).
 
 ### Stored `ChatMessage`
 
 Pydantic model in [threads.py:27](../../backend/src/gridwright/agents/threads.py#L27). TypeScript mirror in
-[models.ts:76](../../frontend/src/app/core/models.ts#L76).
+[models.ts:78](../../frontend/src/app/core/models.ts#L78).
 
 ```json
 {
@@ -578,7 +578,7 @@ Pydantic model in [threads.py:27](../../backend/src/gridwright/agents/threads.py
 | Field | Meaning |
 |---|---|
 | `steps[]` | `{agent, tool, args, status: done|error, title, summary, details[]}` from `run_step` |
-| `actions[]` | `UiAction` ([models.ts:63](../../frontend/src/app/core/models.ts#L63)): `focus_feeder`, `refresh_hierarchy`, `fly_to`, `show_route`, `show_findings`, `download`, `open_sketch` |
+| `actions[]` | `UiAction` ([models.ts:65](../../frontend/src/app/core/models.ts#L65)): `focus_feeder`, `refresh_hierarchy`, `fly_to`, `show_route`, `show_findings`, `download`, `open_sketch` |
 | `ui[]` | OpenUI Lang programs. The first one is built from tool results; any others come from the LLM's fenced blocks |
 | `attachments[]` | Only on user messages: `{id, name, media_type, size, created_at, url}` |
 | `agent` | `supervisor` (LLM path) or `planner` (rule path); `null` for user and approval messages |
@@ -731,3 +731,4 @@ cd backend && uv run pytest tests/e2e/test_ui.py -m e2e   # needs Chrome + a bui
 | 2026-11-13 | Turn timing and answering model on each answer (`duration_ms`, `model`, `fallback`) and in the `chat turn` log; planner: "hierarchy overview" → `hierarchy_overview`; substations that cannot be located ask the map to place them (`place_substation` action, click → `PATCH /hierarchy/substation/{code}`); nested notes render as a list | `agents/service.py`, `agents/threads.py`, `agents/rules_planner.py`, `agents/tools.py`, `thread/assistant-message.component.ts`, `core/workspace.store.ts`, `map-view.component.ts`, `map-toolbar.component.ts` |
 | 2026-12-13 | Messages starting with "/" and plain greetings go to the built-in planner (no model call): slash commands from `agents/commands.py` run one tool each; follow-up chips come from the latest study's result (`followups.study_followups`, `thread.entities.last_study`) | agents/service.py (`_route`, `_finalize`), agents/rules_planner.py (`_command`), agents/commands.py, agents/followups.py, api/v1/chat.py (`GET /chat/commands`) |
 | 2026-12-13 | About commands (/features, /status or /modules, /studies, /scenarios, /overlays, /rules, /tools, /agents, /model, /context, /memory, /examples, /shortcuts, /version) answered from live registries and health checks; /new starts a fresh chat in the browser; /status with a study id checks that study | agents/command_info.py, agents/commands.py, agents/rules_planner.py, frontend features/chat/chat-panel.component.ts |
+| 2026-12-26 | Hierarchy words and tool arguments follow the CIM levels (region, sub-region) | agents/rules_planner.py, agents/tools.py, agents/prompts.py |

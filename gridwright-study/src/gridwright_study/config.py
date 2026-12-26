@@ -66,8 +66,19 @@ def get_settings() -> Settings:
     return Settings()
 
 
+def region_at(lonlat: tuple[float, float] | None) -> dict[str, Any]:
+    """Regional defaults (``assumptions.yaml#regions``: climate, economics) for a place; ``{}`` when none applies."""
+    if lonlat is None:
+        return {}
+    for region in (load_defaults().get("regions") or {}).values():
+        west, south, east, north = region["bbox"]
+        if west <= lonlat[0] <= east and south <= lonlat[1] <= north:
+            return dict(region)
+    return {}
+
+
 @lru_cache
 def load_defaults(path: str | None = None) -> dict[str, Any]:
-    """The defaults used for missing data (``defaults/assumptions.yaml``)."""
+    """The defaults used for missing data (``defaults/assumptions.yaml``). Read once: studies ask per device."""
     file = Path(path) if path else get_settings().defaults_file
     return yaml.safe_load(file.read_text(encoding="utf-8"))

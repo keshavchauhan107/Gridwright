@@ -69,6 +69,8 @@ def run(
     ]
     tie_elems = {d["id"]: [f for f, r in names.elements.items() if r.device == f"{d['type']}:{d['id']}"] for d in ties}
 
+    tie_section = {d["id"]: feeder.sections[d["section_id"]] for d in ties}
+
     results, findings = [], []
     for sid in cands:
         elems = by_section.get(sid, [])
@@ -80,8 +82,12 @@ def run(
         lost = _lost_kw(out, node_kw)
         best: dict[str, Any] = {"tie": None, "restored_kw": 0.0, "unserved_kw": lost, "problems": []}
         if lost > 0:
+            # only a tie between a dead and a live node can bring load back (a substation has hundreds of open ties)
+            dead, off = set(out.dead_nodes), set(out.dead_nodes) | set(out.off_nodes)
             for tid, tels in tie_elems.items():
-                if not tels:
+                sec = tie_section[tid]
+                ends = (sec.from_node, sec.to_node)
+                if not tels or not any(n in dead for n in ends) or all(n in off for n in ends):
                     continue
                 for el in tels:
                     engine.command(f"Close {el} term=1")

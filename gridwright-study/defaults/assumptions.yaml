@@ -1,5 +1,6 @@
 # Defaults used when the network or equipment lacks data. Every use is reported in result.assumptions
-# with the key below. Values are typical for 11 kV Indian distribution and must be replaced by utility data.
+# with the key below. Values are typical for 11 kV Indian distribution (``regions`` changes
+# some of them by place) and must be replaced by utility data.
 version: 2026.12.1
 
 source:
@@ -25,6 +26,7 @@ transformer:          # by kVA band
   no_load_loss_pct: 0.25
   conn: [delta, wye]
   secondary_kv: 0.433
+  tap_range_pct: 10     # substation transformer: on-load tap changer, +/- this around the nominal ratio
 
 load:
   pf: 0.9
@@ -148,6 +150,26 @@ economics:                     # cost / benefit of recommendations; every value 
     phase_move: 60000          # per lateral moved
     set_point_change: 0        # regulator / source settings
 
+regions:                       # defaults that depend on where the feeder is (its head node), first match applies
+  brazil:
+    bbox: [-74.0, -34.0, -34.0, 5.3]      # west, south, east, north
+    climate: tropical_south
+    economics:                 # order-of-magnitude values, to be replaced by utility data
+      currency: BRL
+      energy_price_per_kwh: 0.35
+      demand_charge_per_kw_month: 25
+      voll_per_kwh: 8
+      costs:
+        capacitor_per_kvar: 90
+        switched_capacitor_extra: 25000
+        bess_per_kwh: 2000
+        fuse: 1500
+        recloser: 60000
+        breaker: 120000
+        sectionalizer: 35000
+        phase_move: 4000
+        set_point_change: 0
+
 motor:                         # induction motor starting (motor_starting); typical 4-pole NEMA B / IEC N
   efficiency: 0.93
   pf: 0.88
@@ -222,6 +244,12 @@ yearly:                        # yearly_energy: synthesised year and transformer
       weekend_days: [6]        # Monday = 0 ... Sunday = 6
       pv_monthly: [0.50, 0.56, 0.60, 0.62, 0.62, 0.52, 0.42, 0.42, 0.48, 0.54, 0.52, 0.48]
       ambient_c: [14, 17, 23, 29, 33, 33, 31, 30, 29, 25, 20, 15]
+    tropical_south:            # central Brazil: dry sunny winter, wet summer, load nearly flat over the year
+      load_monthly: [0.96, 0.96, 0.98, 0.97, 0.95, 0.93, 0.93, 0.96, 1.00, 1.00, 0.97, 0.96]
+      weekend_factor: 0.90
+      weekend_days: [5, 6]
+      pv_monthly: [0.52, 0.54, 0.54, 0.57, 0.58, 0.58, 0.60, 0.63, 0.60, 0.55, 0.50, 0.50]
+      ambient_c: [22, 22, 22, 21, 20, 19, 19, 21, 23, 23, 22, 22]
     temperate:
       load_monthly: [1.00, 0.97, 0.90, 0.82, 0.76, 0.74, 0.76, 0.76, 0.78, 0.85, 0.93, 1.00]
       weekend_factor: 0.90

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from gridwright.agents.rules_planner import parse_feeder_brief, parse_hierarchy
+from gridwright.agents.rules_planner import _suggestions, parse_feeder_brief, parse_hierarchy
 from gridwright.agents.service import ChatService
 from gridwright.agents.threads import FileThreadStore
 from gridwright.config import Settings
@@ -65,16 +66,20 @@ class TestParsing:
 
     def test_hierarchy_chain(self) -> None:
         items = parse_hierarchy(
-            "Create circle EAST, division HILLTOP, sub-division RIVERSIDE and add "
+            "Create region EAST, sub-region RIVERSIDE and add "
             "substation SV NEW GRID 66/11 kV at 28.712, 77.255"
         )
-        assert [i["level"] for i in items] == ["circle", "division", "sub_division", "substation"]
-        assert items[1]["parent_name"] == "EAST" and items[3]["parent_name"] == "RIVERSIDE"
-        assert items[3]["lat"] == 28.712 and items[3]["lon"] == 77.255
+        assert [i["level"] for i in items] == ["region", "sub_region", "substation"]
+        assert items[1]["parent_name"] == "EAST" and items[2]["parent_name"] == "RIVERSIDE"
+        assert items[2]["lat"] == 28.712 and items[2]["lon"] == 77.255
+
+    def test_old_level_names_still_work(self) -> None:
+        items = parse_hierarchy("Create circle EAST, division HILLTOP and substation NEW GRID")
+        assert [i["level"] for i in items] == ["region", "sub_region", "substation"]
 
     def test_explicit_parent(self) -> None:
         items = parse_hierarchy("create division NORTH under circle EAST")
-        assert items == [{"level": "division", "name": "NORTH", "parent_name": "EAST"}]
+        assert items == [{"level": "sub_region", "name": "NORTH", "parent_name": "EAST"}]
 
 
 class TestRuleChat:
@@ -85,8 +90,7 @@ class TestRuleChat:
         tid = r["thread_id"]
         r = await chat.send(
             tid,
-            "Create circle EAST, division EASTGATE, sub-division EASTGATE NORTH and substation "
-            "GTB GRID at 28.6862, 77.3070",
+            "Create region EAST, sub-region EASTGATE NORTH and substation GTB GRID at 28.6862, 77.3070",
         )
         assert "GTB_GRID" in r["message"]["content"]
         r = await chat.send(
@@ -131,6 +135,13 @@ class TestRuleChat:
 
 
 class TestLLMChat:
+    async def test_suggestions_name_the_loaded_network(self, services: Services) -> None:
+        ctx: Any = SimpleNamespace(services=services)
+        h = await services.hierarchy.get()
+        offered = await _suggestions(ctx)
+        assert any(s.name in offered[0] for s in h.substations)
+        assert offered[-1].removeprefix("Validate feeder ") in {f.code for f in h.feeders}
+
     async def test_supervisor_delegates_to_designer(self, services: Services, tmp_path: Any) -> None:
         llm = ScriptedLLM(
             [
@@ -331,7 +342,7 @@ class TestOptionalParents:
         from gridwright.domain.enums import HierarchyLevel
 
         station = await services.hierarchy.create(HierarchyLevel.SUBSTATION, {"name": "Lonely Grid"})
-        assert station.sub_division_code == "UNASSIGNED"  # type: ignore[union-attr]
+        assert station.sub_region_code == "UNASSIGNED"  # type: ignore[union-attr]
         feeder = await services.hierarchy.create(
             HierarchyLevel.FEEDER, {"code": "FDR-11KV-000001", "name": "x"}
         )
@@ -345,11 +356,10 @@ class TestOptionalParents:
         r = await chat.send(None, "create a new substation at linden fairview")
         content = r["message"]["content"]
         assert (
-            "Created substation **LINDEN_FAIRVIEW_SS**" in content
-            and "Not yet under a sub-division" in content
+            "Created substation **LINDEN_FAIRVIEW_SS**" in content and "Not yet under a sub-region" in content
         ), content
         tid = r["thread_id"]
-        r = await chat.send(tid, "assign substation LINDEN FAIRVIEW SS to sub-division UNASSIGNED-HILLTOP")
+        r = await chat.send(tid, "assign substation LINDEN FAIRVIEW SS to sub-region HILLTOP")
         assert "Moved substation **LINDEN_FAIRVIEW_SS**" in r["message"]["content"], r["message"]["content"]
         r = await chat.send(tid, "create a connectivity only feeder named FLOATING ONE with 6 DTs")
         content = r["message"]["content"]

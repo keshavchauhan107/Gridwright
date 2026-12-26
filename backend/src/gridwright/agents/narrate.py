@@ -35,14 +35,14 @@ def describe(tool: str, args: dict[str, Any]) -> str:
                 f" among {level}s" if level else " in the hierarchy"
             )
         case "hierarchy_overview":
-            return "Reviewing the hierarchy: zones, circles, divisions, substations and feeders"
+            return "Reviewing the hierarchy: regions, sub-regions, substations and feeders"
         case "create_hierarchy_element":
             parent = f" under {_v(a, 'parent_code')}" if _v(a, "parent_code") else ""
             return f"Creating {_v(a, 'level') or 'element'} {_v(a, 'name')}{parent}".replace("  ", " ")
         case "update_hierarchy_element":
             return f"Updating {_v(a, 'level') or 'element'} {_v(a, 'code') or _v(a, 'name')}".strip()
         case "list_feeders":
-            where = _v(a, "substation") or _v(a, "division")
+            where = _v(a, "substation") or _v(a, "sub_region")
             more = f" with at least {a['min_transformers']} DTs" if a.get("min_transformers") else ""
             return f"Listing feeders{' of ' + where if where else ''}{more}"
         case "feeder_summary":

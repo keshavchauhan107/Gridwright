@@ -88,3 +88,13 @@ def test_bess_without_the_solver_uses_the_greedy_schedule(small, monkeypatch):
     r = run(req(small, study_type="bess_siting", options={"max_containers": 2}), "s").result
     assert r["summary"]["solver"] == "greedy"
     assert r["summary"]["peak_after_kw"] < r["summary"]["peak_before_kw"]
+
+
+def test_minimum_fault_ignores_nodes_behind_an_open_switch(small):
+    net = small["network"]
+    net["nodes"].append({**net["nodes"][-1], "id": "N9"})
+    net["sections"].append({"id": "S9", "from_node": "N4", "to_node": "N9", "phase": "ABC", "vertices": []})
+    net["devices"].append({"id": "SW9", "type": "switch", "section_id": "S9", "location": "body",
+                           "equipment_id": "SW_400", "state": "open"})  # fmt: skip
+    s = run(req(small, study_type="protection_adequacy"), "s").result["summary"]
+    assert s["min_fault_a"] > 0  # N9 has no source: 0 A there is not a fault level

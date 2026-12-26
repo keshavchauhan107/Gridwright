@@ -26,7 +26,7 @@ devices reference valid, non-placeholder equipment ([11](11-validation-and-ruleb
 | REST recommend | `GET /api/v1/equipment/recommend?type=&load_kva=&kv=&phases=` → [equipment.py:39](../../backend/src/gridwright/api/v1/equipment.py#L39) | `EquipmentService.recommend()` |
 | REST one item | `GET /api/v1/equipment/{type}/{equipment_id:path}` → [equipment.py:50](../../backend/src/gridwright/api/v1/equipment.py#L50) | `EquipmentService.get()` |
 | Device detail (properties panel) | `GET /api/v1/feeders/{code}/devices/{type}/{id}` → [feeders.py:140](../../backend/src/gridwright/api/v1/feeders.py#L140) | `EquipmentService.get()` ([06](06-network-editing-and-undo.md)) |
-| Agent tools | `search_equipment`, `recommend_equipment` in [tools.py:869](../../backend/src/gridwright/agents/tools.py#L869) | `EquipmentService.search()` / `.recommend()` ([14](14-agent-tools-and-specialists.md)) |
+| Agent tools | `search_equipment`, `recommend_equipment` in [tools.py:864](../../backend/src/gridwright/agents/tools.py#L864) | `EquipmentService.search()` / `.recommend()` ([14](14-agent-tools-and-specialists.md)) |
 | Import | bootstrap, `POST /api/v1/nahb/import`, CLI `import-cyme` / `import-cim` | `store.save_equipment()` ([18](18-import-cyme-and-cim.md)) |
 
 ## 3. Flow at a glance
@@ -64,7 +64,7 @@ sequenceDiagram
 ### 4.1 Domain model
 
 1. [`Equipment`](../../backend/src/gridwright/domain/equipment.py#L23): `type`
-   ([`EquipmentType`](../../backend/src/gridwright/domain/enums.py#L136): cable, cable_conductor, cable_insulation,
+   ([`EquipmentType`](../../backend/src/gridwright/domain/enums.py#L149): cable, cable_conductor, cable_insulation,
    cable_concentric_neutral, overhead_line, overhead_line_unbalanced, conductor, spacing, transformer, fuse, breaker,
    switch, recloser, sectionalizer, source, shunt_capacitor, regulator, other), `id` (1-128 chars), `description`,
    `rated_kv` (LL, or LN for single phase), `phases` (1-3), `rated_current_a`, `rated_kva`,
@@ -77,7 +77,7 @@ sequenceDiagram
 4. [`EquipmentLibrary`](../../backend/src/gridwright/domain/equipment.py#L58): `items` plus a private `(type, id)` index
    built in `model_post_init`; `add()` replaces an existing key; `get()`, `of_type()`, `subset()` (used when pruning a
    `.nahb` file to the equipment a feeder uses).
-5. Device → catalogue mapping: [`EquipmentType.for_device()`](../../backend/src/gridwright/domain/enums.py#L158)
+5. Device → catalogue mapping: [`EquipmentType.for_device()`](../../backend/src/gridwright/domain/enums.py#L172)
    (`_DEVICE_TO_EQUIPMENT`; `spot_load` has no catalogue).
 
 ### 4.2 How the library gets into the store
@@ -90,14 +90,14 @@ sequenceDiagram
   is described in [18-import-cyme-and-cim.md](18-import-cyme-and-cim.md); file packaging in
   [19-nahb-files-and-cim-export.md](19-nahb-files-and-cim-export.md).
 - Store implementations:
-  - `MemoryStore.save_equipment` ([memory.py:145](../../backend/src/gridwright/store/memory.py#L145)) merges item by
+  - `MemoryStore.save_equipment` ([memory.py:149](../../backend/src/gridwright/store/memory.py#L149)) merges item by
     item with `EquipmentLibrary.add()` and autosaves; `library()` returns the live object.
-  - `PostgresStore.save_equipment` ([postgres.py:97](../../backend/src/gridwright/store/postgres.py#L97)) upserts
-    rows with [`repo.upsert_equipment`](../../backend/src/gridwright/db/repository.py#L69) (`ON CONFLICT (type, id) DO
-    UPDATE`) and drops its cache; `library()` ([postgres.py:91](../../backend/src/gridwright/store/postgres.py#L91))
-    loads all rows once ([`list_equipment(limit=100_000)`](../../backend/src/gridwright/db/repository.py#L105)) and keeps
+  - `PostgresStore.save_equipment` ([postgres.py:96](../../backend/src/gridwright/store/postgres.py#L96)) upserts
+    rows with [`repo.upsert_equipment`](../../backend/src/gridwright/db/repository.py#L75) (`ON CONFLICT (type, id) DO
+    UPDATE`) and drops its cache; `library()` ([postgres.py:90](../../backend/src/gridwright/store/postgres.py#L90))
+    loads all rows once ([`list_equipment(limit=100_000)`](../../backend/src/gridwright/db/repository.py#L111)) and keeps
     the `EquipmentLibrary` in memory for the life of the process.
-- Typical equipment: [`build_services()`](../../backend/src/gridwright/services/container.py#L69) reads the design
+- Typical equipment: [`build_services()`](../../backend/src/gridwright/services/container.py#L89) reads the design
   profile's `typical` map (role → equipment id, e.g. `trunk_cable_3p`, `dt_1p`, `dt_fuse`) and passes it to
   `EquipmentService` and the builder; with a database, `Services.apply_profile()` replaces it with the stored profile
   at startup ([17](17-knowledge-graph-rag-and-memory.md)). The profile is learned by the CLI `profile` command
@@ -105,7 +105,7 @@ sequenceDiagram
 
 ### 4.3 Search: `EquipmentService.search()`
 
-[`search(type_, query, *, kv, phases, min_current_a, min_kva, include_placeholders=False, limit=50, offset=0)`](../../backend/src/gridwright/services/equipment_service.py#L26)
+[`search(type_, query, *, kv, phases, min_current_a, min_kva, include_placeholders=False, limit=50, offset=0)`](../../backend/src/gridwright/services/equipment_service.py#L27)
 filters the in-memory library in Python (it does not use the SQL `list_equipment` filters):
 
 1. Type must match when given.
@@ -123,7 +123,7 @@ converter allows ids with `/` such as `1P_6.35/0.24KV_25KVA`.
 
 ### 4.4 Recommendation: `EquipmentService.recommend()`
 
-[`recommend(type_, *, load_kva=None, kv=11.0, phases=None, limit=3)`](../../backend/src/gridwright/services/equipment_service.py#L64):
+[`recommend(type_, *, load_kva=None, kv=11.0, phases=None, limit=3)`](../../backend/src/gridwright/services/equipment_service.py#L65):
 
 1. Candidates: `search(type_, kv=kv, phases=phases, limit=1000)`; for transformers the kV filter is skipped (their
    `rated_kv` is not the 11 kV line voltage).
@@ -146,7 +146,7 @@ The agent tools wrap these: `search_equipment` returns at most 15 items as `{id,
 
 - `items` signal: `Record<type, Equipment[]>`. [`load(type)`](../../frontend/src/app/core/equipment-catalogue.ts#L27)
   returns the cached list, or shares one pending request per type, calling
-  [`ApiService.equipment(type)`](../../frontend/src/app/core/api.service.ts#L66) (`limit=500`). A failed request
+  [`ApiService.equipment(type)`](../../frontend/src/app/core/api.service.ts#L135) (`limit=500`). A failed request
   stores an empty list, which counts as loaded (no retry until the page reloads).
 - `list(type)` reads the cache; `loaded(type)` tests presence.
 - `typical`: a `computed` set of `meta.typical_equipment` values, used for the "Typical" badge.
@@ -155,10 +155,10 @@ The agent tools wrap these: `search_equipment` returns at most 15 items as `{id,
 
 ### 4.6 Defaults per network tool
 
-- [`WorkspaceStore.equipmentFor(tool)`](../../frontend/src/app/core/workspace.store.ts#L152): the planner's saved
+- [`WorkspaceStore.equipmentFor(tool)`](../../frontend/src/app/core/workspace.store.ts#L460): the planner's saved
   choice for the tool id (`equipmentChoice` signal, initialised from `localStorage["gridplan.equipment"]`), else
   `meta.typical_equipment[tool.equipmentRole]`.
-- [`setEquipment(tool, id, persist = true)`](../../frontend/src/app/core/workspace.store.ts#L156) updates the signal
+- [`setEquipment(tool, id, persist = true)`](../../frontend/src/app/core/workspace.store.ts#L464) updates the signal
   and, when `persist`, `localStorage`.
 - [`NetworkToolsComponent.load(tool)`](../../frontend/src/app/features/map/network-tools.component.ts#L105): after a
   catalogue type loads, every tool of that type without a default gets one pre-selected (not persisted): the item
@@ -222,7 +222,7 @@ loads that catalogue, passes `options()` to the picker and shows the resolved it
 
 The `params` keys shown above are illustrative; real keys depend on the importer and equipment type.
 
-DB table `equipment` ([models.py:216](../../backend/src/gridwright/db/models.py#L216)): primary key `(type, id)`,
+DB table `equipment` ([models.py:209](../../backend/src/gridwright/db/models.py#L209)): primary key `(type, id)`,
 `description`, `rated_kv`, `phases`, `rated_current_a`, `rated_kva`, `params` JSON, `raw` JSON, `source`,
 timestamps; index `ix_equipment_type_kv (type, rated_kv)`.
 

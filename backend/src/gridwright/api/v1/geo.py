@@ -38,7 +38,7 @@ async def search(
     lon: float | None = None,
     lat: float | None = None,
 ) -> list[Place]:
-    near = (lon, lat) if lon is not None and lat is not None else None
+    near = (lon, lat) if lon is not None and lat is not None else await services.hierarchy.centre()
     return await _geo(services).geocode(q, near=near, limit=8)
 
 

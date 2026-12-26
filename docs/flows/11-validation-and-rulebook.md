@@ -18,21 +18,21 @@ Rules are **data plus code** ([ADR 0009](../adr/0009-rulebook-as-data-and-cim-re
 | Trigger | Where | Calls |
 |---|---|---|
 | App startup | `lifespan` in [main.py:49](../../backend/src/gridwright/main.py#L49) | `RulebookService.sync()` |
-| CLI `gridwright rulebook sync` | [cli.py:188](../../backend/src/gridwright/cli.py#L188) | migrate, then `RulebookService(PostgresRulebookRepository).sync()` |
-| CLI `gridwright rulebook export` | [cli.py:173](../../backend/src/gridwright/cli.py#L173) | `render_catalogue` + `replace_catalogue` → `docs/rulebook.md` |
-| CLI `gridwright rulebook list` | [cli.py:162](../../backend/src/gridwright/cli.py#L162) | prints `builtin_rulebook()` |
-| CLI `gridwright import-cim` | [cli.py:83](../../backend/src/gridwright/cli.py#L83) | `_print_validation` (built-in book, not recorded); with `--db`, `import_cim_reference` (recorded as `import`) |
+| CLI `gridwright rulebook sync` | [cli.py:187](../../backend/src/gridwright/cli.py#L187) | migrate, then `RulebookService(PostgresRulebookRepository).sync()` |
+| CLI `gridwright rulebook export` | [cli.py:172](../../backend/src/gridwright/cli.py#L172) | `render_catalogue` + `replace_catalogue` → `docs/rulebook.md` |
+| CLI `gridwright rulebook list` | [cli.py:161](../../backend/src/gridwright/cli.py#L161) | prints `builtin_rulebook()` |
+| CLI `gridwright import-cim` | [cli.py:82](../../backend/src/gridwright/cli.py#L82) | `_print_validation` (built-in book, not recorded); with `--db`, `import_cim_reference` (recorded as `import`) |
 | UI shield button (network tools) | [network-tools.component.ts:39](../../frontend/src/app/features/map/network-tools.component.ts#L39) | `WorkspaceStore.validateActive()` → `POST /api/v1/feeders/{code}/validate` |
 | UI "Validate active feeder" (map settings) | [map-view.component.ts:88](../../frontend/src/app/features/map/map-view.component.ts#L88) | same |
 | Click a finding | [findings-panel.component.ts:56](../../frontend/src/app/features/map/findings-panel.component.ts#L56) | `mapCommands.next({kind:'highlight'})` |
 | `POST /api/v1/feeders/{code}/validate` | [feeders.py:190](../../backend/src/gridwright/api/v1/feeders.py#L190) | `NetworkService.validate(trigger="manual", actor="user")` |
 | `POST /api/v1/feeders/{code}/fix` | [feeders.py:197](../../backend/src/gridwright/api/v1/feeders.py#L197) | `NetworkService.auto_fix(actor="user")` (no UI button calls it today) |
 | `GET /api/v1/rulebook`, `GET/PATCH /api/v1/rules…`, `GET …/changes`, `GET /api/v1/feeders/{code}/validations`, `GET /api/v1/validations/{run_id}` | [api/v1/rules.py](../../backend/src/gridwright/api/v1/rules.py) | `RulebookService` |
-| Agent tool `validate_feeder` | [tools.py:798](../../backend/src/gridwright/agents/tools.py#L798) | `NetworkService.validate(trigger="agent")` + `show_findings` UI action |
-| Agent tool `auto_fix` (mutating) | [tools.py:836](../../backend/src/gridwright/agents/tools.py#L836) | `NetworkService.auto_fix(actor="agent")` |
-| Feeder create / edit / undo | [network_service.py:183](../../backend/src/gridwright/services/network_service.py#L183), [:105](../../backend/src/gridwright/services/network_service.py#L105) | `validate(trigger="create" / "edit")` |
+| Agent tool `validate_feeder` | [tools.py:793](../../backend/src/gridwright/agents/tools.py#L793) | `NetworkService.validate(trigger="agent")` + `show_findings` UI action |
+| Agent tool `auto_fix` (mutating) | [tools.py:831](../../backend/src/gridwright/agents/tools.py#L831) | `NetworkService.auto_fix(actor="agent")` |
+| Feeder create / edit / undo | [network_service.py:188](../../backend/src/gridwright/services/network_service.py#L188), [:105](../../backend/src/gridwright/services/network_service.py#L110) | `validate(trigger="create" / "edit")` |
 | CIM reference import (first start) | [bootstrap.py:80](../../backend/src/gridwright/services/bootstrap.py#L80) | `validate(trigger="import", actor="cim-import")` per feeder |
-| Sketch review / approval | [sketch/service.py:483](../../backend/src/gridwright/sketch/service.py#L483), [:645](../../backend/src/gridwright/sketch/service.py#L645) | not recorded while reviewing; `trigger="sketch"` on approval |
+| Sketch review / approval | [sketch/service.py:490](../../backend/src/gridwright/sketch/service.py#L490), [:645](../../backend/src/gridwright/sketch/service.py#L653) | not recorded while reviewing; `trigger="sketch"` on approval |
 | Knowledge build | [knowledge/service.py:112](../../backend/src/gridwright/knowledge/service.py#L112) | `RulebookService.catalogue()` → rule chunks |
 
 ## 3. Flow at a glance
@@ -135,7 +135,7 @@ sequenceDiagram
 
 ### 4.3 Startup synchronisation (YAML → effective rule book)
 
-1. `build_services` ([container.py:69](../../backend/src/gridwright/services/container.py#L69)) calls `_rulebook_service(store)` ([:95](../../backend/src/gridwright/services/container.py#L95)).
+1. `build_services` ([container.py:83](../../backend/src/gridwright/services/container.py#L83)) calls `_rulebook_service(store)` ([:95](../../backend/src/gridwright/services/container.py#L110)).
    - With a `PostgresStore`, it builds `RulebookService(PostgresRulebookRepository, PostgresValidationRunRepository)`.
    - Otherwise it builds `RulebookService()`, which uses the in-memory repositories.
 
@@ -153,11 +153,11 @@ sequenceDiagram
 
 ### 4.4 Running validation: `NetworkService.validate`
 
-`NetworkService.validate(feeder_code, *, net=None, feeder=None, rule_ids=None, with_load_flow=True, trigger=None, actor="system", thread_id=None)` ([network_service.py:226](../../backend/src/gridwright/services/network_service.py#L226)) is the single gateway. Every production caller in section 4.6 goes through it.
+`NetworkService.validate(feeder_code, *, net=None, feeder=None, rule_ids=None, with_load_flow=True, trigger=None, actor="system", thread_id=None)` ([network_service.py:231](../../backend/src/gridwright/services/network_service.py#L231)) is the single gateway. Every production caller in section 4.6 goes through it.
 
 1. It loads `net` from the store unless the caller passed one. Create, edit, import and sketch pass the network they just built, which saves a read.
 2. It resolves the `Feeder` through `HierarchyService`. A `NotFoundError` leaves `feeder=None`.
-3. **Parameters.** It sets `params = self.params` with `nominal_kv = feeder.voltage_kv`, so a 33 kV or 24.9 kV feeder is not judged at 11 kV. `self.params` is built by `params_from_profile` ([container.py:33](../../backend/src/gridwright/services/container.py#L33)): learned envelope maxima for `max_transformers`, `max_installed_kva` and `max_conductor_length_3p_m`. With a database, `load_database_profile` replaces them with the stored profile through `Services.apply_profile` ([container.py:56](../../backend/src/gridwright/services/container.py#L56)).
+3. **Parameters.** It sets `params = self.params` with `nominal_kv = feeder.voltage_kv`, so a 33 kV or 24.9 kV feeder is not judged at 11 kV. `self.params` is built by `params_from_profile` ([container.py:33](../../backend/src/gridwright/services/container.py#L33)): learned envelope maxima for `max_transformers`, `max_installed_kva` and `max_conductor_length_3p_m`. With a database, `load_database_profile` replaces them with the stored profile through `Services.apply_profile` ([container.py:63](../../backend/src/gridwright/services/container.py#L63)).
 4. It reads `store.node_index()` and passes every *other* feeder's node ids as `other_feeder_nodes` (used by TOPO-005 and TIE-001). It also reads `store.library()`.
 5. If `with_load_flow` is set and the network has a head node and loads, it runs `run_load_flow` (see [10-load-flow-analysis.md](10-load-flow-analysis.md)).
 6. It builds the `RuleContext` and calls **`engine.validate(ctx, rule_ids, await self.rulebook.active())`** ([engine.py:116](../../backend/src/gridwright/rules/engine.py#L116)):
@@ -187,20 +187,20 @@ sequenceDiagram
 
 | Caller | Trigger / actor | Recorded? | Notes |
 |---|---|---|---|
-| `NetworkService.create_feeder` ([:183](../../backend/src/gridwright/services/network_service.py#L183)) | `create` / `user` (REST) or `agent` (tool `create_feeder`) | yes | `CreateResult.validation = report.summary()`; see [08](08-feeder-design-and-builder.md) |
-| `NetworkService.apply` ([:105](../../backend/src/gridwright/services/network_service.py#L105)) | `edit` / caller's actor (`user`, `agent`, `undo`) | yes, unless `validate_after=False` | `relayout` passes `validate_after=False`; `undo` re-enters `apply` as actor `undo`; see [06](06-network-editing-and-undo.md) |
+| `NetworkService.create_feeder` ([:183](../../backend/src/gridwright/services/network_service.py#L188)) | `create` / `user` (REST) or `agent` (tool `create_feeder`) | yes | `CreateResult.validation = report.summary()`; see [08](08-feeder-design-and-builder.md) |
+| `NetworkService.apply` ([:105](../../backend/src/gridwright/services/network_service.py#L110)) | `edit` / caller's actor (`user`, `agent`, `undo`) | yes, unless `validate_after=False` | `relayout` passes `validate_after=False`; `undo` re-enters `apply` as actor `undo`; see [06](06-network-editing-and-undo.md) |
 | `POST /feeders/{code}/validate` ([feeders.py:190](../../backend/src/gridwright/api/v1/feeders.py#L190)) | `manual` / `user` | yes | body `{"rule_ids": [...]}` optional |
-| Agent `validate_feeder` ([tools.py:798](../../backend/src/gridwright/agents/tools.py#L798)) | `agent` / `agent`, `thread_id` | yes | also used by the rule planner fallback and the MCP server |
+| Agent `validate_feeder` ([tools.py:793](../../backend/src/gridwright/agents/tools.py#L793)) | `agent` / `agent`, `thread_id` | yes | also used by the rule planner fallback and the MCP server |
 | `import_cim_reference` ([bootstrap.py:67](../../backend/src/gridwright/services/bootstrap.py#L67)) | `import` / `cim-import` | yes | first start (`ensure_cim_reference`) or `gridwright import-cim --db` |
-| `SketchService.approve` ([sketch/service.py:645](../../backend/src/gridwright/sketch/service.py#L645)) | `sketch` / approver | yes | the review-time `_validate` ([:483](../../backend/src/gridwright/sketch/service.py#L483)) passes no trigger |
-| `NetworkService.auto_fix` ([:263](../../backend/src/gridwright/services/network_service.py#L263)) | none for the first validation | no | the `apply` that follows records an `edit` run |
+| `SketchService.approve` ([sketch/service.py:653](../../backend/src/gridwright/sketch/service.py#L653)) | `sketch` / approver | yes | the review-time `_validate` ([:483](../../backend/src/gridwright/sketch/service.py#L490)) passes no trigger |
+| `NetworkService.auto_fix` ([:263](../../backend/src/gridwright/services/network_service.py#L268)) | none for the first validation | no | the `apply` that follows records an `edit` run |
 | CLI `_print_validation` ([cli.py:118](../../backend/src/gridwright/cli.py#L118)) | — | no | calls `engine.validate` directly with the **built-in** book |
 
 The CYME seed import (`ensure_seed_data`) and `.nahb` import do **not** run rules. `.nahb` import checks only `Hierarchy.integrity_errors()`.
 
 ### 4.7 Auto-fix
 
-`NetworkService.auto_fix(feeder_code, rule_ids, *, actor, thread_id)` ([network_service.py:263](../../backend/src/gridwright/services/network_service.py#L263)):
+`NetworkService.auto_fix(feeder_code, rule_ids, *, actor, thread_id)` ([network_service.py:268](../../backend/src/gridwright/services/network_service.py#L268)):
 
 1. Validates without recording.
 2. Collects every `Finding.fix` command and de-duplicates them by their sorted items.
@@ -216,18 +216,18 @@ Rules that propose fixes:
 | GEO-002 | `update_device` with `length_m` set to the drawn length |
 | CIM-007 | `update_device` with `state: closed` |
 
-REST `POST /feeders/{code}/fix` returns `{"applied": bool, "result": ChangeResult|null}`. The agent tool `auto_fix` is `mutating=True`, so it goes through the approval flow ([13](13-approvals-threads-and-attachments.md)). It returns `applied: 0` with a message when no fix exists. The validator specialist's prompt ([prompts.py:87](../../backend/src/gridwright/agents/prompts.py#L87)) tells it to validate, explain, auto-fix and re-validate. Details in [14-agent-tools-and-specialists.md](14-agent-tools-and-specialists.md).
+REST `POST /feeders/{code}/fix` returns `{"applied": bool, "result": ChangeResult|null}`. The agent tool `auto_fix` is `mutating=True`, so it goes through the approval flow ([13](13-approvals-threads-and-attachments.md)). It returns `applied: 0` with a message when no fix exists. The validator specialist's prompt ([prompts.py:89](../../backend/src/gridwright/agents/prompts.py#L89)) tells it to validate, explain, auto-fix and re-validate. Details in [14-agent-tools-and-specialists.md](14-agent-tools-and-specialists.md).
 
 ### 4.8 Frontend
 
-1. **Trigger.** Both buttons call `WorkspaceStore.validateActive()` ([workspace.store.ts:191](../../frontend/src/app/core/workspace.store.ts#L191)): the shield icon in `NetworkToolsComponent` and the map-settings button in `MapViewComponent`. Both are disabled without an active feeder. `validateActive` calls `ApiService.validate(code)` ([api.service.ts:59](../../frontend/src/app/core/api.service.ts#L59)), which sends `POST /api/v1/feeders/{code}/validate` with body `{}`, so all enabled rules run. It then sets the `findings` signal and shows an info toast "N errors, M warnings".
-2. **Agent path.** `validate_feeder` appends a UI action `{"type":"show_findings","feeder","findings":[up to 50, errors first, without fix]}`. `WorkspaceStore.applyActions` ([workspace.store.ts:216](../../frontend/src/app/core/workspace.store.ts#L216)) sets the same `findings` signal. The chat can also render findings inline with the OpenUI `Findings` component ([16](16-generative-ui-openui.md)).
+1. **Trigger.** Both buttons call `WorkspaceStore.validateActive()` ([workspace.store.ts:198](../../frontend/src/app/core/workspace.store.ts#L198)): the shield icon in `NetworkToolsComponent` and the map-settings button in `MapViewComponent`. Both are disabled without an active feeder. `validateActive` calls `ApiService.validate(code)` ([api.service.ts:59](../../frontend/src/app/core/api.service.ts#L59)), which sends `POST /api/v1/feeders/{code}/validate` with body `{}`, so all enabled rules run. It then sets the `findings` signal and shows an info toast "N errors, M warnings".
+2. **Agent path.** `validate_feeder` appends a UI action `{"type":"show_findings","feeder","findings":[up to 50, errors first, without fix]}`. `WorkspaceStore.applyActions` ([workspace.store.ts:223](../../frontend/src/app/core/workspace.store.ts#L223)) sets the same `findings` signal. The chat can also render findings inline with the OpenUI `Findings` component ([16](16-generative-ui-openui.md)).
 3. **`FindingsPanelComponent`** ([findings-panel.component.ts](../../frontend/src/app/features/map/findings-panel.component.ts)) shows only when `store.findings()` is non-empty:
    - a header with error and warning counts, computed client-side; clicking the header minimises the panel, and × clears the findings;
    - one row per finding, with a severity dot, the `rule_id` and the message.
 
    Clicking a row runs `show(f)` ([:56](../../frontend/src/app/features/map/findings-panel.component.ts#L56)), which emits `mapCommands.next({kind:'highlight', ids: f.element_ids})`.
-4. **Highlight.** `MapViewComponent.runCommand` ([map-view.component.ts:379](../../frontend/src/app/features/map/map-view.component.ts#L379)) finds the features of `store.activeGeojson()` whose `id` is in the set, or whose `layer:id` is. Element ids are the same strings the GeoJSON uses as feature ids: `section:S1`, `node:N1`, and device uids such as `fuse:FU-3` ([services/geojson.py](../../backend/src/gridwright/services/geojson.py)). The matches are written to the `gridplan-highlight` source, drawn as a red blurred line and a red circle ([:260](../../frontend/src/app/features/map/map-view.component.ts#L260)). The map then fits to their bounding box. Findings with no element ids, such as feeder-level LOAD-003 and NAME-001, highlight nothing.
+4. **Highlight.** `MapViewComponent.runCommand` ([map-view.component.ts:384](../../frontend/src/app/features/map/map-view.component.ts#L384)) finds the features of `store.activeGeojson()` whose `id` is in the set, or whose `layer:id` is. Element ids are the same strings the GeoJSON uses as feature ids: `section:S1`, `node:N1`, and device uids such as `fuse:FU-3` ([services/geojson.py](../../backend/src/gridwright/services/geojson.py)). The matches are written to the `gridplan-highlight` source, drawn as a red blurred line and a red circle ([:260](../../frontend/src/app/features/map/map-view.component.ts#L261)). The map then fits to their bounding box. Findings with no element ids, such as feeder-level LOAD-003 and NAME-001, highlight nothing.
 5. **Device properties.** `DevicePropertiesComponent` ([device-properties.component.ts:84](../../frontend/src/app/features/map/device-properties.component.ts#L84)) filters `store.findings()` by the selected device's uid. It shows a badge and a list of those findings.
 
 ## 5. Data contracts
@@ -260,7 +260,7 @@ REST `POST /feeders/{code}/fix` returns `{"applied": bool, "result": ChangeResul
 
 **`GET /api/v1/feeders/{code}/validations?limit=20`** (1–200) returns `ValidationRun[]`, newest first, with `findings: null`. **`GET /api/v1/validations/{run_id}`** returns one run with its findings, or 404. `ValidationRun` ([repository.py:40](../../backend/src/gridwright/rules/repository.py#L40)) has these fields: `id` (UUID), `feeder_code`, `trigger`, `actor`, `thread_id`, `rulebook_version`, `passed`, `counts`, `rules_run`, `created_at` and `findings`.
 
-**Frontend `Finding`** ([models.ts:38](../../frontend/src/app/core/models.ts#L38)) has `rule_id, severity, title, message, feeder_code, element_ids, suggestion?`. It has no `fix`. The `show_findings` `UiAction` carries `findings?: Finding[]`.
+**Frontend `Finding`** ([models.ts:40](../../frontend/src/app/core/models.ts#L40)) has `rule_id, severity, title, message, feeder_code, element_ids, suggestion?`. It has no `fix`. The `show_findings` `UiAction` carries `findings?: Finding[]`.
 
 **Tables** (migration `0003_rulebook_validation_llm`, models in [db/models.py](../../backend/src/gridwright/db/models.py)):
 

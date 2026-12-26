@@ -22,9 +22,9 @@ const GROUPS: { key: Availability; label: string; hint: string }[] = [
 
 /**
  * Network hierarchy: the one place that configures what the map and the single-line diagram draw. Feeders are
- * grouped by where they can be drawn (map + SLD, map only, SLD only) and then by circle > division >
- * sub-division > substation. The checkboxes tick feeders for the current view; ticking a level ticks every
- * feeder under it (tri-state: dash when some are ticked). A feeder its view cannot draw cannot be ticked.
+ * grouped by where they can be drawn (map + SLD, map only, SLD only) and then by region > sub-region >
+ * substation. The checkboxes tick feeders for the current view; ticking a level ticks every feeder under it
+ * (tri-state: dash when some are ticked). A feeder its view cannot draw cannot be ticked.
  */
 @Component({
   selector: 'app-layers-panel',
@@ -208,12 +208,11 @@ export class LayersPanelComponent {
   protected readonly filter = signal('');
   protected readonly collapsed = signal<Set<string>>(new Set());
   protected readonly labels: Record<string, string> = {
-    circle: 'Circle', division: 'Division', sub_division: 'Sub-div', substation: 'SS', feeder: 'Feeder',
+    region: 'Region', sub_region: 'Sub-region', substation: 'SS', feeder: 'Feeder',
   };
   protected readonly icons: Record<string, string> = {
-    circle: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
-    division: 'M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
-    sub_division: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    region: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
+    sub_region: 'M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
     substation: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   };
 

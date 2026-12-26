@@ -13,6 +13,7 @@ from pathlib import Path
 from gridwright.agents.threads import Thread
 from gridwright.config import Settings
 from gridwright.core.logging import get_logger
+from gridwright.db import grid_repository
 from gridwright.db import repository as repo
 from gridwright.db.session import create_engine, migrate, session_factory, transaction
 from gridwright.knowledge.corpus import Chunk
@@ -39,6 +40,7 @@ async def import_workspace_files(settings: Settings, var_dir: Path | None = None
                 await repo.upsert_hierarchy(session, doc.hierarchy)
                 for net in doc.networks:
                     await repo.replace_network(session, net)
+                await grid_repository.save_grid(session, doc.grid)
                 imported = {net.feeder_code for net in doc.networks}
                 for diagram in doc.diagrams:
                     if diagram.feeder_code in imported:

@@ -5,7 +5,7 @@
 | Agent | Role | Tools |
 |---|---|---|
 | Supervisor | Plans multi-step requests (todo list), delegates, answers simple lookups, asks for approval, reads hand-drawn SLDs from photos | `write_todos`, `delegate`, `import_sld_sketch`, `hierarchy_search`, `feeder_summary`, `search_knowledge`, `remember`, `recall`, `delete_feeder`, `set_feeder_status`, `undo_last_change`, `change_view`, `export_nahb` |
-| Hierarchy | Circles, divisions, sub-divisions, substations with locations | `hierarchy_search`, `hierarchy_overview`, `create_hierarchy_element`, `update_hierarchy_element`, `load_skill` |
+| Hierarchy | Regions, sub-regions, substations with locations | `hierarchy_search`, `hierarchy_overview`, `create_hierarchy_element`, `update_hierarchy_element`, `load_skill` |
 | Designer | New feeders (geo or schematic), edits, equipment, reuse of existing designs | `hierarchy_search`, `feeder_summary`, `plan_route`, `create_feeder`, `edit_feeder`, `set_switch`, `similar_feeders`, `search_equipment`, `recommend_equipment`, `search_knowledge`, `change_view`, `load_skill` |
 | Validator | Findings in plain words, automatic fixes, load flow | `validate_feeder`, `auto_fix`, `run_load_flow`, `feeder_summary`, `edit_feeder`, `search_knowledge`, `load_skill` |
 | Analyst | Questions about existing networks, exports | `list_feeders`, `feeder_summary`, `run_load_flow`, `search_knowledge`, `similar_feeders`, `hierarchy_overview`, `hierarchy_search`, `export_nahb` |
@@ -47,7 +47,7 @@ for other views (comparisons, follow-up buttons, a form when inputs are missing)
 
 The corpus holds rules, utility practice from the design profile, equipment, substations, every feeder
 as an archetype, skills and memories. Each chunk references knowledge-graph entities (equipment types,
-substations, sub-divisions). A query takes the vector top-k, expands one hop through non-hub entities,
+substations, sub-regions). A query takes the vector top-k, expands one hop through non-hub entities,
 re-ranks with a graph bonus, and limits graph hits and any single kind for diversity.
 
 ## Evaluation

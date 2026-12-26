@@ -36,7 +36,7 @@ Every study takes a `StudyRequest` ([contract](../contracts/study-request.schema
 
 - `summary` (and `base` / `scenario` / `delta` when a scenario was applied) with: `min_voltage_pu` + node,
   `max_voltage_pu` + node, `max_line_loading_pct` + section, `max_transformer_loading_pct` + device,
-  `losses_kw`, `losses_pct`, `load_kw`, `load_kvar`, `source_kw`, `reverse_flow_kw`, per load level.
+  `substation_transformer_loading_pct` (when the substation transformer is part of the request), `losses_kw`, `losses_pct`, `load_kw`, `load_kvar`, `source_kw`, `reverse_flow_kw`, per load level.
 - `violations[]` in the main app's `Finding` shape (`rule_id`, `severity`, `title`, `message`, `feeder_code`,
   `element_ids`, `suggestion`, plus `value`, `limit`, `level`), so the findings panel shows them unchanged.
 - `recommendations[]`, each with `title`, `effect` (metrics delta), `scenario` (edits to apply).

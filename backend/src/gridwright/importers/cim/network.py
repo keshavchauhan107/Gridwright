@@ -35,7 +35,7 @@ from gridwright.domain.enums import (
     SwitchState,
 )
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import (
     CustomerLoad,
     Device,
@@ -47,9 +47,9 @@ from gridwright.domain.network import (
 )
 from gridwright.importers.cim.equipment import EquipmentCatalogue
 from gridwright.importers.cim.source import TerminalRow, per_phase_sum, phases
-from gridwright.importers.cyme.report import ImportReport, IssueSeverity
+from gridwright.importers.report import ImportReport, IssueSeverity
 
-CIRCLE, DIVISION, SUB_DIVISION = "CIMREF", "CIMREF-DIV", "CIMREF-SD"
+REGION, SUB_REGION = "CIMREF", "CIMREF-SR"
 BREAKER = "CIRCUIT HEAD BREAKER"
 CONDUCTORS = {"OH_PRIMARY_CONDUCTOR": DeviceType.OVERHEAD_LINE, "UG_PRIMARY_CONDUCTOR": DeviceType.CABLE}
 FUSES = frozenset({"CUTOUT", "BRANCH_LINE_FUSE"})
@@ -428,17 +428,14 @@ def _hierarchy(feeders: list[Feeder], networks: list[FeederNetwork]) -> Hierarch
             Substation(
                 code=f"CIMREF-{kv:g}KV",
                 name=f"CIM REFERENCE {kv:g} KV",
-                sub_division_code=SUB_DIVISION,
+                sub_region_code=SUB_REGION,
                 voltage_secondary_kv=kv,
                 location=location,
             )
         )
     return Hierarchy(
-        circles=[Circle(code=CIRCLE, name="CIM reference networks")],
-        divisions=[Division(code=DIVISION, name="CIM reference division", circle_code=CIRCLE)],
-        sub_divisions=[
-            SubDivision(code=SUB_DIVISION, name="CIM reference sub-division", division_code=DIVISION)
-        ],
+        regions=[Region(code=REGION, name="CIM reference networks")],
+        sub_regions=[SubRegion(code=SUB_REGION, name="CIM reference sub-region", region_code=REGION)],
         substations=substations,
         feeders=feeders,
     )

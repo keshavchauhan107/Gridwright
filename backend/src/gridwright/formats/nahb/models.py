@@ -12,6 +12,8 @@ plaintext is this ZIP:
                              editor's document in ``SLD-GRID`` diagram units; since 1.2.0. Files of 1.1.0
                              hold a ``gridplan.sld`` 1.0 diagram there, converted on read)
 ``equipment.json``           :class:`~gridwright.domain.equipment.EquipmentLibrary` (referenced items only)
+``grid.json``                :class:`~gridwright.domain.grid.GridModel` (optional; substations, HV lines, LV network and
+                             structures; since 1.3.0, which also renamed the hierarchy levels)
 ``validation.json``          optional list of validation findings
 ``provenance.json``          optional free-form provenance (source, thread, command digest)
 """
@@ -25,12 +27,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from gridwright.domain.enums import NetworkMode
 from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.grid import GridModel
 from gridwright.domain.hierarchy import Hierarchy
 from gridwright.domain.network import FeederNetwork
 from gridwright.sld.document import COORDINATE_SYSTEM_ID, DIAGRAM_FORMAT, DiagramFile
 
 FORMAT_NAME = "nahb"
-FORMAT_VERSION = "1.2.0"
+FORMAT_VERSION = "1.3.0"
 MIMETYPE = "application/vnd.nahb+zip"  # the inner ZIP's ``mimetype`` entry
 MEDIA_TYPE = "application/vnd.nahb"  # HTTP media type of the sealed file
 FILE_EXTENSION = ".nahb"
@@ -38,6 +41,7 @@ FILE_EXTENSION = ".nahb"
 MANIFEST = "manifest.json"
 HIERARCHY = "hierarchy.json"
 EQUIPMENT = "equipment.json"
+GRID = "grid.json"
 VALIDATION = "validation.json"
 PROVENANCE = "provenance.json"
 NETWORKS_DIR = "networks/"
@@ -87,6 +91,7 @@ class NahbDocument(BaseModel):
     networks: list[FeederNetwork] = Field(default_factory=list)
     diagrams: list[DiagramFile] = Field(default_factory=list)
     equipment: EquipmentLibrary = Field(default_factory=EquipmentLibrary)
+    grid: GridModel = Field(default_factory=GridModel)
     validation: list[dict[str, Any]] | None = None
     provenance: dict[str, Any] | None = None
 

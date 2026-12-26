@@ -13,6 +13,7 @@ KEEP = (
     "max_line_loading_section",
     "max_transformer_loading_pct",
     "max_transformer_loading_device",
+    "substation_transformer_loading_pct",
     "losses_kw",
     "losses_pct",
     "load_kw",
