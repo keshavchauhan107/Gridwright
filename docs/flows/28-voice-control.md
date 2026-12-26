@@ -219,11 +219,19 @@ sequenceDiagram
     `{"type":"error","code":<upstream code>,"message":…}` and then `engine_unavailable`, the same sequence as on the
     relay path, e.g. "Gridwright Voice refused the stream: unauthorised (Missing or wrong X-API-Key); close code 1008".
 12. **`_relay`** runs two tasks until one ends:
-    - `_browser_to_upstream`: binary frames go up unchanged (`send_audio`); `{"type":"context"}` replaces the context
-      used for routing; `reset` is forwarded; `stop` is forwarded and then the task keeps the stream open for the
-      flush (F4); anything else gets an `error` `bad_message`; a disconnect ends the task.
+    - `_browser_to_upstream`: binary frames go up unchanged (`send_audio`) and into the proxy's `PcmRing` (the last
+      30 s, V4: [voice/media.py](../../backend/src/gridwright/voice/media.py)); `{"type":"context"}` replaces the context
+      used for routing (and its optional `mode`, `command` or `dictate`, as in `start`); `reset` is forwarded; `stop`
+      is forwarded and then the task keeps the stream open for the flush (F4); anything else gets an `error`
+      `bad_message`; a disconnect ends the task.
     - `_upstream_to_browser`: every event is relayed unchanged, except `final`, to which it adds
-      `decision = runtime.route(text, latest context, avg_logprob, no_speech_prob)`.
+      `decision = runtime.decide(text, latest context, avg_logprob, no_speech_prob, ...)`. V4.2
+      ([voice-agent.md](../voice-agent.md)): on `speech_end` (relayed too) the proxy cuts the utterance's clip from the
+      ring (`start_ms`..`end_ms` ± 100 ms, as WAV) and, in command mode with `GRIDWRIGHT_VOICE_AGENT_EARLY`,
+      asks the model that hears at once (`runtime.start_agent`); a view change it answers goes to the browser as an
+      `agent` event without waiting for Whisper (`_apply_early`). Each `final` is decided in its own task, so partials
+      keep flowing, and the finals are still sent in utterance order; a view change already applied is confirmed
+      (`applied`) or corrected. In dictate mode only the catalogue routes (nothing goes to the agent).
 13. **Stop (F4)**: after the browser's `stop`, the proxy relays until Gridwright Voice has flushed and closed (cap 30 s), then
     closes the browser socket with 1000. When Gridwright Voice breaks off (`DependencyUnavailableError` from `events()` or a
     send), the browser gets `engine_unavailable` and close 1013. When the browser goes away, the upstream is closed.
@@ -244,7 +252,9 @@ sequenceDiagram
     (any rate → 16 kHz) → `Segmenter`, which runs the VAD (`SileroVad`, the ONNX model bundled with faster-whisper, or
     `EnergyVad`; [vad.py](../../gridwright-voice/src/gridwright_voice/vad.py)) on 32 ms frames with hysteresis. Speech of at least
     `GRIDWRIGHT_VOICE_MIN_SPEECH_MS` (200) opens an utterance (`speech_start`); `GRIDWRIGHT_VOICE_SILENCE_MS` (500) of silence,
-    `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S` (15) or `stop` ends it, keeping 200 ms of trailing silence.
+    `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S` (15) or `stop` ends it, keeping 200 ms of trailing silence. V4: the end is announced
+    at once as `speech_end {utterance_id, start_ms, end_ms}`, before transcription, with where the utterance's audio lies
+    on the stream's audio clock; the `final` repeats `start_ms` / `end_ms`.
 16. **`SttRunner`** ([stt.py](../../gridwright-voice/src/gridwright_voice/stt.py)): a bounded thread pool (`GRIDWRIGHT_VOICE_STT_WORKERS`
     1) for the blocking CTranslate2 calls. Partials run every `GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS` (600) of speech, one at a
     time, only while the engine's recent calls keep up with the interval and never once the speaker pauses; a partial
@@ -265,7 +275,14 @@ sequenceDiagram
     background task while the old one keeps answering) and calls `VoiceRouter.route(text, context, no_speech_prob,
     avg_logprob)` ([router.py](../../backend/src/gridwright/voice/router.py)), which is synchronous and never touches the
     database. `POST /voice/route` passes the two optional confidence fields of `RouteRequest` (absent from the browser
-    engine: no gate).
+    engine: no gate). V4.2: both paths go through **`VoiceRuntime.decide`** ([runtime.py](../../backend/src/gridwright/voice/runtime.py)):
+    the catalogue keeps noise and the control and dictation words (also when gated), `cost_saver` lets any exact match
+    skip the model, and everything else goes to the voice agent ([agent.py](../../backend/src/gridwright/voice/agent.py),
+    [tools.py](../../backend/src/gridwright/voice/tools.py), [selectors.py](../../backend/src/gridwright/voice/selectors.py)):
+    one call to the `voice` role, whose checked tool calls become a tier-4 decision of the usual kinds (`ui`, `chat` with
+    the UI actions first, `none` with an answer or a question); the gate applies to it; without an agent, or when it
+    fails (timeout, free allowance used up, nothing usable), the catalogue's decision stands, and Tier 2 runs only with
+    `GRIDWRIGHT_VOICE_AGENT=off`. `POST /voice/route` passes `thread_id`, so the agent's recent turns are kept per thread.
 19. **Normalise** ([normalise.py](../../backend/src/gridwright/voice/normalise.py)): lower case; `%` → ` percent`; `-`,
     `_` and `/` → spaces; punctuation dropped (a `.` only between digits is kept); catalogue `corrections` ("bus bar"
     → busbar, "load flaw" → load flow, "s l d" → sld); `noise` words (uh, um) removed anywhere; `fillers` (please,
@@ -620,6 +637,7 @@ findings became fixes: "open feeder ashbrook" heard as "ASHB 1" opened `MAPL-11K
 
 | Date | Change |
 |---|---|
+| 2026-12-25 | V4.2 ([voice-agent.md](../voice-agent.md), ADR 0016): Gridwright Voice's `speech_end` (step 15); the proxy's audio ring, early agent call and per-final decision tasks, the browser's `mode` (step 12); `VoiceRuntime.decide` and the voice agent (step 18); the new UI actions `select_elements`, `zoom_to_element`, `open_properties`, a `chat` decision's actions applied first, and "Working…" in the voice line on `speech_end` (frontend). |
 | 2026-12-20 | Coordinator check after round 3: `overlay.clear_named` uses the resolver `overlay_named`, which refuses "remove" and the bare network words in `AMBIGUOUS_OVERLAY_WORDS` (load, fault, dip, loss, placement), so "remove the load" goes to the chat (step 21, 8); 518 voice tests (9). |
 | 2026-12-20 | **Review round 3** (two reviewers ran the router on ~320 transcripts): step 20 (a "?" skips confirm / reject, C1; `study.run`'s model per study type), step 21 (`study_type`, strict `number`, `zoom_level` / `zoom_percent`, Roman numerals and spelled codes in feeder names), step 22 (more unresolved cases), step 24 (the gated `say` without end punctuation); catalogue 2026.12.3 with 31 commands (`zoom.percent`, `overlay.clear_named`, `study.what_if_load_drop`; undo names its feeder; common phrasings; an example per pattern) (5); constants (8); 513 voice tests, the unit suite 983 passed, 1 failed (9). The rule planner reads "decreases", "reduces", "drops", "falls", "goes down" as a load decrease (`rules_planner._study_intent`). |
 | 2026-12-20 | Aligned with the finished backend fixes: `/voice/status` check order (`unauthorised`, then a non-ok status → `degraded`, then `loading`) and measured times (7.6–7.9 ms up, 0.9 ms cached, 1.50–1.55 s down) (step 7); the Whisper prompt also leaves out undo (`PROMPT_SKIP`) and a refusal before `start` was sent gives the upstream `error` then `engine_unavailable` (step 11); a `stop` right after the audio still delivers the final 0.42–0.47 s later (step 13); feeder resolver rewritten to the code (exact match of one feeder first, named thresholds, length-weighted score, equal numbers, no prefix matches, more dropped words, "STONEBRIDGE" unresolved) (step 21); catalogue 2026.12.2, `ACTION_VALUES` per action, `say` with the feeder name as stored (5); degraded row (7); backend constants by name (8); backend test counts (226 voice tests; unit suite 687 passed, 2 failed) (9) |

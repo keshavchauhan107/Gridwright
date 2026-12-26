@@ -7,7 +7,7 @@ cross-part review of the three builds led to the fixes F1–F10 recorded in the 
 the behaviour with those fixes.
 
 > **V4 accepted (2026-12-25):** an LLM voice agent in front of every spoken request, with this page's
-> catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway) is built.
+> catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway) and V4.2 (the agent for app control) are built.
 
 You can drive Gridwright by speaking: navigate the app, draw the network, start studies and ask
 questions. This page is the single source of truth for the design. The contracts in sections 4–7 are binding for
@@ -397,11 +397,13 @@ that the list matches `models.ts`.
 
 Client → server:
 
-- Text `{"type":"start","language":"en","context":{ScreenContext},"thread_id":"..."}`, first (the browser takes
-  `language` from `/voice/status`).
+- Text `{"type":"start","language":"en","context":{ScreenContext},"thread_id":"...","mode":"command"}`, first (the
+  browser takes `language` from `/voice/status`; V4: `mode` is `command` or `dictate`, and in dictate mode nothing goes to
+  the voice agent, [voice-agent.md](voice-agent.md)).
 - Binary frames: PCM 16-bit little-endian, mono, 16 000 Hz. Any frame size; 20–100 ms is typical (the browser sends
   frames of 2048 captured samples, about 43 ms at 48 kHz).
-- Text `{"type":"context","context":{...}}` whenever the screen changes (the latest one is used for routing).
+- Text `{"type":"context","context":{...},"mode":"command"}` whenever the screen or the voice mode changes (the latest
+  one is used for routing; `mode` optional, V4).
 - Text `{"type":"stop"}`: flush and close. The browser closes the microphone at once, sends `stop` and sends no
   further `context`; the proxy forwards `stop` to Gridwright Voice and **keeps relaying until Gridwright Voice has closed** (cap
   30 s), then closes the browser socket with 1000; the browser keeps the socket until that close (`STOP_WAIT_MS`
@@ -411,9 +413,10 @@ Client → server:
   queued utterance adds one engine call (a `stop` sent right after the audio still delivered the final 0.42–0.47 s
   later, then close 1000).
 
-Server → client: every Gridwright Voice event is relayed unchanged (`ready`, `speech_start`, `partial`, `error`), except
-`final`, which gets `"decision": VoiceDecision` added (routed with the final's `avg_logprob` / `no_speech_prob`, see
-the gate in section 6). If Gridwright Voice isn't configured or reachable, or breaks off mid-stream, the server sends
+Server → client: every Gridwright Voice event is relayed unchanged (`ready`, `speech_start`, `partial`, `speech_end`,
+`error`), except `final`, which gets `"decision": VoiceDecision` added (routed with the final's `avg_logprob` /
+`no_speech_prob`, see the gate in section 6; V4: possibly decided by the voice agent, `tier: 4`, whose call started on
+the audio at `speech_end`; finals still arrive in utterance order). If Gridwright Voice isn't configured or reachable, or breaks off mid-stream, the server sends
 `{"type":"error","code":"engine_unavailable",...}` and closes with code 1013; the browser then switches to Web
 Speech. Other proxy errors: `bad_request` (the first message isn't `start`, or none within 10 s; close 1008),
 `bad_message` (an unknown message type; the stream goes on), `internal_error` (close 1013), `unavailable` (the app
@@ -470,7 +473,8 @@ Service → client:
 | `ready` | `session_id`, `model`, `device`, `language`, `sample_rate` |
 | `speech_start` | `utterance_id`, `at_ms` |
 | `partial` | `utterance_id`, `text` (every `GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS` while speaking; 0 = off; best effort, see below) |
-| `final` | `utterance_id`, `text`, `language`, `audio_ms`, `latency_ms`, `avg_logprob`, `no_speech_prob` |
+| `speech_end` | `utterance_id`, `start_ms`, `end_ms` (V4: sent when the end of the utterance is detected, before transcription; where its audio lies on the audio clock, so the main app can cut the clip for the voice agent, [voice-agent.md §12](voice-agent.md)) |
+| `final` | `utterance_id`, `text`, `language`, `audio_ms`, `latency_ms`, `avg_logprob`, `no_speech_prob`, `start_ms`, `end_ms` |
 | `error` | `code`, `message` |
 
 An utterance ends after `GRIDWRIGHT_VOICE_SILENCE_MS` (default 500) of silence, or at `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S`
@@ -526,7 +530,7 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | **V1** (built and verified 2026-12-20) | Gridwright Voice service (STT + VAD, WS + OpenAI-compatible HTTP, CLI, tests, docs); `gridwright.voice` (catalogue, ScreenContext, Tier 1 router with the confidence gate, `/voice/route`, `/voice/stream` proxy, `/voice/status`, `/voice/commands`); screen context on every chat message; frontend voice feature (command and dictation modes, AudioWorklet capture, Web Speech fallback, new UI actions); `start.ps1` / `stop.ps1` integration |
 | V2 | Drawing by voice: the `draw_cursor` in the screen context, `draw.*` catalogue commands mapped to `edit_feeder` through the rule planner, and Tier 2 small-LLM matching against the catalogue |
 | V3 | Spoken replies (Kokoro `POST /v1/audio/speech`), a wake word, per-user vocabulary, an utterance log in the database with an evaluation set |
-| V4 (accepted 2026-12-25; V4.1 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
+| V4 (accepted 2026-12-25; V4.1 and V4.2 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
 
 ## Change history
 
@@ -541,4 +545,5 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | 2026-12-20 | **Review round 3** (two reviewers ran the router on ~320 transcripts; catalogue 2026.12.3, 31 commands: 17 `ui`, 6 `chat`, 8 `control`) (5, 6.1). **C1** a heard text ending in "?" never confirms or rejects ("Yes?", "Can you do it?" → chat). **C2** zoom has a unit: `zoom.level` (geo, 0–22, "Zoom to level N") and the new `zoom.percent` (Schematic, 10–800, "Zoom to N percent"), resolvers `zoom_level` / `zoom_percent`; other combinations go to the chat. **C3** numbers must be one grammatical English number or one digit token ("one fifty", "twenty, thirty", "20 percent 30 percent" → unresolved). **C4** the Whisper prompt skips examples that name a feeder or have 3+ digits, and lists the chat commands first. **C5** the new `study.what_if_load_drop` ("what if load drops N percent" → "What if the load decreases by N% on feeder X"); the rule planner's decrease regex now matches "decreases", "reduces", "drops", "falls", "goes down". **C6** resolver `study_type`: spoken study names → Gridwright Study ids, fixed chat text per type, `model: "{study_model}"` (planner, or the user's model for motor starting, microgrid and DER impact); unknown names go to the chat; derived slots `{study_name}`, `{study_text}`, `{study_model}`, and a `model` may now be a slot template. **C7** common phrasings added (back to the map, bare "map" and "fit", stop the load flow, mute, turn on/off dictation, hide the voltages as `overlay.clear_named`, undo that change, check the feeder, zoom out a bit more). **C8** feeder names with Roman numerals said as numbers, and codes spelled out with their zeros. **C9** `edit.undo` names the feeder on screen and goes to the chat with none open. **C10** the gated `say` quotes the words without the end punctuation (`Did you say "New chat"?`); the drawer reads as "side panel". **C11** every pattern has an example (a test). |
 | 2026-12-20 | Coordinator check after round 3: `overlay.clear_named` no longer takes "remove" or a bare word that is also a network term (resolver `overlay_named`, `AMBIGUOUS_OVERLAY_WORDS` in slots.py: load, fault, dip, loss, placement), so "remove the load" / "turn off the load" go to the chat instead of silently clearing the loading overlay (5). Independent test run: backend unit suite 983 passed (the one failure predating today excluded), voice tests 518; Gridwright Voice 176 passed, 4 skipped; frontend 104 passed, typecheck clean. |
 | 2026-12-21 | **Tier 2 built** (`gridwright.voice.intent`, section 3): the fast model maps unmatched words to a catalogue command, checked by the Tier 1 resolvers; never `confirm` / `reject`; gated; settings `GRIDWRIGHT_VOICE_INTENT_MODEL`, `_TIMEOUT_SECONDS`, `_MAX_WORDS`. `VoiceRouter.gate` and `VoiceRouter.env` split out for it. Panel words "chatbot" and "chat bot" added (5). |
-| 2026-12-25 | V4 proposed, then accepted: [voice-agent.md](voice-agent.md), ADR 0016 (status note above, phase row in section 9). V4.1 (gateway: voice role, free-only guard, free allowance, capability registry) built. |
+| 2026-12-25 | V4 proposed, then accepted: [voice-agent.md](voice-agent.md), ADR 0016 (status note above, phase row in section 9). V4.1 (gateway: voice role, free-only guard, free allowance, capability registry) built; V4.2 (the agent for app control) built 2026-12-26. |
+| 2026-12-25 | V4.2 built ([voice-agent.md](voice-agent.md)): Gridwright Voice's `speech_end {utterance_id, start_ms, end_ms}` and the final's `start_ms` / `end_ms` (7.2); the browser's optional `mode` in `start` and `context`, `speech_end` relayed, tier-4 decisions from the voice agent (7.1). 2026-12-26: a new `agent {utterance_id, decision}` event may come before the `final` (a view change of the voice agent; the final's decision then says `applied`), and `VoiceDecision.applied`. |

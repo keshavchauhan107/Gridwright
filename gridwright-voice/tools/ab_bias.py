@@ -1,7 +1,8 @@
 """Does the vocabulary bias (prompt + hotwords) cost inference time? An interleaved A/B in one process.
 
 Alternating the two arms on the same files means machine drift (thermal throttling, other load) hits both equally;
-separate runs on a shared laptop differed by 3x for the same model. Usage, from gridwright-voice/ with the gridwright-voice venv:
+separate runs on a shared laptop differed by 3x for the same model. Usage, from gridwright-voice/ with the
+gridwright-voice venv:
 
     python tools/ab_bias.py small var/samples/switch_to_schematic.wav var/samples/confirm.wav
 """

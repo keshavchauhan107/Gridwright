@@ -227,11 +227,12 @@ def test_stream_flow(client: TestClient, server_event_validator: Draft202012Vali
         server_event_validator.validate(event)
     types = [e["type"] for e in events]
     assert types[0] == "speech_start"
-    assert types[-1] == "final"
-    assert set(types) <= {"speech_start", "partial", "final"}
+    assert types[-2:] == ["speech_end", "final"]
+    assert set(types) <= {"speech_start", "partial", "speech_end", "final"}
     final = events[-1]
     assert final["text"] == "switch to schematic"
     assert final["utterance_id"] == "u1"
+    assert final["end_ms"] - final["start_ms"] == final["audio_ms"]
     assert fake_stt.calls[-1].options.hotwords == ("busbar",)
     assert client.get("/health").json()["sessions"] == 0
 

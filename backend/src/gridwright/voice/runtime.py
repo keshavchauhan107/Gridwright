@@ -1,4 +1,8 @@
-"""Per-application voice state: the catalogue, the router with its feeder index, and the Gridwright Voice status.
+"""Per-application voice state: the catalogue, the router with its feeder index, the voice agent (V4,
+docs/voice-agent.md) and the Gridwright Voice status.
+
+:meth:`VoiceRuntime.decide` is the one place a final becomes a decision: the catalogue keeps noise and the control
+words, the voice agent decides the rest (``GRIDWRIGHT_VOICE_AGENT``), and the catalogue answers when it cannot.
 
 The database can be a remote cloud PostgreSQL (about 0.5 s per round trip), so routing never queries it: feeder
 names are loaded once into an in-memory index and refreshed in the background when older than
@@ -18,15 +22,24 @@ from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.services.container import Services
 from gridwright.services.gridwright_voice_client import GridVoiceClient, health_http_client
+from gridwright.voice.actions import VIEW_ONLY_ACTION_TYPES
+from gridwright.voice.agent import Outcome, TurnMemory, Utterance, VoiceAgent
 from gridwright.voice.catalogue import Catalogue, builtin_catalogue
-from gridwright.voice.context import ScreenContext
+from gridwright.voice.context import ScreenContext, parse_context
 from gridwright.voice.intent import IntentModel
 from gridwright.voice.models import VoiceDecision
 from gridwright.voice.router import VoiceRouter
+from gridwright.voice.selectors import Element, elements
 from gridwright.voice.slots import FeederIndex, FeederName
 
 log = get_logger(__name__)
 FEEDER_TTL_S = 30.0
+ELEMENTS_TTL_S = (
+    15.0  # the active feeder's elements for the agent's targets (V4.2 only views: no edits to follow)
+)
+MEMORIES_MAX = 64  # threads whose recent voice turns are kept (POST /voice/route)
+ALLOWANCE_NOTICE = "The voice model's free allowance is used up for now, so the command list answered"
+ALLOWANCE_NOTICE_EVERY_S = 60.0
 STATUS_TTL_S = 10.0
 LOADING_TTL_S = (
     2.0  # while Gridwright Voice loads its model: look again soon, so the engine flips once it is in
@@ -56,6 +69,10 @@ class VoiceRuntime:
         self._http_for: str | None = None  # the URL the client was made for (plain http needs no TLS)
         self._retired: list[httpx.AsyncClient] = []
         self._intent: IntentModel | None = None
+        self._agent: VoiceAgent | None = None
+        self._elements: dict[str, tuple[float, list[Element]]] = {}
+        self._memories: dict[str, TurnMemory] = {}
+        self._allowance_noticed = 0.0
 
     # ------------------------------------------------------------------ feeder index
     async def ready(self) -> VoiceRouter:
@@ -98,25 +115,170 @@ class VoiceRuntime:
         context: ScreenContext | dict[str, Any] | None,
         avg_logprob: float | None = None,
         no_speech_prob: float | None = None,
+        *,
+        thread_id: str | None = None,
     ) -> VoiceDecision:
-        """Route one final; ``avg_logprob`` / ``no_speech_prob`` (Gridwright Voice's confidence) feed the gate."""
+        """Route one final transcript (``POST /voice/route``, browser speech): text only, no audio.
+
+        ``avg_logprob`` / ``no_speech_prob`` (Gridwright Voice's confidence) feed the gate; ``thread_id`` keeps the
+        voice agent's recent turns per chat thread."""
+        memory = self.memory(thread_id) if thread_id else None
+        return await self.decide(
+            text, context, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, memory=memory
+        )
+
+    async def decide(
+        self,
+        text: str,
+        context: ScreenContext | dict[str, Any] | None,
+        *,
+        avg_logprob: float | None = None,
+        no_speech_prob: float | None = None,
+        early: asyncio.Task[Outcome] | None = None,
+        memory: TurnMemory | None = None,
+        applied: VoiceDecision | None = None,
+    ) -> VoiceDecision:
+        """The decision for one final (docs/voice-agent.md section 4).
+
+        The catalogue first decides what must never go to a model: noise, control words ("confirm", "stop
+        listening", dictation) and, in ``cost_saver`` mode, any exact match. Everything else goes to the voice
+        agent, which reads the transcript (role ``voice_text``). Without an agent, or when it fails, the catalogue's
+        decision stands (V1-V3: Tier 2 only when the agent is off).
+
+        ``early``: the agent's call on the audio, started at ``speech_end``; it only counts when its view change was
+        applied before the transcript came, and is cancelled otherwise.
+
+        ``applied``: the agent's view change the browser already carried out for this utterance. The transcript then
+        only adds what the catalogue is sure of: a control word, or an exact command that says something else."""
         router = await self.ready()
         started = time.perf_counter()
-        decision = router.route(text, context, no_speech_prob=no_speech_prob, avg_logprob=avg_logprob)
-        if decision.tier == 3 and (intent := self.intent()) is not None:
-            # Tier 2: the patterns did not match; a small model may still see a catalogue command in the words
-            picked = await intent.pick(text, context, router.env(context))
-            if picked is not None:
-                decision = router.gate(picked, no_speech_prob, avg_logprob)
+        screen = parse_context(context)
+        tier1 = router.route(text, screen, no_speech_prob=no_speech_prob, avg_logprob=avg_logprob)
+        agent = self.agent()
+        reason = ""
+        if applied is not None:
+            exact = tier1.tier == 1 and tier1.kind in ("ui", "chat") and tier1.actions != applied.actions
+            if _catalogue_only(tier1) or exact:
+                decision = tier1
+            else:
+                heard = {"text": text.strip(), "normalised": tier1.normalised}
+                decision = applied.model_copy(update={"applied": True, **heard})
+        elif agent is None:
+            _cancel(early)
+            decision = await self._catalogue(text, screen, tier1, router, no_speech_prob, avg_logprob)
+        elif _catalogue_only(tier1) or (
+            self.services.settings.voice_agent == "cost_saver" and tier1.tier == 1
+        ):
+            _cancel(early)
+            decision = tier1
+        else:
+            _cancel(early)  # not a view change, or not there yet: the transcript is the better basis
+            outcome = await agent.decide(Utterance(screen, text), memory)
+            if outcome.decision is not None:
+                decision = outcome.decision
+                decision.text, decision.normalised = text.strip(), tier1.normalised
+                decision = router.gate(
+                    decision, no_speech_prob, avg_logprob
+                )  # an unsure transcript starts no chat
+            else:
+                reason = outcome.reason
+                decision = self._fallback(tier1, reason)
+        if memory is not None:
+            memory.add(text, decision)
         log.info(
             "voice route",
             kind=decision.kind,
             command=decision.command_id,
             tier=decision.tier,
             low_confidence=decision.low_confidence,
+            fallback=reason or None,
             ms=round((time.perf_counter() - started) * 1000, 2),
         )
         return decision
+
+    async def _catalogue(
+        self,
+        text: str,
+        screen: ScreenContext,
+        decision: VoiceDecision,
+        router: VoiceRouter,
+        no_speech_prob: float | None,
+        avg_logprob: float | None,
+    ) -> VoiceDecision:
+        """V1-V3 routing: the catalogue's decision, and Tier 2 for what it did not match."""
+        if decision.tier == 3 and (intent := self.intent()) is not None:
+            # Tier 2: the patterns did not match; a small model may still see a catalogue command in the words
+            picked = await intent.pick(text, screen, router.env(screen))
+            if picked is not None:
+                decision = router.gate(picked, no_speech_prob, avg_logprob)
+        return decision
+
+    def _fallback(self, decision: VoiceDecision, reason: str) -> VoiceDecision:
+        """The catalogue's decision when the agent gave none; says once a minute that the free allowance ran out."""
+        now = time.monotonic()
+        if reason == "allowance" and now - self._allowance_noticed >= ALLOWANCE_NOTICE_EVERY_S:
+            self._allowance_noticed = now
+            if decision.kind in ("ui", "none"):
+                decision.say = f"{ALLOWANCE_NOTICE}. {decision.say}" if decision.say else ALLOWANCE_NOTICE
+        return decision
+
+    # ------------------------------------------------------------------ voice agent (V4)
+    def agent(self) -> VoiceAgent | None:
+        """The voice agent, unless ``GRIDWRIGHT_VOICE_AGENT=off`` or no LLM is configured."""
+        settings = self.services.settings
+        llm = self.services.extras.get("llm")
+        if settings.voice_agent == "off" or llm is None:
+            return None
+        if self._agent is None or self._agent.llm is not llm:
+            self._agent = VoiceAgent(
+                llm,
+                lambda: self.router.feeders,
+                self.elements,
+                timeout_s=settings.voice_agent_timeout_seconds,
+                hedge_s=settings.voice_agent_hedge_seconds,
+            )
+        return self._agent
+
+    def hears(self) -> bool:
+        """Whether the utterance audio goes to the agent: allowed, and the voice model is not known to be deaf."""
+        if not self.services.settings.voice_agent_send_audio:
+            return False
+        accepts = getattr(self.services.extras.get("llm"), "accepts", None)
+        return callable(accepts) and accepts("voice", "audio") is not False
+
+    def start_agent(
+        self, audio: bytes, context: ScreenContext, memory: TurnMemory | None
+    ) -> asyncio.Task[Outcome] | None:
+        """Ask the agent at ``speech_end``, on the audio alone, while Whisper transcribes (``voice_agent_early``)."""
+        agent = self.agent()
+        if agent is None or not self.services.settings.voice_agent_early or not audio or not self.hears():
+            return None
+        return asyncio.create_task(agent.decide(Utterance(context, None, audio), memory))
+
+    async def elements(self, feeder: str | None) -> list[Element]:
+        """The feeder's elements for the agent's targets, cached for ``ELEMENTS_TTL_S``."""
+        if not feeder:
+            return []
+        cached = self._elements.get(feeder)
+        if cached is not None and time.monotonic() - cached[0] < ELEMENTS_TTL_S:
+            return cached[1]
+        try:
+            network = await self.services.networks.get(feeder)
+            library = await self.services.store.library()
+        except Exception:  # an unknown feeder or a database hiccup: targets then match nothing
+            log.exception("voice agent: feeder elements not loaded", feeder=feeder)
+            return []
+        found = elements(network, library)
+        self._elements[feeder] = (time.monotonic(), found)
+        return found
+
+    def memory(self, key: str) -> TurnMemory:
+        """The recent voice turns of a chat thread (``POST /voice/route``); the oldest threads are forgotten."""
+        memory = self._memories.pop(key, None) or TurnMemory(self.services.settings.voice_agent_recent_turns)
+        self._memories[key] = memory  # most recent last
+        while len(self._memories) > MEMORIES_MAX:
+            self._memories.pop(next(iter(self._memories)))
+        return memory
 
     def intent(self) -> IntentModel | None:
         """Tier 2, when it is on and an LLM is configured (``services.extras["llm"]``, attached at startup)."""
@@ -210,6 +372,32 @@ class VoiceRuntime:
             if client is not None:
                 await client.aclose()
         self._http, self._retired = None, []
+
+
+def _catalogue_only(decision: VoiceDecision) -> bool:
+    """Decided by the catalogue whatever the mode: noise, and control and dictation words (also when the gate
+    held them back: 'Did you say "yes"?'). A model never approves, cancels or stops anything."""
+    if decision.kind == "none" and not decision.low_confidence:
+        return True  # empty or noise only
+    return decision.tier == 1 and (decision.kind in ("control", "dictate") or decision.control is not None)
+
+
+def view_only(decision: VoiceDecision, screen: ScreenContext) -> bool:
+    """A decision that only changes what is shown: the one kind that may be applied before the transcript.
+
+    Opening the feeder that is already on screen is not worth it: the listening model says so when it did not catch
+    what was asked ("show the entire feeder"), so that waits for the transcript."""
+    if any(
+        a.get("type") == "focus_feeder" and a.get("feeder") == screen.active_feeder for a in decision.actions
+    ):
+        return False
+    types = [a.get("type") for a in decision.actions]
+    return decision.kind == "ui" and bool(types) and all(t in VIEW_ONLY_ACTION_TYPES for t in types)
+
+
+def _cancel(task: asyncio.Task[Any] | None) -> None:
+    if task is not None and not task.done():
+        task.cancel()
 
 
 def voice_runtime(services: Services) -> VoiceRuntime:

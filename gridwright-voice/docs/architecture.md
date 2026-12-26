@@ -37,7 +37,7 @@ flowchart LR
     Seg -- "frame" --> VAD -- "p(speech)" --> Seg
     Seg -- "speech_start · partial due · utterance ended" --> Sess
     Sess -- "audio" --> Run --> STT
-    Sess -- "ready · speech_start · partial · final · error" --> Proxy
+    Sess -- "ready · speech_start · partial · speech_end · final · error" --> Proxy
     Proxy --> Router --> Apply
     HTTP --> Run
 ```
@@ -90,10 +90,11 @@ sequenceDiagram
         S-->>S: skip
     end
     G-->>S: UtteranceEnded (silence_ms of silence)
+    S-->>M: speech_end {u1, start_ms, end_ms} (at once: the main app's voice agent starts on the audio)
     S->>R: transcribe final (after any earlier final)
     R->>W: CTranslate2 call
     W-->>R: text, logprob, no_speech_prob
-    S-->>M: final {u1, text, language, audio_ms, latency_ms, avg_logprob, no_speech_prob}
+    S-->>M: final {u1, text, language, audio_ms, latency_ms, avg_logprob, no_speech_prob, start_ms, end_ms}
     M->>M: VoiceRouter(text, screen context)
     M-->>B: final + decision
     B->>M: stop
@@ -152,3 +153,4 @@ From the moment the user stops speaking to the moment the main app has the final
 |---|---|
 | 2026-12-20 | First version, as built in V1 |
 | 2026-12-20 | Review fixes (F2, F10): `/health` reports `auth`, refused streams are logged at warning, model files are resolved from the local cache before the hub |
+| 2026-12-25 | `speech_end` is sent when the segmenter ends an utterance, before the final is transcribed; the segmenter records where each utterance's audio starts (`start_ms`), so `speech_end` and the final carry the clip's span on the audio clock (V4, `../../docs/voice-agent.md` §12) |

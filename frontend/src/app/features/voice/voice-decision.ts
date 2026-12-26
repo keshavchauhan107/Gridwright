@@ -61,6 +61,7 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
     case 'ui': {
       const actions = decision.actions ?? [];
       if (!actions.length) return null;
+      if (decision.applied) return decision.say?.trim() || heard || null; // done from the `agent` event already
       const say = decision.say?.trim() || heard;
       if (say) target.notify(say, 'success'); // before the actions: a notice they raise themselves wins
       void target.applyActions(actions);
@@ -69,6 +70,9 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
     case 'chat': {
       const text = (decision.chat_text ?? '').trim() || heard;
       if (!text) return null;
+      // the voice agent (tier 4) may show something first ("open feeder X and run a load flow")
+      const actions = decision.actions ?? [];
+      if (actions.length) void target.applyActions(actions);
       if (target.chatBusy()) {
         target.notify('The assistant is still answering. Say "cancel" to stop it, then try again.', 'info');
         return null;

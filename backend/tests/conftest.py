@@ -64,12 +64,14 @@ _LLM_MODEL_DEFAULTS = {
         "llm_model_fast",
         "llm_model_vision",
         "llm_model_voice",
+        "llm_model_voice_text",
         "llm_fallback_models",
         "llm_free_only",
         "llm_reasoning_planner",
         "llm_reasoning_fast",
         "llm_reasoning_vision",
         "llm_reasoning_voice",
+        "llm_reasoning_voice_text",
         "llm_free_rpm",
         "llm_free_rpd",
         "llm_free_wait_seconds",
@@ -103,6 +105,8 @@ def test_settings(tmp_path: Path) -> Settings:
         nahb_keys_file=None,
         local_llm_base_url=None,
         local_llm_vision=False,  # backend/.env may enable it for the user's proxy
+        # V1-V3 routing (catalogue, Tier 2, chat); the voice agent's tests turn it on (tests/unit/test_voice_agent.py)
+        voice_agent="off",
         static_dir=tmp_path / "no-frontend",
         rate_limit_per_minute=0,
     )

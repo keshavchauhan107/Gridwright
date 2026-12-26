@@ -1,4 +1,4 @@
-"""One speech stream: audio frames in, ``speech_start`` / ``partial`` / ``final`` events out.
+"""One speech stream: audio frames in, ``speech_start`` / ``partial`` / ``speech_end`` / ``final`` events out.
 
 Two layers, so the timing rules are testable without asyncio or a model:
 
@@ -27,7 +27,15 @@ import numpy as np
 from gridwright_voice.audio import TARGET_RATE, Pcm16Decoder, StreamResampler
 from gridwright_voice.config import Settings
 from gridwright_voice.errors import TranscriptionFailed, VoiceError
-from gridwright_voice.events import ErrorEvent, FinalEvent, PartialEvent, ReadyEvent, SpeechStartEvent, StartMessage
+from gridwright_voice.events import (
+    ErrorEvent,
+    FinalEvent,
+    PartialEvent,
+    ReadyEvent,
+    SpeechEndEvent,
+    SpeechStartEvent,
+    StartMessage,
+)
 from gridwright_voice.logging import get_logger
 from gridwright_voice.stt import SpeechToText, SttRunner, options_for
 from gridwright_voice.vad import Vad
@@ -78,6 +86,9 @@ class UtteranceEnded:
     audio: np.ndarray
     reason: Literal["silence", "max_length", "stop"]
     ended_at_ms: int
+    # Where ``audio`` lies on the audio clock: end_ms - start_ms is its length in ms (speech_end, final).
+    start_ms: int = 0
+    end_ms: int = 0
 
 
 SegmentEvent = SpeechStarted | PartialDue | UtteranceEnded
@@ -91,6 +102,7 @@ class _Open:
     frames: list[np.ndarray]
     silence_ms: float = 0.0  # current run of silence at the end
     since_partial_ms: float = 0.0
+    start_ms: float = 0.0  # audio-clock time of the first kept frame (the onset minus the pre-roll)
 
 
 class Segmenter:
@@ -185,6 +197,8 @@ class Segmenter:
             utterance_id=f"u{self._count}",
             frames=list(self._ring)[len(self._ring) - keep :],
             since_partial_ms=now - onset + self._mpf,
+            # the ring's last frame is the current one, which starts at ``now``
+            start_ms=max(0.0, now - (keep - 1) * self._mpf),
         )
         self._ring.clear()
         self._reset_candidate()
@@ -214,11 +228,15 @@ class Segmenter:
         if trim:
             drop = int(max(0.0, open_.silence_ms - TRAIL_KEEP_MS) // self._mpf)
             frames = frames[: len(frames) - drop] if drop else frames
+        audio = np.concatenate(frames) if frames else np.zeros(0, dtype=np.float32)
+        start_ms = round(open_.start_ms)
         event = UtteranceEnded(
             utterance_id=open_.utterance_id,
-            audio=np.concatenate(frames) if frames else np.zeros(0, dtype=np.float32),
+            audio=audio,
             reason=reason,
             ended_at_ms=self.audio_ms,
+            start_ms=start_ms,
+            end_ms=start_ms + round(len(audio) * 1000 / self.config.sample_rate),
         )
         self._open = None
         self._ring.clear()
@@ -323,7 +341,12 @@ class StreamSession:
             if idle and self._runner.keeps_up(self._partial_budget_ms):
                 self._partial_task = self._spawn(self._partial(event))
         else:
-            self._final_tail = self._spawn(self._final(event, self._clock(), self._final_tail))
+            ended = self._clock()
+            # At once, before transcription: a client can act on the audio while the engine works on the final.
+            await self._emit(
+                SpeechEndEvent(utterance_id=event.utterance_id, start_ms=event.start_ms, end_ms=event.end_ms).wire()
+            )
+            self._final_tail = self._spawn(self._final(event, ended, self._final_tail))
 
     async def _partial(self, event: PartialDue) -> None:
         try:
@@ -371,5 +394,7 @@ class StreamSession:
                 latency_ms=latency,
                 avg_logprob=result.avg_logprob,
                 no_speech_prob=result.no_speech_prob,
+                start_ms=event.start_ms,
+                end_ms=event.start_ms + audio_ms,
             ).wire()
         )

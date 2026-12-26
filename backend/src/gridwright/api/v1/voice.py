@@ -43,7 +43,11 @@ async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
 
     With ``no_speech_prob`` / ``avg_logprob`` the confidence gate applies (docs/voice-control.md section 6)."""
     return await voice_runtime(services).route(
-        body.text, body.context, avg_logprob=body.avg_logprob, no_speech_prob=body.no_speech_prob
+        body.text,
+        body.context,
+        avg_logprob=body.avg_logprob,
+        no_speech_prob=body.no_speech_prob,
+        thread_id=body.thread_id,
     )
 
 

@@ -82,12 +82,16 @@ class Settings(BaseSettings):
     # The voice agent's model (role "voice", docs/voice-agent.md): it hears the utterance audio, so it must take
     # audio input. The only free one on OpenRouter on 2026-12-25.
     llm_model_voice: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    # The voice agent once there is a transcript (role "voice_text"): it only reads, so the free model that picks the
+    # tools best (2026-12-26, tuning set, text: 92 % against the omni model's 86 %).
+    llm_model_voice_text: str = "nvidia/nemotron-3.5-super-vl:free"
     # Reasoning per role, sent to OpenRouter as ``reasoning.enabled``; None = the model's default. Voice must be
     # quick: with reasoning on, the free omni model was slower and dropped an action (voice-agent.md section 2).
     llm_reasoning_planner: bool | None = None
     llm_reasoning_fast: bool | None = None
     llm_reasoning_vision: bool | None = None
     llm_reasoning_voice: bool | None = False
+    llm_reasoning_voice_text: bool | None = False
     # Free models only: every model that is not free (an OpenRouter id without ":free", any Gemini or Hugging Face
     # model; a local server counts as free) is dropped from every role, the fallbacks and the chat's model picker,
     # and a role left without a model fails with a clear error instead of calling a paid model.
@@ -260,6 +264,22 @@ class Settings(BaseSettings):
     voice_intent_model: bool = True
     voice_intent_timeout_seconds: float = 6.0
     voice_intent_max_words: int = 25  # longer sentences are work for the agents: straight to the chat
+    # Voice agent (V4, docs/voice-agent.md): an LLM (role "voice", GRIDWRIGHT_LLM_MODEL_VOICE) decides what each
+    # utterance means and answers with checked tool calls; the catalogue is the fallback. llm_first: every utterance
+    # goes to it (control words such as "confirm" or "stop listening" stay with the catalogue); cost_saver: an exact
+    # catalogue match skips the model; off: V1-V3 routing (catalogue, Tier 2, chat). Needs an LLM.
+    voice_agent: Literal["llm_first", "cost_saver", "off"] = "llm_first"
+    # The agent hears the audio as soon as the speaker stops, and an answer that only changes the view is applied
+    # without waiting for Whisper (it takes 1-8 s on a laptop CPU); the transcript then confirms it, or corrects it
+    # when it is an exact catalogue command. Costs one request per utterance, also in cost_saver mode. false: every
+    # decision waits for the transcript, and cost_saver asks the model only when the catalogue does not match.
+    voice_agent_early: bool = True
+    voice_agent_send_audio: bool = True  # the utterance audio goes with each call to a model that takes audio
+    voice_agent_timeout_seconds: float = 8.0  # a slower answer falls back to the catalogue
+    # No answer after this long: the same request goes again and the first answer wins (free endpoints stall now and
+    # then for many seconds; most answers take about a second). 0 = off.
+    voice_agent_hedge_seconds: float = 3.0
+    voice_agent_recent_turns: int = 4  # earlier utterances and what was done, sent to the model as "Recent"
 
     @field_validator(
         "database_url",
@@ -275,6 +295,7 @@ class Settings(BaseSettings):
         "llm_reasoning_fast",
         "llm_reasoning_vision",
         "llm_reasoning_voice",
+        "llm_reasoning_voice_text",
         mode="before",
     )
     @classmethod

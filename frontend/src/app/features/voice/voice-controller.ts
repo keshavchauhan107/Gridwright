@@ -10,7 +10,7 @@ import { VoiceInput } from '../chat/composer/voice-input';
 import type { ClosedInfo, EngineUnavailable, GridVoiceSession, SessionOptions, StreamEvent } from './gridwright-voice-session';
 import { LiveDraft } from './live-draft';
 import { buildScreenContext } from './screen-context';
-import { VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
+import { VoiceMode, VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
 import { VoiceService, fallbackNotice, hasBrowserSpeech } from './voice.service';
 
 /** Screen changes are sent to the stream at most this often. */
@@ -92,7 +92,8 @@ export class VoiceController {
     effect(() => {
       if (!this.streaming()) return;
       const context = buildScreenContext(this.store);
-      untracked(() => this.queueContext(context));
+      const mode = this.voice.mode(); // dictating: the server sends nothing to the voice agent
+      untracked(() => this.queueContext(context, mode));
     });
   }
 
@@ -200,7 +201,7 @@ export class VoiceController {
     try {
       session = await this.createSession({
         url: streamUrl(),
-        start: { context, thread_id: this.chat.threadId(), ...(language ? { language } : {}) },
+        start: { context, thread_id: this.chat.threadId(), mode: this.voice.mode(), ...(language ? { language } : {}) },
         onEvent: (e) => this.onStreamEvent(session, e),
         onClosed: (info) => this.onStreamClosed(session, info),
       });
@@ -228,7 +229,7 @@ export class VoiceController {
       if (this.session === session) this.session = null;
       return true;
     }
-    this.lastContext = JSON.stringify(context);
+    this.lastContext = JSON.stringify({ context, mode: this.voice.mode() });
     this.streaming.set(true);
     return true;
   }
@@ -271,6 +272,17 @@ export class VoiceController {
         this.streamPartial.set(e.text ?? '');
         if (this.voice.mode() === 'dictate') this.live.interim(e.text ?? '', e.utterance_id); // the words appear as spoken
         break;
+      case 'speech_end':
+        // the end of what was said: the voice agent and Whisper are on it (command mode: the voice line shows it)
+        if (current && this.voice.mode() !== 'dictate') this.streamPartial.set('Working…');
+        break;
+      case 'agent':
+        // the voice agent's view change, ahead of the transcript (the `final` then says `applied`); a session that is
+        // stopping still gets it, one stopped by sending a message does not
+        if (e.decision && this.voice.mode() !== 'dictate' && !this.stoppedBySend.has(session)) {
+          this.apply(e.decision, { utterance: e.utterance_id });
+        }
+        break;
       case 'final': {
         if (current) this.streamPartial.set('');
         const opts: ApplyOptions = { stale: this.stoppedBySend.has(session), utterance: e.utterance_id };
@@ -304,14 +316,14 @@ export class VoiceController {
     }
   }
 
-  private queueContext(context: ScreenContext): void {
+  private queueContext(context: ScreenContext, mode: VoiceMode): void {
     if (this.contextTimer) clearTimeout(this.contextTimer);
     this.contextTimer = setTimeout(() => {
       this.contextTimer = null;
-      const json = JSON.stringify(context);
+      const json = JSON.stringify({ context, mode });
       if (json === this.lastContext || !this.session || !this.streaming()) return;
       this.lastContext = json;
-      this.session.sendContext(context);
+      this.session.sendContext(context, mode);
     }, CONTEXT_DEBOUNCE_MS);
   }
 

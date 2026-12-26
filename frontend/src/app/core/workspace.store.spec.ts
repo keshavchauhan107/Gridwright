@@ -154,3 +154,35 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
     expect(commands).toEqual([{ kind: 'fly', lonlat: [77, 28], zoom: 17 }]);
   });
 });
+
+describe('WorkspaceStore.applyActions: the voice agent element actions (docs/voice-agent.md §12)', () => {
+  let store: WorkspaceStore;
+  let commands: MapCommand[];
+  beforeEach(() => ({ store, commands } = setup()));
+
+  it('select_elements: one device becomes the selected device; every ref is highlighted and framed', async () => {
+    const version = store.sldVersion();
+    await store.applyActions([{ type: 'select_elements', ids: ['transformer:TR-7'] }]);
+    expect(store.selected()).toEqual({ type: 'transformer', id: 'TR-7' });
+    expect(commands).toEqual([{ kind: 'highlight', ids: ['transformer:TR-7'], severity: 'info' }]);
+    await store.applyActions([{ type: 'select_elements', ids: ['fuse:F1', 'fuse:F2'] }]);
+    expect(store.selected()).toEqual({ type: 'transformer', id: 'TR-7' }); // several: the device selection stays
+    expect(commands.pop()).toEqual({ kind: 'highlight', ids: ['fuse:F1', 'fuse:F2'], severity: 'info' });
+    expect(store.sldVersion()).toBe(version); // view only: no reload
+  });
+
+  it('zoom_to_element frames the element without changing the selection', async () => {
+    await store.applyActions([{ type: 'zoom_to_element', id: 'node:N4' }]);
+    expect(commands).toEqual([{ kind: 'highlight', ids: ['node:N4'], severity: 'info' }]);
+    expect(store.selected()).toBeNull();
+  });
+
+  it('open_properties selects the device and opens its properties; a node has none', async () => {
+    await store.applyActions([{ type: 'open_properties', id: 'breaker:BRK-1' }]);
+    expect(store.selected()).toEqual({ type: 'breaker', id: 'BRK-1' });
+    expect(store.drawerTab()).toBe('properties');
+    await store.applyActions([{ type: 'open_properties', id: 'node:N4' }]);
+    expect(store.selected()).toEqual({ type: 'breaker', id: 'BRK-1' });
+    expect(store.toast()?.text).toBe('Only devices have a properties panel');
+  });
+});

@@ -92,6 +92,18 @@ class PartialEvent(_Event):
     text: str
 
 
+class SpeechEndEvent(_Event):
+    """The end of an utterance was detected; its final (or an error) follows once transcribed.
+
+    ``start_ms`` / ``end_ms``: where the utterance audio lies on the stream's audio clock, so a client that keeps the
+    audio it sent can cut out the very samples the engine transcribes (the main app's voice agent hears them)."""
+
+    type: Literal["speech_end"] = "speech_end"
+    utterance_id: str
+    start_ms: int
+    end_ms: int
+
+
 class FinalEvent(_Event):
     type: Literal["final"] = "final"
     utterance_id: str
@@ -101,6 +113,8 @@ class FinalEvent(_Event):
     latency_ms: int
     avg_logprob: float | None
     no_speech_prob: float | None
+    start_ms: int
+    end_ms: int
 
 
 class ErrorEvent(_Event):

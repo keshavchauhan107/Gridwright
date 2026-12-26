@@ -5,7 +5,7 @@ export { MicError };
 
 /** An event of `WS /api/v1/voice/stream` (docs/voice-control.md §7.1): Gridwright Voice's events, `final` with a decision. */
 export interface StreamEvent {
-  type: 'ready' | 'speech_start' | 'partial' | 'final' | 'error' | string;
+  type: 'ready' | 'speech_start' | 'partial' | 'speech_end' | 'agent' | 'final' | 'error' | string;
   text?: string;
   decision?: VoiceDecision;
   code?: string;
@@ -40,8 +40,11 @@ export interface ClosedInfo {
 
 export interface SessionOptions {
   url: string;
-  /** The `start` message's fields besides `type`. */
-  start: { language?: string; context: ScreenContext; thread_id?: string | null };
+  /**
+   * The `start` message's fields besides `type`. `mode`: in dictate mode the server sends nothing to the voice
+   * agent (docs/voice-agent.md §12).
+   */
+  start: { language?: string; context: ScreenContext; thread_id?: string | null; mode?: 'command' | 'dictate' };
   onEvent: (event: StreamEvent) => void;
   /** The socket closed after it was ready. */
   onClosed: (info: ClosedInfo) => void;
@@ -98,9 +101,9 @@ export class GridVoiceSession {
     }
   }
 
-  /** Send the latest screen context (the server routes the next utterance with it). */
-  sendContext(context: ScreenContext): void {
-    this.sendJson({ type: 'context', context });
+  /** Send the latest screen context and voice mode (the server routes the next utterance with them). */
+  sendContext(context: ScreenContext, mode?: 'command' | 'dictate'): void {
+    this.sendJson({ type: 'context', context, ...(mode ? { mode } : {}) });
   }
 
   /**

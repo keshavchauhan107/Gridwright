@@ -90,9 +90,16 @@ export interface StudyOverlay {
 export type UiPanel = 'chat' | 'drawer' | 'hierarchy' | 'layers' | 'search' | 'findings' | 'properties' | 'map_toolbar';
 
 export interface UiAction {
-  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route';
+  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties';
   /** Panel to open (open_panel) or close (close_panel, which also takes "all"). */
   panel?: UiPanel | 'all';
+  /**
+   * The voice agent's element actions (docs/voice-agent.md §12) name elements by ref, as validation findings do:
+   * `<device type>:<id>` (transformer:TR-7), `node:<id>`, `section:<id>`. select_elements: `ids`;
+   * zoom_to_element and open_properties: `id`.
+   */
+  ids?: string[];
+  id?: string;
   /** Gridwright Study result and overlay to draw (show_overlay). */
   study_id?: string;
   overlay?: string;
@@ -153,8 +160,11 @@ export type VoiceControl = 'stop' | 'cancel' | 'confirm' | 'reject' | 'dictate_o
 export interface VoiceDecision {
   kind: VoiceDecisionKind;
   command_id?: string | null;
-  /** 1 catalogue, 2 small LLM (V2), 3 forwarded unmatched to chat. */
-  tier?: 1 | 2 | 3;
+  /**
+   * 1 catalogue, 2 small LLM (V2), 3 forwarded unmatched to chat, 4 the voice agent (V4): its `actions` apply first,
+   * also for kind `chat` (then `chat_text` is the planning request it rewrote).
+   */
+  tier?: 1 | 2 | 3 | 4;
   /** The transcript as heard. */
   text: string;
   normalised?: string;
@@ -173,6 +183,8 @@ export interface VoiceDecision {
    * control or chat decision came back as kind `none` with `say` = 'Did you say "..."?' and is only shown, not done.
    */
   low_confidence?: boolean;
+  /** Already carried out from the stream's `agent` event, before the transcript was there: shown, not done again. */
+  applied?: boolean;
 }
 
 export interface ChatMessage {

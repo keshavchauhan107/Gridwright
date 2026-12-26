@@ -27,7 +27,7 @@ Found while designing (2026-12-25):
 - **A voice agent** (`gridwright.voice.agent`) handles every utterance when a voice model is configured
   (`GRIDWRIGHT_VOICE_AGENT=llm_first`). It gets the utterance audio, the screen context, the draw state, the last
   few turns and, on request, a picture of the screen or camera, and answers with tool calls: view tools, drawing
-  and editing tools, `find`, `look`, `answer`, `ask_user`, `hand_to_planner`.
+  and editing tools, `find`, `look`, `answer`, `ask_user`, `plan_network`.
 - **Gridwright Voice stays speech-only.** It gains a `speech_end` event so the agent starts before Whisper finishes;
   Whisper's text still drives the display, the confidence gate and the fallback.
 - **The model names targets; code resolves them** (selectors over the network); ambiguous targets become a

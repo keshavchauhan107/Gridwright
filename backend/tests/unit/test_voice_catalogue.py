@@ -10,6 +10,7 @@ import yaml
 
 from gridwright.agents.service import BUILTIN_PLANNER
 from gridwright.voice.actions import (
+    AGENT_UI_ACTION_TYPES,
     EXISTING_UI_ACTION_TYPES,
     PANELS,
     UI_ACTION_TYPES,
@@ -96,7 +97,10 @@ def test_catalogue_actions_are_known_ui_actions() -> None:
     catalogue = builtin_catalogue()
     assert catalogue.action_types() <= UI_ACTION_TYPES
     assert set(VOICE_UI_ACTION_TYPES) <= catalogue.action_types()  # every new action has a spoken command
-    assert len(UI_ACTION_TYPES) == len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) == 16
+    # the voice agent's actions (V4) have no catalogue command: only the agent emits them
+    assert not set(AGENT_UI_ACTION_TYPES) & catalogue.action_types()
+    total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(AGENT_UI_ACTION_TYPES)
+    assert len(UI_ACTION_TYPES) == total == 19
 
 
 def test_ui_action_types_match_the_frontend() -> None:

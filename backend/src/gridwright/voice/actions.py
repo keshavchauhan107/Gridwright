@@ -28,7 +28,32 @@ VOICE_UI_ACTION_TYPES: tuple[str, ...] = (
     "clear_selection",
     "clear_route",
 )
-UI_ACTION_TYPES: frozenset[str] = frozenset(EXISTING_UI_ACTION_TYPES + VOICE_UI_ACTION_TYPES)
+# Added with the voice agent (V4, docs/voice-agent.md section 12). Elements are named by their ref, as validation
+# findings name them: "<device type>:<id>" (transformer:TR-7), "node:<id>", "section:<id>".
+AGENT_UI_ACTION_TYPES: tuple[str, ...] = (
+    "select_elements",  # {ids: [ref, ...]}: select them on the map and in the diagram
+    "zoom_to_element",  # {id: ref}: frame it
+    "open_properties",  # {id: ref}: select it and open its properties
+)
+UI_ACTION_TYPES: frozenset[str] = frozenset(
+    EXISTING_UI_ACTION_TYPES + VOICE_UI_ACTION_TYPES + AGENT_UI_ACTION_TYPES
+)
+
+# What the agent may do before the transcript is there: actions that only change what is shown. Listed one by one, so
+# an action added later (drawing, V4.3) waits for the transcript unless it is put here on purpose.
+VIEW_ONLY_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "set_view",
+        "zoom",
+        "open_panel",
+        "close_panel",
+        "clear_selection",
+        "focus_feeder",
+        "show_overlay",
+        "clear_overlay",
+    }
+    | set(AGENT_UI_ACTION_TYPES)
+)
 
 # Values the new actions accept.
 VIEWS = ("geo", "schematic")

@@ -78,6 +78,27 @@ describe('applyDecision (docs/voice-control.md §6)', () => {
     ]);
   });
 
+  it('chat from the voice agent (tier 4): its actions apply first, then the planning request is sent', () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'focus_feeder', feeder: 'F1' }];
+    const label = applyDecision(
+      decision({ kind: 'chat', tier: 4, text: 'open feeder one and run a load flow', actions, chat_text: 'Run a load flow on feeder F1', say: 'Opening Feeder One' }),
+      'command',
+      t,
+    );
+    expect(t.actions).toEqual([actions]);
+    expect(t.sent).toEqual([{ text: 'Run a load flow on feeder F1', model: null }]);
+    expect(label).toBe('Opening Feeder One');
+  });
+
+  it('ui already applied (the agent answered before the transcript): labelled, not done again', () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'zoom', zoom: 'in' }];
+    expect(applyDecision(decision({ kind: 'ui', tier: 4, text: 'a bit closer', actions, say: 'Zoomed in', applied: true }), 'command', t)).toBe('Zoomed in');
+    expect(t.actions).toEqual([]);
+    expect(t.notices).toEqual([]);
+  });
+
   it('chat: does not send while the assistant is answering', () => {
     const t = new FakeTarget();
     t.busy = true;

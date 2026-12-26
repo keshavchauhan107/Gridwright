@@ -22,6 +22,7 @@
         { "$ref": "#/$defs/Ready" },
         { "$ref": "#/$defs/SpeechStart" },
         { "$ref": "#/$defs/Partial" },
+        { "$ref": "#/$defs/SpeechEnd" },
         { "$ref": "#/$defs/Final" },
         { "$ref": "#/$defs/Error" }
       ]
@@ -109,16 +110,37 @@
         }
       }
     },
+    "SpeechEnd": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "utterance_id", "start_ms", "end_ms"],
+      "properties": {
+        "type": { "const": "speech_end" },
+        "utterance_id": { "$ref": "#/$defs/UtteranceId" },
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Where the utterance audio starts on the stream's audio clock: the onset minus the pre-roll kept before it."
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Where the utterance audio ends on the audio clock (trailing silence trimmed as for the engine). Sent as soon as the end is detected, before transcription, so a client can act on the audio itself while the final is computed. Always followed by the utterance's final (or an error)."
+        }
+      }
+    },
     "Final": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "utterance_id", "text", "language", "audio_ms", "latency_ms", "avg_logprob", "no_speech_prob"],
+      "required": ["type", "utterance_id", "text", "language", "audio_ms", "latency_ms", "avg_logprob", "no_speech_prob", "start_ms", "end_ms"],
       "properties": {
         "type": { "const": "final" },
         "utterance_id": { "$ref": "#/$defs/UtteranceId" },
         "text": { "type": "string", "description": "May be empty when the audio held no words (noise)." },
         "language": { "type": "string", "description": "Whisper language code: detected with language=auto, else the one requested." },
         "audio_ms": { "type": "integer", "minimum": 0, "description": "Length of the utterance audio sent to the engine." },
+        "start_ms": { "type": "integer", "minimum": 0, "description": "As in speech_end: where the utterance audio starts on the audio clock." },
+        "end_ms": { "type": "integer", "minimum": 0, "description": "As in speech_end: where the utterance audio ends on the audio clock (end_ms - start_ms = audio_ms)." },
         "latency_ms": {
           "type": "integer",
           "minimum": 0,
