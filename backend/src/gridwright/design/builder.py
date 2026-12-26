@@ -1,9 +1,10 @@
 """Deterministic feeder builder: FeederDesignSpec -> complete, valid feeder network.
 
-The construction follows the practice learned from NET.mdb (prompt.md section 3.3):
+What a spec leaves out (construction, transformer strategy, equipment, power factor) comes from the practice and
+typical equipment in the design profile, which is learned from the imported network:
 
     source bus --[feeder breaker + trunk cable]--> RMU 1 --> ... --> RMU n [--open tie--> other feeder]
-    trunk tap stations --[1P tap cable + fuse@from + 1P DT@to]--> load      (HVDS strategy)
+    trunk tap stations --[1P tap + fuse@from + 1P DT@to]--> load      (HVDS strategy)
     RMU bus --[breaker@from + busbar]--[3P lateral + DT@to]--> load          (3-phase strategy)
 
 The LLM never invents topology: it fills a spec, and this module produces the commands.
@@ -35,6 +36,7 @@ from gridwright.domain.hierarchy import UNASSIGNED, Feeder, Substation
 from gridwright.domain.network import CustomerLoad, Device, FeederNetwork, Node, Section, Source
 from gridwright.geo.polyline import Polyline, offset
 
+#: Used only when the design profile names nothing (an empty workspace with an 11 kV library).
 FALLBACK_DEFAULTS: dict[str, str] = {
     "trunk_cable_3p": "11KV_3P_300_AL_XLPE",
     "trunk_overhead": "3P_11KV_DOG_AL",
@@ -67,9 +69,11 @@ class _Builder:
         substation: Substation,
         feeder_code: str,
         defaults: dict[str, str],
+        practice: dict[str, Any],
     ) -> None:
         self.spec, self.library, self.substation, self.code = spec, library, substation, feeder_code
         self.defaults = {**FALLBACK_DEFAULTS, **{k: v for k, v in defaults.items() if v}}
+        self.practice = practice
         self.warnings: list[str] = []
         self.commands: list[_Cmd] = []
         self.counters: Counter[str] = Counter()
@@ -90,8 +94,25 @@ class _Builder:
         options = [e for e in self.library.of_type(etype) if not e.is_placeholder]
         if not options:
             raise ValidationFailedError(f"The library has no usable {etype.value} equipment")
+        kv = self.substation.voltage_secondary_kv
+        options = [e for e in options if e.rated_kv and 0.5 * kv <= e.rated_kv <= 1.6 * kv] or options
         self.warnings.append(f"Default {default_key} not found; using {options[0].id}")
         return options[0]
+
+    def _line(self, requested: str | None, cable_key: str, overhead_key: str) -> tuple[DeviceType, Equipment]:
+        """Conductor for a run: the requested one of either kind, else the typical one for the construction."""
+        cable, overhead = EquipmentType.CABLE, EquipmentType.OVERHEAD_LINE
+        if requested:
+            is_overhead = (
+                self.library.get(cable, requested) is None
+                and self.library.get(overhead, requested) is not None
+            )
+        else:
+            known = self.library.get(overhead, self.defaults.get(overhead_key) or "") is not None
+            is_overhead = self.spec.construction is Construction.OVERHEAD and known
+        if is_overhead:
+            return DeviceType.OVERHEAD_LINE, self._equipment(overhead, requested, overhead_key)
+        return DeviceType.CABLE, self._equipment(cable, requested, cable_key)
 
     def _transformer(self) -> Equipment:
         spec = self.spec
@@ -177,23 +198,14 @@ class _Builder:
     # ------------------------------------------------------------------ build
     def run(self) -> BuildResult:
         spec = self.spec
-        conductor_type = (
-            DeviceType.CABLE if spec.construction is Construction.UNDERGROUND else DeviceType.OVERHEAD_LINE
-        )
-        trunk_eq = self._equipment(
-            EquipmentType.CABLE if conductor_type is DeviceType.CABLE else EquipmentType.OVERHEAD_LINE,
-            spec.trunk_equipment,
-            "trunk_cable_3p" if conductor_type is DeviceType.CABLE else "trunk_overhead",
-        )
+        conductor_type, trunk_eq = self._line(spec.trunk_equipment, "trunk_cable_3p", "trunk_overhead")
         busbar = self._equipment(EquipmentType.OVERHEAD_LINE, spec.busbar_equipment, "busbar_jumper")
         breaker = self._equipment(EquipmentType.BREAKER, spec.breaker_equipment, "feeder_breaker")
         switch = self._equipment(EquipmentType.SWITCH, spec.switch_equipment, "rmu_switch")
         transformer = self._transformer() if spec.dt_count else None
         hvds = spec.dt_strategy is DtStrategy.HVDS_1P
-        tap_eq = self._equipment(EquipmentType.CABLE, spec.tap_equipment, "tap_cable_1p") if hvds else None
-        lateral_eq = (
-            None if hvds else self._equipment(EquipmentType.CABLE, spec.lateral_equipment, "lateral_cable_3p")
-        )
+        tap = self._line(spec.tap_equipment, "tap_cable_1p", "tap_overhead_1p") if hvds else None
+        lateral = None if hvds else self._line(spec.lateral_equipment, "lateral_cable_3p", "lateral_overhead")
         fuse = self._equipment(EquipmentType.FUSE, spec.fuse_equipment, "dt_fuse")
 
         line = self._trunk_line()
@@ -222,6 +234,7 @@ class _Builder:
                     node_id=head,
                     equipment_id=source_eq,
                     kvll=self.substation.voltage_secondary_kv,
+                    frequency_hz=float(self.practice.get("frequency_hz") or 50.0),
                 )
             )
         )
@@ -270,15 +283,15 @@ class _Builder:
                     ring_out=not last,
                 )
                 dt_slots.append(prev_node)
-            elif kind == "tap" and transformer and tap_eq:
+            elif kind == "tap" and transformer and tap:
                 self._hvds_tap(
-                    trunk_node, point, line.bearing_at(dist) if line else 90.0, idx, tap_eq, fuse, transformer
+                    trunk_node, point, line.bearing_at(dist) if line else 90.0, idx, tap, fuse, transformer
                 )
 
-        if not hvds and transformer and lateral_eq:
+        if not hvds and transformer and lateral:
             slots = dt_slots or [prev_node]
             for i in range(spec.dt_count):
-                self._three_phase_dt(slots[i % len(slots)], i, busbar, breaker, fuse, lateral_eq, transformer)
+                self._three_phase_dt(slots[i % len(slots)], i, busbar, breaker, fuse, lateral, transformer)
 
         if spec.tie is not None:
             self._tie(prev_node, busbar, switch)
@@ -375,7 +388,7 @@ class _Builder:
         point: LonLat | None,
         heading: float,
         i: int,
-        tap_eq: Equipment,
+        tap: tuple[DeviceType, Equipment],
         fuse: Equipment,
         transformer: Equipment,
     ) -> None:
@@ -384,7 +397,7 @@ class _Builder:
         tap_point = offset(point, side, self.spec.tap_length_m) if point else None
         dt_node = self.node(tap_point, label=f"DT-{i + 1}")
         sid = self.section(trunk_node, dt_node, phase)
-        self.device(sid, DeviceType.CABLE, tap_eq, length_m=self.spec.tap_length_m)
+        self.device(sid, *tap, length_m=self.spec.tap_length_m)
         self.device(sid, DeviceType.FUSE, fuse, location=DeviceLocation.FROM, phase=phase)
         self.device(
             sid,
@@ -402,7 +415,7 @@ class _Builder:
         busbar: Equipment,
         breaker: Equipment,
         fuse: Equipment,
-        lateral: Equipment,
+        lateral: tuple[DeviceType, Equipment],
         transformer: Equipment,
     ) -> None:
         editor = self.editor
@@ -420,7 +433,7 @@ class _Builder:
         dt_point = offset(bus_point, side, self.spec.lateral_length_m) if bus_point else None
         dt_node = self.node(dt_point, label=f"DT-{i + 1}")
         s_lat = self.section(tee, dt_node, Phase.ABC)
-        self.device(s_lat, DeviceType.CABLE, lateral, length_m=self.spec.lateral_length_m)
+        self.device(s_lat, *lateral, length_m=self.spec.lateral_length_m)
         self.device(
             s_lat,
             DeviceType.TRANSFORMER,
@@ -431,14 +444,16 @@ class _Builder:
         self._load(dt_node, dt_point, Phase.ABC, side, self._per_dt_kva(transformer))
 
     def _fuse_for(self, transformer: Equipment, preferred: Equipment) -> Equipment | None:
-        """A fuse rated 1.5-3x the transformer full-load current (preferred first), or None."""
+        """A fuse rated within the usual multiple (1.5-3x unless learned) of the transformer full-load current (preferred first), or None."""
         fl = transformer.primary_full_load_current_a() or 0.0
         if fl <= 0:
             return preferred
         kv = self.substation.voltage_secondary_kv
 
+        low, high = self.practice.get("fuse_window") or (1.5, 3.0)
+
         def fits(f: Equipment) -> bool:
-            return 1.5 * fl <= (f.rated_current_a or 0) <= 3.0 * fl and (f.rated_kv or kv) >= kv * 0.9
+            return low * fl <= (f.rated_current_a or 0) <= high * fl and (f.rated_kv or kv) >= kv * 0.9
 
         if fits(preferred):
             return preferred
@@ -459,12 +474,12 @@ class _Builder:
         )
         sid = self.section(at, node_id, Phase.ABC)
         length = haversine_m(point, tie_point) if (self.geo and point and tie_point) else 5.0
+        run = (DeviceType.OVERHEAD_LINE, busbar)
+        if length > 20:
+            run = self._line(self.spec.trunk_equipment, "trunk_cable_3p", "trunk_overhead")
         self.device(
             sid,
-            DeviceType.CABLE if length > 20 else DeviceType.OVERHEAD_LINE,
-            self._equipment(EquipmentType.CABLE, self.spec.trunk_equipment, "trunk_cable_3p")
-            if length > 20
-            else busbar,
+            *run,
             length_m=max(length, 1.0),
         )
         self.device(
@@ -527,8 +542,17 @@ def build_feeder(
     substation: Substation,
     existing_codes: set[str] | None = None,
     defaults: dict[str, str] | None = None,
+    practice: dict[str, Any] | None = None,
 ) -> BuildResult:
-    # Feeder codes follow <SS>-11KV-<6 digits>; the prefix is a short alphanumeric form of the substation code.
+    practice = practice or {}
+    spec = spec.model_copy(
+        update={
+            "construction": spec.construction or Construction(practice.get("construction", "underground")),
+            "dt_strategy": spec.dt_strategy or DtStrategy(practice.get("dt_strategy", "hvds_1p")),
+            "power_factor_pct": spec.power_factor_pct or float(practice.get("power_factor_pct", 98.0)),
+        }
+    )
+    # Feeder codes follow <SS>-<kV>KV-<6 digits>; the prefix is a short alphanumeric form of the substation code.
     prefix = (
         "FDR"
         if substation.code == UNASSIGNED
@@ -541,4 +565,4 @@ def build_feeder(
         raise ValidationFailedError(f"Feeder {code!r} already exists")
     if math.isnan(spec.trunk_length_m):
         raise ValidationFailedError("Invalid trunk length")
-    return _Builder(spec, library, substation, code, defaults or {}).run()
+    return _Builder(spec, library, substation, code, defaults or {}, practice).run()

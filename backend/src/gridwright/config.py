@@ -190,6 +190,8 @@ class Settings(BaseSettings):
     # Nominatim's policy needs an identifying User-Agent; production should add an organisation contact.
     osm_user_agent: str = "Gridwright/0.1 (+https://gridplan.local/about)"
     photon_url: str = "https://photon.komoot.io"  # fallback geocoder (OSM data, no key)
+    # Limit place search to these countries (ISO 3166 codes, "br" or "in,np"); empty: everywhere, nearest first
+    geocode_countries: str = ""
     geo_offline: bool = False  # tests / air-gapped: never call public map services
     http_timeout_seconds: float = 20.0
 

@@ -32,7 +32,14 @@ the whole substation, and `contingency_n1` can restore a feeder through a tie sw
 2. **Substation transformer** (`substation.transformer`: `kva`, `z_pct`, `x_r`, `hv_kv`, `count`):
    - default: **folded into the source** - Z1 = grid (kV²/`mva_sc`, referred to the bus) + transformer
      (`z_pct`·kV²/MVA); Z0 = the transformer's (the delta winding blocks the grid's zero sequence). Every study
-     keeps working because the circuit stays at the feeders' voltage. No losses, no loading %, no tap changer.
+     keeps working because the circuit stays at the feeders' voltage. Its loading is reported
+     (`substation_transformer_loading_pct`, finding `STUDY-PF-004` over the limit); its own losses are not.
+   - **On-load tap changer** (`transformer.tap_changer`, default true): the bus is held at its set point, which is
+     `operating_kv_ln` or `pu` of the request, else the mean operating voltage of the feeders, within
+     ±`tap_range_pct` (default 10 %) of the nominal ratio. After each solve the engine moves the source voltage
+     until the bus is within 0.05 % of the set point (`Engine.hold_bus`), one to three short solves. Motor starts and
+     faults keep the voltage they began with, because taps move in tens of seconds. `set_source {pu}` and the CVR
+     study move the set point. `tap_changer: false` keeps a fixed ratio, and the bus sags with the load.
    - `as_element: true`: a real `Transformer` from an HV node `<bus>/HV` (the source at `hv_kv`, fault level
      `mva_sc`) to the bus, Dyn, nominal ratio. Its loading and losses are reported under `_substation`. Limit:
      `Feeder.kvll` is then the HV voltage, and studies that pick MV nodes by `feeder.kvll` (hosting capacity,
@@ -43,8 +50,9 @@ the whole substation, and `contingency_n1` can restore a feeder through a tie sw
    head, the link carries a breaker `LINK-<feeder_code>` so the whole-feeder outage is an N-1 candidate. Two
    feeders that start at the same physical node share one link. Links go after the feeders' own sections, so when
    a feeder's head breaker and the link cut off the same load, N-1 reports the platform's breaker.
-4. **Orientation** is the exporter's breadth-first walk from the bus, open switches included (as for ties inside
-   one feeder); what is energised follows the switches as they are.
+4. **Orientation** is the exporter's breadth-first walk from the bus. Open sections wait until every closed path is
+   used up, so a normally-open point never decides which way power flows; what is energised follows the switches as
+   they are.
 
 ## Id rules
 
@@ -104,7 +112,8 @@ The id map returned with the network:
 ## Limits
 
 - Feeders must be at the same voltage (1 %); otherwise `InvalidRequest`.
-- No tap changer on the substation transformer; `as_element` breaks MV-node discovery (above). Exact change that
+- The tap changer is continuous (no steps, no line-drop compensation) and only exists for a folded transformer.
+- `as_element` has no tap changer and breaks MV-node discovery (above). Exact change that
   would lift it (not made): `build_feeder` sets `Feeder.kvll` from `source.get("study_kvll") or kvll` while the
   head bus keeps `node_kv_ln[head] = kvll / sqrt(3)`; `export._Builder.source` uses `src["kvll"]` (not `f.kvll`)
   for `basekv`, the `pu` base and the head bus base; `merge` then writes `study_kvll` = bus kV in `as_element`

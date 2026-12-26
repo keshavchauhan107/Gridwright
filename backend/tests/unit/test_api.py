@@ -38,20 +38,21 @@ def test_health_ready_meta(client: TestClient) -> None:
 
 
 def test_hierarchy_crud(client: TestClient) -> None:
-    assert client.post(f"{API}/hierarchy/circle", json={"name": "East"}).status_code == 201
-    r = client.post(f"{API}/hierarchy/division", json={"name": "Eastgate", "circle_code": "EAST"})
+    assert client.post(f"{API}/hierarchy/region", json={"name": "East"}).status_code == 201
+    r = client.post(f"{API}/hierarchy/sub_region", json={"name": "Eastgate", "region_code": "EAST"})
     assert r.json()["code"] == "EASTGATE"
-    assert client.post(f"{API}/hierarchy/circle", json={"name": "East"}).status_code == 409
+    assert client.post(f"{API}/hierarchy/region", json={"name": "East"}).status_code == 409
     assert (
-        client.post(f"{API}/hierarchy/division", json={"name": "X", "circle_code": "NOPE"}).status_code == 404
+        client.post(f"{API}/hierarchy/sub_region", json={"name": "X", "region_code": "NOPE"}).status_code
+        == 404
     )
-    patched = client.patch(f"{API}/hierarchy/division/EASTGATE", json={"name": "EASTGATE DIV"})
+    patched = client.patch(f"{API}/hierarchy/sub_region/EASTGATE", json={"name": "EASTGATE DIV"})
     assert patched.json()["name"] == "EASTGATE DIV"
     tree = client.get(f"{API}/hierarchy/tree").json()
     assert {c["code"] for c in tree} == {"UNASSIGNED", "EAST"}
     assert client.get(f"{API}/hierarchy/search", params={"q": "riverside"}).json()[0]["code"] == "RVSD"
-    assert client.delete(f"{API}/hierarchy/circle/EAST").status_code == 409
-    assert client.delete(f"{API}/hierarchy/circle/EAST", params={"cascade": True}).status_code == 200
+    assert client.delete(f"{API}/hierarchy/region/EAST").status_code == 409
+    assert client.delete(f"{API}/hierarchy/region/EAST", params={"cascade": True}).status_code == 200
 
 
 def test_feeder_lifecycle(client: TestClient) -> None:

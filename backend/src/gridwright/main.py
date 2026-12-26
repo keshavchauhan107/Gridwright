@@ -17,7 +17,7 @@ from gridwright import __version__
 from gridwright.api.errors import install_error_handlers
 from gridwright.api.middleware import request_context
 from gridwright.api.security import security_middleware
-from gridwright.api.v1 import equipment, feeders, files, hierarchy, rules, sld, studies, system, voice
+from gridwright.api.v1 import equipment, feeders, files, grid, hierarchy, rules, sld, studies, system, voice
 from gridwright.config import Settings, get_settings
 from gridwright.core.logging import configure_logging, get_logger
 from gridwright.services.bootstrap import ensure_cim_reference, ensure_seed_data
@@ -87,7 +87,7 @@ def create_app(
     app.middleware("http")(request_context)
     install_error_handlers(app)
     app.include_router(system.health_router)
-    for module in (system, hierarchy, feeders, equipment, files, rules, sld, studies, voice):
+    for module in (system, hierarchy, feeders, grid, equipment, files, rules, sld, studies, voice):
         app.include_router(module.router, prefix=API_PREFIX)
     from gridwright.api.v1 import extensions_router
 

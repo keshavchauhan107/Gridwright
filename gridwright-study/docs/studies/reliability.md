@@ -33,8 +33,8 @@ loads.
   (MAIFI) for everyone below it, if it protects the zone itself or `fuse_saving` is on (default); with fuse-saving
   off the fuse below blows (sustained, `switching_time_h`). With no reclosing device they are sustained for the
   zone for `switching_time_h`.
-- Customers: from the load device's `customers` attribute, `options.customers` by device id, or estimated as kVA /
-  `kva_per_customer` of the class (domestic 4, commercial 12, industrial 150, agricultural 10, default 6), at least 1.
+- Customers: `options.customers` by device id, else each load record's own `customers`, else the load device's
+  `customers` attribute (a device total, counted once), else estimated as kVA / `kva_per_customer` of the class (domestic 4, commercial 12, industrial 150, agricultural 10, default 6), at least 1.
   `options.basis = "supply_points"` counts each load once. The summary says which basis was used.
 - New outputs: `maifi` (`maifi_after`), `customers`, `basis`, `reclosing_devices`, `fuse_saving`; a `Temporary/yr`
   column in the table; recommendations carry `economics` ([economics.md](../economics.md)).

@@ -19,9 +19,10 @@ class Recommendation(BaseModel):
 
 
 class EquipmentService:
-    def __init__(self, store: Store, typical: dict[str, str] | None = None) -> None:
+    def __init__(self, store: Store, typical: dict[str, str] | None = None, nominal_kv: float = 11.0) -> None:
         self.store = store
         self.typical = typical or {}
+        self.nominal_kv = nominal_kv
 
     async def search(
         self,
@@ -66,11 +67,12 @@ class EquipmentService:
         type_: EquipmentType,
         *,
         load_kva: float | None = None,
-        kv: float = 11.0,
+        kv: float | None = None,
         phases: int | None = None,
         limit: int = 3,
     ) -> list[Recommendation]:
         """Smallest adequate items first; the utility's typical choice gets a bonus."""
+        kv = kv or self.nominal_kv
         candidates = await self.search(
             type_, kv=kv if type_ is not EquipmentType.TRANSFORMER else None, phases=phases, limit=1000
         )

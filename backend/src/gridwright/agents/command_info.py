@@ -15,12 +15,12 @@ from gridwright.services.database import postgres_store
 FEATURES: list[tuple[str, str, str]] = [
     (
         "Hierarchy",
-        "Circles, divisions, sub-divisions, substations and feeders; find or create them",
+        "Regions, sub-regions, substations and feeders; find or create them",
         "/feeders",
     ),
     (
         "Feeder design",
-        "Create 11 kV feeders along roads or as schematics, with DTs, RMUs and equipment from the library",
+        "Create feeders along roads or as schematics, with DTs, RMUs and equipment from the library",
         "Create a feeder from RIVERSIDE GRID to Elm Grove with 30 DTs",
     ),
     (

@@ -19,7 +19,7 @@ import networkx as nx
 from pydantic import BaseModel
 
 from gridwright.core.logging import get_logger
-from gridwright.design.spec import DtStrategy, FeederDesignSpec
+from gridwright.design.spec import Construction, DtStrategy, FeederDesignSpec
 from gridwright.domain.enums import DeviceType, EquipmentType
 from gridwright.knowledge.cim_corpus import cim_chunks, cim_edges
 from gridwright.knowledge.corpus import (
@@ -196,9 +196,9 @@ class KnowledgeService:
                     for other in equipment_by_id.get(ref.split(":", 1)[1], []):
                         g.add_edge(ref, other, relation="same_as")
         for s in h.substations:
-            g.add_edge(f"substation:{s.code}", f"subdivision:{s.sub_division_code}", relation="part_of")
-        for sd in h.sub_divisions:
-            g.add_edge(f"subdivision:{sd.code}", f"division:{sd.division_code}", relation="part_of")
+            g.add_edge(f"substation:{s.code}", f"sub_region:{s.sub_region_code}", relation="part_of")
+        for sr in h.sub_regions:
+            g.add_edge(f"sub_region:{sr.code}", f"region:{sr.region_code}", relation="part_of")
         for e in typed:
             g.add_edge(e.src, e.dst, relation=e.relation, **e.properties)
         return g
@@ -308,19 +308,19 @@ class KnowledgeService:
         phases = Counter(dt_phases(d.equipment_id) for d in dts)
         hvds = phases.get(1, 0) >= phases.get(3, 0)
         dt_ids = Counter(d.equipment_id for d in dts if d.equipment_id)
-        cables = Counter(
-            d.equipment_id
-            for d in net.devices
-            if d.type is DeviceType.CABLE
-            and d.equipment_id
-            and (e := library.get(EquipmentType.CABLE, d.equipment_id))
-            and e.phases == 3
-            and not e.is_placeholder
-        )
+        metres: dict[DeviceType, Counter[str]] = {
+            DeviceType.CABLE: Counter(),
+            DeviceType.OVERHEAD_LINE: Counter(),
+        }
+        for d in net.devices:
+            if d.type in metres and d.equipment_id:
+                item = library.get(EquipmentType(d.type.value), d.equipment_id)
+                if item and item.phases == 3 and not item.is_placeholder:
+                    metres[d.type][d.equipment_id] += int(d.length_m or 0)
+        kind = max(metres, key=lambda k: metres[k].total())  # what most of the feeder is built of
+        trunk = [i for i, _ in metres[kind].most_common()]
         switches = len(net.devices_of_type(DeviceType.SWITCH))
-        length = sum(
-            d.length_m or 0 for d in net.devices if d.type is DeviceType.CABLE and d.equipment_id in cables
-        )
+        length = float(metres[kind].total())
         best_dt = next(
             (
                 i
@@ -332,11 +332,14 @@ class KnowledgeService:
         return FeederDesignSpec(
             substation_code=substation_code,
             name=name,
+            construction=Construction.OVERHEAD
+            if kind is DeviceType.OVERHEAD_LINE
+            else Construction.UNDERGROUND,
             dt_strategy=DtStrategy.HVDS_1P if hvds else DtStrategy.THREE_PHASE,
             dt_count=min(max(len(dts), 1), 600),
             rmu_count=min(max(switches // 2, 1), 30),
             trunk_length_m=min(max(length, 500.0), 30_000.0),
-            trunk_equipment=cables.most_common(1)[0][0] if cables else None,
+            trunk_equipment=trunk[0] if trunk else None,
             dt_equipment=best_dt,
             target_load_kva=target_load_kva,
         )

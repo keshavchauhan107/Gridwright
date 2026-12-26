@@ -35,7 +35,7 @@ _AFTER_TOOL: dict[str, list[str]] = {
     "list_feeders": [
         "Summarise the largest feeder",
         "Which feeders have validation errors?",
-        "Create a new 11 kV feeder",
+        "Create a new feeder",
     ],
     "hierarchy_search": [
         "Show the hierarchy overview",
@@ -87,7 +87,7 @@ _TOPICS: list[tuple[re.Pattern[str], list[str]]] = [
         ["Which cable suits a 300 A feeder?", "Plan a cable route"],
     ),
     (
-        re.compile(r"substation|hierarchy|zone|circle|division", re.I),
+        re.compile(r"substation|hierarchy|zone|region|circle|division", re.I),
         ["Show the hierarchy overview", "Which feeders hang under it?"],
     ),
     (re.compile(r"feeder", re.I), ["Summarise {f}", "Validate {f}", "Run load flow on {f}"]),
@@ -136,6 +136,7 @@ _BRIEF_KEYS = (
     "min_voltage_pu",
     "max_line_loading_pct",
     "max_transformer_loading_pct",
+    "substation_transformer_loading_pct",
     "reverse_flow_kw",
     "losses_kw",
     "banks",

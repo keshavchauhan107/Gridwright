@@ -45,7 +45,7 @@ def topo_001(ctx: RuleContext) -> Iterator[Finding]:
             "Feeder has no source",
             [node_ref(net.head_node_id)],
             severity=W,
-            suggestion="Attach the substation's 11 kV source to the head node",
+            suggestion="Attach the substation's source to the head node",
         )
     elif net.source.node_id != net.head_node_id:
         yield r.finding(
@@ -147,6 +147,8 @@ def tie_001(ctx: RuleContext) -> Iterator[Finding]:
     for sid in sorted(g.open_sections):
         s = g.sections[sid]
         ends = {s.from_node, s.to_node}
+        if any(d.attributes.get("tie_to") for d in g.devices(sid)):
+            continue  # the other feeder is known, only not in this workspace
         far = [n for n in ends if n not in g.energised_nodes] or list(ends)
         if any(n in shared for n in ends):
             continue
@@ -264,7 +266,7 @@ def prot_001(ctx: RuleContext) -> Iterator[Finding]:
             ctx,
             "No breaker found at the start of the feeder",
             [section_ref(s) for s in first],
-            suggestion="Add an 11 kV feeder breaker (e.g. 11KV_3P_1250A) on the first section",
+            suggestion="Add a feeder breaker on the first section",
         )
 
 

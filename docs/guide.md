@@ -97,6 +97,11 @@ a profile, the rule book uses engineering defaults.
 **By hand:** `uv run gridwright import-cyme`, `uv run gridwright import-cim` and `.nahb` files (from the app's import
 button or the API). See [Other commands](#other-entry-points).
 
+**Open data, and any other source:** the package [`gridwright-etl`](../gridwright-etl/README.md) inspects, checks and loads
+network data. It reads substations of a Brazilian utility, with their feeders, low-voltage
+network, poles, loads and the high-voltage grid around them. The regulator ANEEL publishes one file per utility. See
+[the BDGD guide](../gridwright-etl/docs/bdgd.md).
+
 > Utility network data is usually confidential. Keep it out of commits, issues, screenshots and test fixtures.
 
 ## Generative UI (OpenUI)
@@ -230,6 +235,7 @@ and [ADR 0010](adr/0010-hand-drawn-sld-import.md).
 | Command                                                        | Purpose                                                                                           |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `uv run gridwright import-cyme --eqp .. --net .. --out x.nahb` | Convert CYME databases to a `.nahb` file                                                        |
+| `uv run gridwright-etl run PATH [-s CODE] [--db [--replace]]` (in `gridwright-etl/`) | Check and load a utility's network data ([README](../gridwright-etl/README.md)) |
 | `uv run gridwright profile --eqp .. --net ..`                  | Re-learn `knowledge/design_profile.json`                                                        |
 | `uv run gridwright inspect x.nahb`                             | Show a `.nahb` file's manifest and feeders                                                      |
 | `uv run gridwright mcp`                                        | MCP server (stdio) exposing the agent tools to external MCP clients                               |

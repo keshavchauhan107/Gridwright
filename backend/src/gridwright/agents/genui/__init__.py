@@ -387,6 +387,10 @@ class UiBuilder:
         if "max_line_loading_pct" in s:
             metrics.append({"label": "Max line loading", "value": round(s["max_line_loading_pct"]), "unit": "%",
                             "tone": tone(s["max_line_loading_pct"] <= load_lim)})  # fmt: skip
+        if "substation_transformer_loading_pct" in s:
+            loading = s["substation_transformer_loading_pct"]
+            metrics.append({"label": "Substation transformer", "value": round(loading), "unit": "%",
+                            "tone": tone(loading <= lim.get("transformer_loading_max_pct", 100))})  # fmt: skip
         metrics.append({"label": "Losses", "value": round(s.get("losses_kw", 0), 1), "unit": "kW"})
         metrics.append(
             {"label": "Violations", "value": s.get("violations", 0), "tone": tone(not s.get("violations"))}
@@ -400,6 +404,7 @@ class UiBuilder:
                 ("Highest voltage", "max_voltage_pu", "pu", 3),
                 ("Max line loading", "max_line_loading_pct", "%", 0),
                 ("Max transformer loading", "max_transformer_loading_pct", "%", 0),
+                ("Substation transformer loading", "substation_transformer_loading_pct", "%", 0),
                 ("Losses", "losses_kw", "kW", 1),
                 ("Reverse flow", "reverse_flow_kw", "kW", 0),
                 ("Violations", "violations", "", 0),
@@ -960,6 +965,7 @@ class UiBuilder:
             "max_voltage_pu": "Highest voltage (pu)",
             "max_line_loading_pct": "Max line loading (%)",
             "max_transformer_loading_pct": "Max DT loading (%)",
+            "substation_transformer_loading_pct": "Substation transformer loading (%)",
             "losses_kw": "Losses (kW)",
             "load_kw": "Load (kW)",
             "reverse_flow_kw": "Reverse flow (kW)",
@@ -1078,7 +1084,7 @@ class UiBuilder:
             self.node(
                 "Metrics",
                 [
-                    {"label": "Divisions", "value": len(r["divisions"])},
+                    {"label": "Sub-regions", "value": len(r["sub_regions"])},
                     {"label": "Substations", "value": len(r["substations"])},
                     {"label": "Feeders", "value": r["feeders"]},
                 ],

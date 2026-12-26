@@ -58,7 +58,7 @@ export const SYMBOLS: Record<string, string> = {
   generator: s('<path d="M24 2v8"/><circle cx="24" cy="28" r="16"/><path d="M30 22a8 8 0 1 0 1 9h-6" stroke-width="2.2"/>'),
 };
 
-const SUBSTATION = 'Click on the map to place it; the sub-division can be assigned later';
+const SUBSTATION = 'Click on the map to place it; the sub-region can be assigned later';
 const ON_SECTION = 'Click a section of the active feeder';
 const LINE = 'Click a start node, then the end point (keep clicking to continue the line)';
 

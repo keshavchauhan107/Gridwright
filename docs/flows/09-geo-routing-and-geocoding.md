@@ -10,13 +10,13 @@ Geo-mode feeders live on a real map, so the system must turn place names into co
 
 | Trigger | Where | Calls |
 |---|---|---|
-| Map search box (Enter) | [map-view.component.ts:437](../../frontend/src/app/features/map/map-view.component.ts#L437) | `ApiService.searchPlaces()` → `GET /api/v1/geo/search` |
+| Map search box (Enter) | [map-view.component.ts:442](../../frontend/src/app/features/map/map-view.component.ts#L442) | `ApiService.searchPlaces()` → `GET /api/v1/geo/search` |
 | REST `GET /api/v1/geo/search?q=&lon=&lat=` | [geo.py:34](../../backend/src/gridwright/api/v1/geo.py#L34) | `GeoService.geocode(q, near, limit=8)` |
 | REST `POST /api/v1/geo/route` | [geo.py:50](../../backend/src/gridwright/api/v1/geo.py#L50) | `GeoService.route(points, profile)` |
 | REST `GET /api/v1/geo/roads?west=&south=&east=&north=` | [geo.py:57](../../backend/src/gridwright/api/v1/geo.py#L57) | `GeoService.roads(bbox)` |
-| Agent tool `plan_route` | [tools.py:495](../../backend/src/gridwright/agents/tools.py#L495) | `find_places()` → `geo.route()` → `route_ref` |
+| Agent tool `plan_route` | [tools.py:490](../../backend/src/gridwright/agents/tools.py#L490) | `find_places()` → `geo.route()` → `route_ref` |
 | Agent tools `create_feeder`, `create_hierarchy_element`, `update_hierarchy_element` | [tools.py](../../backend/src/gridwright/agents/tools.py) | `find_places()` (start, destination, substation location) and `geo.route()` |
-| CYME import | [network.py:165](../../backend/src/gridwright/importers/cyme/network.py#L165) | `crs_from_cyme_parameter()` + `CoordinateTransformer` |
+| CYME import | [network.py:164](../../backend/src/gridwright/importers/cyme/network.py#L164) | `crs_from_cyme_parameter()` + `CoordinateTransformer` |
 | Startup | [extensions.py:44](../../backend/src/gridwright/services/extensions.py#L44), [mcp_server.py:52](../../backend/src/gridwright/mcp_server.py#L52) | `GeoService(settings, gazetteer=make_gazetteer(services))` |
 
 ## 3. Flow at a glance
@@ -84,14 +84,14 @@ It works fully offline.
 ### 4.3 Geocoding — `GeoService.geocode(query, near=None, limit=5)` ([osm.py:93](../../backend/src/gridwright/geo/osm.py#L93))
 
 1. Empty query → `[]`.
-2. Ask the gazetteer. If the first local hit is a **substation** and its name and the query contain each other (`_strong()`, [osm.py:269](../../backend/src/gridwright/geo/osm.py#L269)), return the local hits only — no network call.
-3. If online: `_nominatim()` ([osm.py:118](../../backend/src/gridwright/geo/osm.py#L118)) with `q, format=jsonv2, limit, countrycodes=in`; with `near`, a ±0.15° `viewbox` and `bounded=0` (a bias, not a filter). The cache key is the sorted parameters. Inside the lock it waits until 1 s has passed since the last Nominatim call, then `GET {nominatim_url}/search`. Each item → `Place(name=display_name, lonlat=(lon, lat), kind=type|category, bbox=(W, S, E, N))`. HTTP errors are logged and swallowed.
-4. If Nominatim gave nothing (no results, 403 refusal, timeout) and `GRIDWRIGHT_PHOTON_URL` is set: `_photon()` ([osm.py:147](../../backend/src/gridwright/geo/osm.py#L147)) → `GET {photon_url}/api/?q=&limit=&lon=&lat=`; label = "name, city, state, country"; `source="photon"`.
+2. Ask the gazetteer. If the first local hit is a **substation** and its name and the query contain each other (`_strong()`, [osm.py:271](../../backend/src/gridwright/geo/osm.py#L271)), return the local hits only — no network call.
+3. If online: `_nominatim()` ([osm.py:120](../../backend/src/gridwright/geo/osm.py#L120)) with `q, format=jsonv2, limit` and `countrycodes` from `GRIDWRIGHT_GEOCODE_COUNTRIES` (left out when empty); with `near`, a ±0.15° `viewbox` and `bounded=0` (a bias, not a filter). The cache key is the sorted parameters. Inside the lock it waits until 1 s has passed since the last Nominatim call, then `GET {nominatim_url}/search`. Each item → `Place(name=display_name, lonlat=(lon, lat), kind=type|category, bbox=(W, S, E, N))`. HTTP errors are logged and swallowed.
+4. If Nominatim gave nothing (no results, 403 refusal, timeout) and `GRIDWRIGHT_PHOTON_URL` is set: `_photon()` ([osm.py:149](../../backend/src/gridwright/geo/osm.py#L149)) → `GET {photon_url}/api/?q=&limit=&lon=&lat=`; label = "name, city, state, country"; `source="photon"`.
 5. Result = local + remote. With `near`, sorted so `gridwright` places come first, then by haversine distance to `near`. Cut to `limit`.
 
-`reverse(lonlat)` ([osm.py:172](../../backend/src/gridwright/geo/osm.py#L172)) exists (Nominatim `/reverse`, cached) but no route or tool calls it today.
+`reverse(lonlat)` ([osm.py:174](../../backend/src/gridwright/geo/osm.py#L174)) exists (Nominatim `/reverse`, cached) but no route or tool calls it today.
 
-### 4.4 Plausibility filter — `find_places()` ([tools.py:216](../../backend/src/gridwright/agents/tools.py#L216))
+### 4.4 Plausibility filter — `find_places()` ([tools.py:212](../../backend/src/gridwright/agents/tools.py#L212))
 
 Agent tools never call `geocode` directly. `find_places(ctx, query, near=None)`:
 
@@ -101,7 +101,7 @@ Agent tools never call `geocode` directly. `find_places(ctx, query, near=None)`:
 
 The REST `/geo/search` route does **not** apply this filter; it uses the map centre as the bias only.
 
-### 4.5 Routing — `GeoService.route(points, profile="driving")` ([osm.py:194](../../backend/src/gridwright/geo/osm.py#L194))
+### 4.5 Routing — `GeoService.route(points, profile="driving")` ([osm.py:196](../../backend/src/gridwright/geo/osm.py#L196))
 
 1. Fewer than two points → `ValueError`.
 2. Prepares a `straight` route: the points themselves, `distance_m` = sum of haversine legs, `source="straight"`.
@@ -110,7 +110,7 @@ The REST `/geo/search` route does **not** apply this filter; it uses the map cen
 5. `GET {osrm_url}/route/v1/{profile}/{coords}?overview=full&geometries=geojson`. Any HTTP/parse error → straight + warning "Road routing failed; straight lines were used".
 6. Otherwise `Route(coordinates=geometry rounded to 7 decimals, distance_m, duration_s, source="osrm")`, and the **exact** start and end points are prepended/appended, because OSRM snaps to the nearest road and the trunk must start at the substation. `distance_m` stays OSRM's figure; the builder later measures the polyline itself, so the trunk length includes the snap legs.
 
-### 4.6 `plan_route` tool and `route_ref` ([tools.py:501](../../backend/src/gridwright/agents/tools.py#L501))
+### 4.6 `plan_route` tool and `route_ref` ([tools.py:496](../../backend/src/gridwright/agents/tools.py#L496))
 
 `RouteArgs`: `from_substation`, `from_query`, `to_query`, `to_lon`, `to_lat`.
 
@@ -122,7 +122,7 @@ The REST `/geo/search` route does **not** apply this filter; it uses the map cen
 6. Queues the UI action `{"type": "show_route", "coordinates": [...]}`.
 7. Returns `{route_ref, to, distance_m (rounded), source, warning}` — about 100 bytes instead of thousands of coordinates.
 
-`create_feeder` resolves the ref ([tools.py:647](../../backend/src/gridwright/agents/tools.py#L647)): `ctx.routes[ref]`, else rebuilt from `last_route` if the ref matches, else an error. It also plans a route itself when given `destination_query` without a `route_ref`. The route's coordinates become `FeederDesignSpec.route`; the builder turns them into the trunk polyline (see [feeder design](08-feeder-design-and-builder.md#44-the-builder-builderpy)).
+`create_feeder` resolves the ref ([tools.py:642](../../backend/src/gridwright/agents/tools.py#L642)): `ctx.routes[ref]`, else rebuilt from `last_route` if the ref matches, else an error. It also plans a route itself when given `destination_query` without a `route_ref`. The route's coordinates become `FeederDesignSpec.route`; the builder turns them into the trunk polyline (see [feeder design](08-feeder-design-and-builder.md#44-the-builder-builderpy)).
 
 In the MCP server one `ToolContext` lives for the whole session, so `ctx.routes` persists across MCP calls.
 
@@ -139,7 +139,7 @@ Used by the builder and the network service on WGS84 points with a local planar 
 | `bearing_at(d)` | Bearing of the segment containing `d` (used to place RMUs and DT taps beside the trunk) |
 | `vertices_between(start, end)` | Original vertices strictly between two distances (section vertices, so the drawn cable keeps the road's corners) |
 
-### 4.8 Roads — `GeoService.roads(bbox, max_ways=500)` ([osm.py:231](../../backend/src/gridwright/geo/osm.py#L231))
+### 4.8 Roads — `GeoService.roads(bbox, max_ways=500)` ([osm.py:233](../../backend/src/gridwright/geo/osm.py#L233))
 
 Overpass QL `way["highway"](s,w,n,e); out geom 500;` posted to `GRIDWRIGHT_OVERPASS_URL`, cached; each way becomes a GeoJSON `LineString` feature `{id: "way/<id>", properties: {highway, name}}`. Offline or on error → empty `FeatureCollection`. The REST route rejects boxes larger than 0.01 deg² (about 0.1° × 0.1°) with 422. No frontend code calls it today.
 
@@ -148,12 +148,12 @@ Overpass QL `way["highway"](s,w,n,e); out geom 500;` posted to `GRIDWRIGHT_OVERP
 - `CYME_INDIA_LCC_PROJ` ([L18](../../backend/src/gridwright/geo/crs.py#L18)): "Lambert Conformal Conic for India, metre" on WGS84 (`lat_1=31.84, lat_2=11.16, lon_0=82.5`), copied from `NET.mdb` `CYMDBPARAMETERS`.
 - `crs_from_cyme_parameter(value)` ([L25](../../backend/src/gridwright/geo/crs.py#L25)): extracts the balanced-bracket WKT (`PROJCS[`/`GEOGCS[`/`PROJCRS[`/`GEOGCRS[`) from the CYME `CoordinateSystem` parameter text, validates it with `pyproj`, and falls back to the default for empty, garbage or unterminated input.
 - `CoordinateTransformer(source_crs, precision=7)` ([L53](../../backend/src/gridwright/geo/crs.py#L53)): `to_lonlat(x, y)`, `to_source(lon, lat)` (mm precision), and vectorised `many_to_lonlat(points)`. `pyproj` transformers are cached (`lru_cache(16)`, `always_xy=True`).
-- The CYME importer ([network.py:165](../../backend/src/gridwright/importers/cyme/network.py#L165)) reads the parameter, builds one transformer, converts node and section-vertex coordinates, and sets each substation location to the mean of its feeders' head-node positions. See [CYME and CIM import](18-import-cyme-and-cim.md).
+- The CYME importer ([network.py:164](../../backend/src/gridwright/importers/cyme/network.py#L164)) reads the parameter, builds one transformer, converts node and section-vertex coordinates, and sets each substation location to the mean of its feeders' head-node positions. See [CYME and CIM import](18-import-cyme-and-cim.md).
 
 ### 4.10 Frontend
 
-- **Search**: the map's search box calls [`ApiService.searchPlaces(q, near)`](../../frontend/src/app/core/api.service.ts#L76) with the map centre. [`pick(place)`](../../frontend/src/app/features/map/map-view.component.ts#L444): a `feeder_area` with `ref` focuses that feeder in geo view; anything else switches to geo view and flies to the point at zoom 16. Empty result → toast "Nothing found".
-- **Route display**: `show_route` actions arrive with the final chat message (`ChatService` → [`WorkspaceStore.applyActions()`](../../frontend/src/app/core/workspace.store.ts#L200)) and set the `route` signal. An effect ([map-view.component.ts:165](../../frontend/src/app/features/map/map-view.component.ts#L165)) writes it to the `gridplan-route` source, drawn as a dashed blue line ([L258](../../frontend/src/app/features/map/map-view.component.ts#L258)) in geo view only. The route stays until the next `show_route`.
+- **Search**: the map's search box calls [`ApiService.searchPlaces(q, near)`](../../frontend/src/app/core/api.service.ts#L150) with the map centre. [`pick(place)`](../../frontend/src/app/features/map/map-view.component.ts#L755): a `feeder_area` with `ref` focuses that feeder in geo view; anything else switches to geo view and flies to the point at zoom 16. Empty result → toast "Nothing found".
+- **Route display**: `show_route` actions arrive with the final chat message (`ChatService` → [`WorkspaceStore.applyActions()`](../../frontend/src/app/core/workspace.store.ts#L545)) and set the `route` signal. An effect ([map-view.component.ts:166](../../frontend/src/app/features/map/map-view.component.ts#L166)) writes it to the `gridplan-route` source, drawn as a dashed blue line ([L258](../../frontend/src/app/features/map/map-view.component.ts#L259)) in geo view only. The route stays until the next `show_route`.
 - **fly_to**: `create_hierarchy_element` queues `{type: "fly_to", lonlat, zoom: 15}` when a new substation has a location.
 - Routing and roads endpoints are not called by the frontend.
 
@@ -161,12 +161,12 @@ Overpass QL `way["highway"](s,w,n,e); out geom 500;` posted to `GRIDWRIGHT_OVERP
 
 Two rules check geometry after every build or edit (see [validation](11-validation-and-rulebook.md)):
 
-- `GEO-001` (error, geo feeders only, [checks.py:496](../../backend/src/gridwright/rules/checks.py#L496)): every node has coordinates.
-- `GEO-002` (warning, [checks.py:507](../../backend/src/gridwright/rules/checks.py#L507)): a conductor's `length_m` is within `max(geo_length_tolerance_m = 5 m, geo_length_tolerance_pct = 10 %)` of its drawn polyline (from node, vertices, to node); it proposes an `update_device` fix with the drawn length (applied by `auto_fix`).
+- `GEO-001` (error, geo feeders only, [checks.py:498](../../backend/src/gridwright/rules/checks.py#L498)): every node has coordinates.
+- `GEO-002` (warning, [checks.py:509](../../backend/src/gridwright/rules/checks.py#L509)): a conductor's `length_m` is within `max(geo_length_tolerance_m = 5 m, geo_length_tolerance_pct = 10 %)` of its drawn polyline (from node, vertices, to node); it proposes an `update_device` fix with the drawn length (applied by `auto_fix`).
 
 ## 5. Data contracts
 
-`Place` ([osm.py:31](../../backend/src/gridwright/geo/osm.py#L31)) / TS `Place` ([models.ts:127](../../frontend/src/app/core/models.ts#L127)):
+`Place` ([osm.py:31](../../backend/src/gridwright/geo/osm.py#L31)) / TS `Place` ([models.ts:129](../../frontend/src/app/core/models.ts#L129)):
 
 ```json
 [{"name": "RIVERSIDE GRID", "lonlat": [77.2555, 28.7123], "kind": "substation", "source": "gridplan", "bbox": null, "ref": "RVSD"},
@@ -185,7 +185,7 @@ Two rules check geometry after every build or edit (see [validation](11-validati
 
 `plan_route` tool result: `{"route_ref": "route1", "to": "Elm Grove, Metro City", "distance_m": 1235, "source": "osrm", "warning": null}`.
 
-UI action: `{"type": "show_route", "coordinates": [[lon, lat], ...]}` (`UiAction`, [models.ts:63](../../frontend/src/app/core/models.ts#L63)).
+UI action: `{"type": "show_route", "coordinates": [[lon, lat], ...]}` (`UiAction`, [models.ts:65](../../frontend/src/app/core/models.ts#L65)).
 
 ## 6. State, persistence and side effects
 
@@ -232,7 +232,7 @@ All from [config.py](../../backend/src/gridwright/config.py#L87):
 | `GRIDWRIGHT_HTTP_TIMEOUT_SECONDS` | `20.0` | httpx timeout for all map calls |
 | `GRIDWRIGHT_CYME_SOURCE_CRS` | `CYME_INDIA_LCC_PROJ` | Declared, but the importer derives the CRS from the CYME parameter (or the code default) and does not read this setting |
 
-Code constants: `MAX_PLACE_DISTANCE_M = 150_000` (tools.py), cache TTL 3600 s / 512 entries, Nominatim spacing 1 s, viewbox ±0.15°, `countrycodes=in`, roads `max_ways=500`, gazetteer score threshold 0.6 and centroid cache 300 s.
+Code constants: `MAX_PLACE_DISTANCE_M = 150_000` (tools.py), cache TTL 3600 s / 512 entries, Nominatim spacing 1 s, viewbox ±0.15°, roads `max_ways=500`, gazetteer score threshold 0.6 and centroid cache 300 s.
 
 ## 9. Tests
 
@@ -248,9 +248,9 @@ cd backend && uv run pytest tests/unit/test_llm_geo.py tests/unit/test_crs_and_n
 
 ## 10. How to extend or change this flow
 
-- **Self-hosted services**: set the `GRIDWRIGHT_*_URL` settings; no code change. Remove the 1 s spacing only if your Nominatim allows it ([osm.py:127](../../backend/src/gridwright/geo/osm.py#L127)).
+- **Self-hosted services**: set the `GRIDWRIGHT_*_URL` settings; no code change. Remove the 1 s spacing only if your Nominatim allows it ([osm.py:129](../../backend/src/gridwright/geo/osm.py#L129)).
 - **Another geocoder**: add a `_provider()` method returning `list[Place]` with its own cache key and `source`, call it in `geocode()` after Photon, add a `GRIDWRIGHT_*_URL` setting in `config.py`, and mock it in `test_llm_geo.py`.
-- **Country other than India**: `countrycodes=in` is hard-coded in `_nominatim()`; make it a setting.
+- **Another country**: set `GRIDWRIGHT_GEOCODE_COUNTRIES` (ISO 3166 codes, for example `br` or `br,py`). Empty searches everywhere; results near the network still come first.
 - **Route laterals along roads** (prompt.md section 6 step 5 asks for it; today only the trunk follows roads): call `geo.route()` in the tool layer and pass the geometry in the spec; the builder must stay network-free.
 - **New gazetteer source** (e.g. landmarks table): extend `lookup()` in `gazetteer.py`; keep `source="gridplan"` so results sort first.
 - **Show roads on the map**: add an `ApiService` method for `/geo/roads` and a MapLibre layer.
@@ -261,3 +261,4 @@ cd backend && uv run pytest tests/unit/test_llm_geo.py tests/unit/test_crs_and_n
 | Date | Change | Files |
 |---|---|---|
 | 2026-10-19 | Flow documented | — |
+| 2026-12-26 | Place search is not tied to a country: `GRIDWRIGHT_GEOCODE_COUNTRIES`; without a start point it looks near the centre of the network's substations | `geo/osm.py`, `config.py`, `services/hierarchy_service.py` |

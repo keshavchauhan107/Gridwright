@@ -127,11 +127,29 @@ def upgrade_sqlite(connection: Connection) -> None:
         command.upgrade(cfg, "head")  # type: ignore[arg-type]
 
 
+async def _migrate_sqlite(engine: AsyncEngine) -> None:
+    """Migrations that rebuild a table must run with foreign keys off (https://sqlite.org/lang_altertable.html,
+    section 7): dropping the old table would otherwise delete the rows that refer to it. The pragma has no effect
+    inside a transaction, so it is set before the transaction starts and the references are checked before commit."""
+    async with engine.connect() as conn:
+        await conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+        await conn.commit()
+        try:
+            async with conn.begin():
+                await conn.run_sync(upgrade_sqlite)
+                broken = (await conn.exec_driver_sql("PRAGMA foreign_key_check")).fetchall()
+                if broken:
+                    raise RuntimeError(f"migration left {len(broken)} broken references, e.g. {broken[0]}")
+        finally:
+            await conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            await conn.commit()
+
+
 async def migrate(engine: AsyncEngine, schema: str) -> None:
+    if engine.dialect.name == "sqlite":
+        await _migrate_sqlite(engine)
+        log.info("database ready", database="sqlite", file=engine.url.database)
+        return
     async with engine.begin() as conn:
-        if engine.dialect.name == "sqlite":
-            await conn.run_sync(upgrade_sqlite)
-            log.info("database ready", database="sqlite", file=engine.url.database)
-            return
         await conn.run_sync(upgrade_schema, schema)
     log.info("database schema ready", schema=schema)

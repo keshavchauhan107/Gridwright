@@ -22,10 +22,11 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
         ├── design/   FeederDesignSpec ─▶ deterministic builder
         ├── rules/    rule book (rulebook.yaml ─▶ DB) · rule engine (engineering, CIM, CIM-practice rules) ── analysis/ load flow
         ├── sld/      single-line diagram document (the editor's DiagramFile), rendered from the network      (ADR 0012)
-        ├── cim/      IEC CIM ontology (IEC 61970-301, IEC 61968-11) · mapping · CIM view of a feeder
+        ├── cim/      IEC CIM ontology (IEC 61970-301, IEC 61968-11) · mapping · CIM view of a feeder and of the grid
         ├── knowledge/ corpus (incl. CIM classes) · embeddings · typed knowledge graph · Graph RAG · memory
         ├── geo/      CRS · OSM (Nominatim, OSRM, Overpass) · local gazetteer · polylines
-        ├── domain/   pure model: hierarchy, network, equipment, commands, graph
+        ├── importers/ CYME databases · CIM terminal exports
+        ├── domain/   pure model: hierarchy, network, grid (substations, HV, LV, poles), equipment, commands, graph
         └── store/    port ─▶ MemoryStore (sealed .nahb workspace, dev) | PostgresStore + PostgresThreadStore
                       (one configurable schema holds networks, equipment, chats, memory, knowledge graph)
 
@@ -34,6 +35,9 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
    gridwright-vision/ :8090  exact reading of platform SLD drawings, optional               (flow 23)
    gridwright-voice/ :8096  speech to text for voice control (Silero VAD + faster-whisper), optional; without it the
                       browser's Web Speech API is used                                 (flow 28, ADR 0014)
+
+ Command-line tool (own folder and virtualenv, uses the backend as a library; the app never calls it):
+   gridwright-etl/          reads, checks and loads network data: BDGD, CYME, CIM, .nahb     (flow 18, ADR 0018)
 ```
 
 Dependencies point inwards. The domain layer has no I/O; agents only act through typed tools; every
@@ -91,6 +95,8 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | [0013](adr/0013-sealed-nahb-files.md) | `.nahb` files are sealed with AES-256-GCM under a server key; plain ZIPs are refused; `gridwright nahb keygen/seal/unpack` |
 | [0014](adr/0014-voice-control-gridwright-voice.md) | Voice control through a separate speech service (Gridwright Voice: Silero VAD + faster-whisper, no language model) and a deterministic command catalogue in the main app; a structured screen context instead of screenshots; mutations always through the chat turn; the browser's Web Speech API as fallback |
 | [0015](adr/0015-sqlite-default-database.md) | SQLite is the default database (`backend/var/gridwright.db`, nothing to install); PostgreSQL stays supported with the same models and queries; new migrations must run on both |
+| [0017](adr/0017-cim-grid-model-and-bdgd-import.md) | The hierarchy uses the CIM levels region > sub-region > substation > feeder; the grid around the feeders is stored as its own records; networks come from the open BDGD |
+| [0018](adr/0018-gridwright-etl.md) | Imports are a package of their own, `gridwright-etl`: one adapter per source, shared checks and loading; the platform is its library |
 
 ## Phase status
 
@@ -106,6 +112,8 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | 7. Analysis | Done: unbalanced radial load flow, VD-001/LOAD-001, bill of quantities. CYME export not started (open question) |
 | 9. Hand-drawn SLD import | Done (2026-10-15): preprocessing, vision-model symbols + traced wires, IR with confirmed/proposed connections, review panel, SKETCH rules, CIM RDF/XML, migration 0004. Accuracy on real drawings not yet measured |
 | 8. Hardening | Partly done: API keys, rate limiting, security headers, request ids, structured logs, agent evals, browser e2e. Not done: RBAC/JWT, OpenTelemetry, chat threads and memories in PostgreSQL |
+| CIM grid model and BDGD import | Done (2026-12-26, ADR 0017, [guide](../gridwright-etl/docs/bdgd.md)): hierarchy by CIM levels, substations, HV and LV network, poles, loads and curves; `gridwright-etl` (ADR 0018) with one pipeline for every source |
+| 3D view | Planned: [gridwright-3d-plan.md](gridwright-3d-plan.md) |
 | Gridwright Study | Done (2026-12-13, flow 27): OpenDSS studies and what-if scenarios through the engineer specialist and the built-in planner |
 | Voice control V1 | Done and verified (2026-12-20, ADR 0014, flow 28): Gridwright Voice service, `gridwright.voice`, screen context on every message, frontend voice feature; review fixes F1–F10 (confidence gate, status `error`, stop flush, strict feeder resolver). V2 drawing by voice and V3 spoken replies not started |
 

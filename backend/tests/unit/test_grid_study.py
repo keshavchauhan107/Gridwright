@@ -139,6 +139,10 @@ async def test_phase2_intents_and_protection_card(ctx: ToolContext, monkeypatch)
     assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "capacitor_placement"})
     q = "How much solar can this feeder take?"
     assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "hosting_capacity"})
+    q = "Run a power flow on FDR-11KV-000001"
+    assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "powerflow"})
+    q = "What is a power flow?"
+    assert _study_intent(q, q.lower()) is None
 
     async def submit(self: GridStudyClient, body: dict[str, Any], what_if: bool) -> dict[str, Any]:
         assert body["study_type"] == "protection_adequacy" and not what_if

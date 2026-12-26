@@ -418,7 +418,8 @@ def run(
                 (
                     faults[b].ilg_rf
                     for b in faults
-                    if b in names.buses and abs(faults[b].kv_ln - feeder.kvll / SQRT3) <= 0.05 * feeder.kvll / SQRT3
+                    if names.buses.get(b) in feeder.energised  # behind an open switch there is no source: 0 A
+                    and abs(faults[b].kv_ln - feeder.kvll / SQRT3) <= 0.05 * feeder.kvll / SQRT3
                 ),
                 default=0,
             )

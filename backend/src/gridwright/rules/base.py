@@ -42,7 +42,7 @@ class Finding(BaseModel):
 
 
 class RuleParams(BaseModel):
-    """Tunable limits. Defaults are learned from NET.mdb (knowledge/design_profile.json) or engineering practice."""
+    """Tunable limits. Learned from the imported network (the design profile) where it says something, else engineering practice."""
 
     nominal_kv: float = 11.0
     max_conductor_length_3p_m: float = 18_200.0
@@ -63,8 +63,8 @@ class RuleParams(BaseModel):
     # rules derived from the CIM reference feeders (rules/cim_practice.py)
     lv_max_kv: float = 1.0
     standard_transformer_kva: tuple[float, ...] = (
-        # IEEE C57.12.20 / C57.12.34 / C57.12.38, IS 1180 and Indian utility (990 kVA) ratings
-        5, 10, 15, 16, 25, 37.5, 45, 50, 63, 75, 100, 112.5, 150, 160, 167, 200, 225, 250, 300, 315,
+        # IEEE C57.12.20 / C57.12.34 / C57.12.38, IS 1180 and Indian utility (990 kVA), ABNT NBR 5440 ratings
+        5, 10, 15, 16, 20, 25, 30, 37.5, 45, 50, 63, 75, 100, 112.5, 150, 160, 167, 200, 225, 250, 300, 315,
         333, 400, 500, 630, 750, 800, 990, 1000, 1250, 1500, 1600, 2000, 2500, 3150, 3750, 5000,
     )  # fmt: skip
     fuse_series_ratio_min: float = 1.0

@@ -23,7 +23,7 @@ are in [approvals, threads and attachments](13-approvals-threads-and-attachments
 |---|---|---|
 | LLM supervisor/specialist emits a tool call | [runtime.py:82](../../backend/src/gridwright/agents/runtime.py#L82) (`AgentRunner.loop`) | `run_step` → `execute(ctx, name, args)` |
 | LLM supervisor emits `delegate` | [runtime.py:80](../../backend/src/gridwright/agents/runtime.py#L80) | `AgentRunner._delegate` → nested `loop` with the specialist's allow-list |
-| Rule planner parses a command | [rules_planner.py:190](../../backend/src/gridwright/agents/rules_planner.py#L190) (`call(...)`) | `run_step` → `execute` |
+| Rule planner parses a command | [rules_planner.py:205](../../backend/src/gridwright/agents/rules_planner.py#L205) (`call(...)`) | `run_step` → `execute` |
 | User approves a pending action (`POST /api/v1/chat/threads/{id}/actions/{action_id}`) | [service.py:299](../../backend/src/gridwright/agents/service.py#L299) (`ChatService.decide`) | `run_step` → `execute` with `ToolContext(approved=True)` |
 | External MCP client (`uv run gridwright mcp`) | [mcp_server.py:29](../../backend/src/gridwright/mcp_server.py#L29) (`_wrap`) | `execute` with a session-wide `ToolContext` |
 | Module import | [tools.py:112](../../backend/src/gridwright/agents/tools.py#L112) (`@tool` decorator) | fills the `TOOLS` registry |
@@ -208,7 +208,7 @@ The supervisor entry point is `AgentRunner.supervise` ([runtime.py:117](../../ba
 
 ### 4.7 `write_todos`
 
-`write_todos` ([tools.py:1090](../../backend/src/gridwright/agents/tools.py#L1090)) takes
+`write_todos` ([tools.py:1085](../../backend/src/gridwright/agents/tools.py#L1085)) takes
 `todos: [{task, status: pending|in_progress|done}]`, replaces `ctx.todos` and emits `{"type":"plan","todos":[...]}`.
 The frontend `ChatService.onEvent` stores it in the `todos` signal and shows the plan above the live timeline. The
 supervisor prompt tells the model to write the plan first and update it as steps finish. Todos are not persisted in
@@ -217,7 +217,7 @@ the thread; they only live for the turn.
 ### 4.8 Skills and `load_skill`
 
 Skills are Markdown files at `agents/skills/<name>/SKILL.md` with YAML front matter (`name`, `description`,
-`tools`). `load_skill(name)` ([tools.py:1110](../../backend/src/gridwright/agents/tools.py#L1110)) strips the name to
+`tools`). `load_skill(name)` ([tools.py:1105](../../backend/src/gridwright/agents/tools.py#L1105)) strips the name to
 `[a-z0-9-]`, reads the file and returns `{"skill", "instructions": <whole file>}`; an unknown name returns the list
 of skill directories. The front-matter `tools:` line is guidance only; it is not enforced.
 
@@ -241,16 +241,16 @@ are also indexed in the knowledge corpus (kind `skill`).
   `ValidationFailedError("Which feeder?...")` or `NotFoundError`.
 - `resolve_substation` ([tools.py:188](../../backend/src/gridwright/agents/tools.py#L188)): same with
   `active_substation`.
-- `find_places(ctx, query, near)` ([tools.py:216](../../backend/src/gridwright/agents/tools.py#L216)): geocodes biased
+- `find_places(ctx, query, near)` ([tools.py:212](../../backend/src/gridwright/agents/tools.py#L212)): geocodes biased
   to `near` or `service_centre` (mean of substation locations) and drops places more than
   `MAX_PLACE_DISTANCE_M = 150_000` m away.
 
 ### 4.10 `route_ref`: keeping coordinates out of the model
 
-`plan_route` ([tools.py:501](../../backend/src/gridwright/agents/tools.py#L501)) calls `geo.route([start, end])`, stores
+`plan_route` ([tools.py:496](../../backend/src/gridwright/agents/tools.py#L496)) calls `geo.route([start, end])`, stores
 the `Route` in `ctx.routes["routeN"]`, saves `thread.entities["last_route"] = {ref, coordinates[:2000], distance_m}`,
 queues `show_route` with the full coordinates, and returns only `{route_ref, to, distance_m, source, warning}`.
-`create_feeder(route_ref=...)` ([tools.py:647](../../backend/src/gridwright/agents/tools.py#L647)) looks the ref up in
+`create_feeder(route_ref=...)` ([tools.py:642](../../backend/src/gridwright/agents/tools.py#L642)) looks the ref up in
 `ctx.routes`, falls back to `last_route` when the ref matches (a route planned in an earlier turn), and otherwise
 returns "Unknown route_ref ...; call plan_route first". `_prepare` and `_entity_context` strip `last_route` from
 the context text given to the LLM.
@@ -265,33 +265,33 @@ rule planner. **MCP** = exposed by the MCP server (all except `delete_feeder` an
 
 | Tool (line) | Agents | Arguments | Service calls | Result / side effects | Card |
 |---|---|---|---|---|---|
-| [`hierarchy_search`](../../backend/src/gridwright/agents/tools.py#L234) | S H D A | `query`, `level?` | `hierarchy.search(query, level, limit=8)` | `{matches: [SearchHit]}` | — |
-| [`hierarchy_overview`](../../backend/src/gridwright/agents/tools.py#L248) | H A | none | `hierarchy.get()` | circles, divisions, sub-divisions, substations (feeder count, has_location), feeder count | "Network hierarchy" (key `hierarchy_overview`) |
-| [`create_hierarchy_element`](../../backend/src/gridwright/agents/tools.py#L297) | H; RP | `level` (not feeder), `name?`, `code?`, `parent_code?`, `lon?`, `lat?`, `location_query?`, `voltage_primary_kv?`, `capacity_mva?` | `find_places`, `store.library()` (matches an 11 kV source by name), `hierarchy.create`; on `ConflictError` `hierarchy.find` (+ `update` to add a missing location) | `{created, existed, notes}`; sets `active_substation`; actions `fly_to` (substation with location), `refresh_hierarchy` | — |
-| [`update_hierarchy_element`](../../backend/src/gridwright/agents/tools.py#L379) | H; RP | `level`, `code`, `parent_code?`, `name?`, `lon?`, `lat?`, `location_query?` | `hierarchy.items/search` (fuzzy code and parent), `find_places`, `hierarchy.update` | `{updated}`; action `refresh_hierarchy` | — |
-| [`list_feeders`](../../backend/src/gridwright/agents/tools.py#L434) | A; RP | `substation?`, `division?`, `min_transformers?`, `max_results` (≤100, default 20) | `hierarchy.get`, `resolve_substation`, `hierarchy.search(DIVISION)`, `networks.get(code).summary()` per feeder | `{count, feeders: [{code,name,substation,status,transformers,load_kva,length_km}]}` sorted by DTs | "N feeder(s)" table + bar chart (key `list_feeders`) |
-| [`feeder_summary`](../../backend/src/gridwright/agents/tools.py#L479) | S D V A; RP | `feeder?` | `networks.get(code).summary()` | `{feeder, summary}`; `focus` | feeder card (key `feeder:<code>`) |
-| [`plan_route`](../../backend/src/gridwright/agents/tools.py#L495) | D | `from_substation?`, `from_query?`, `to_query?`, `to_lon?`, `to_lat?` | `resolve_substation` / `find_places`, `geo.route` | `{route_ref, to, distance_m, source, warning}`; `ctx.routes`, `last_route`; action `show_route` | — |
-| [`create_feeder`](../../backend/src/gridwright/agents/tools.py#L578) | D; RP | `name`, `substation?`, `start_query?`, `start_lon/lat?`, `mode` (geo), `route_ref?`, `destination_query?`, `trunk_length_m?`, `dt_count` (20), `dt_strategy` (hvds_1p), `dt_kva?`, `rmu_count` (3), `target_load_kva?`, `construction` (underground), `tie_to_feeder?`, `like_feeder?`, `trunk_equipment?`, `dt_equipment?` | `hierarchy.ensure_placeholder` (UNASSIGNED), `find_places`, `knowledge.spec_like`, `geo.route`, `networks.create_feeder(FeederDesignSpec, actor="agent", thread_id)` | `{feeder, name, status, mode, summary, validation, bill_of_quantities, warnings, route}`; `changed_feeders`; `active_substation`; `focus(code, mode)`; actions `show_route`?, `refresh_hierarchy` | feeder card with BoQ (key `feeder:<code>`) |
-| [`edit_feeder`](../../backend/src/gridwright/agents/tools.py#L702) | D V | `feeder?`, `commands: [dict]`, `summary` | `networks.apply(code, commands, actor="agent", thread_id, summary)` | `ChangeResult` dump; `changed_feeders`; `focus` | — |
-| [`set_switch`](../../backend/src/gridwright/agents/tools.py#L725) | D; RP | `feeder?`, `device_id` (id or label), `state` open/closed, `device_type` switch/breaker/fuse | `networks.get`, `networks.apply([update_device ...])` (phase `NONE` when open, the section's phase when closed) | `ChangeResult`; `changed_feeders`; `focus` | — |
-| [`undo_last_change`](../../backend/src/gridwright/agents/tools.py#L757) | S; RP | `feeder?` | `networks.undo(code, actor="agent")` | `ChangeResult`; `changed_feeders`; `focus` | — |
-| [`set_feeder_status`](../../backend/src/gridwright/agents/tools.py#L771) | S | `feeder?`, `status` draft/approved | `networks.set_status` | `{feeder, status}`; `refresh_hierarchy` | — |
-| [`delete_feeder`](../../backend/src/gridwright/agents/tools.py#L779) | S; RP; **needs approval**; not MCP | `feeder?` | `hierarchy.delete(FEEDER, code)` (after approval) | first `{status: awaiting_approval, action_id}`; after approval `{deleted}`, pops `active_feeder`, `refresh_hierarchy` | — |
-| [`validate_feeder`](../../backend/src/gridwright/agents/tools.py#L795) | V; RP | `feeder?` | `networks.validate(code, trigger="agent", actor="agent", thread_id)` | `{feeder, passed, counts, findings: top 12 (rule, severity, message, fixable), more}`; `focus`; action `show_findings` (top 50, without `fix`) | validation card (key `feeder:<code>`) |
-| [`auto_fix`](../../backend/src/gridwright/agents/tools.py#L830) | V; RP | `feeder?`, `rule_ids?` | `networks.auto_fix(code, rule_ids, actor="agent", thread_id)` | `{feeder, applied: True, ...ChangeResult}` or `{applied: 0, message}`; `changed_feeders` when applied; `focus` | — |
-| [`run_load_flow`](../../backend/src/gridwright/agents/tools.py#L848) | V A; RP | `feeder?` | `networks.load_flow(code).summary()` | `{feeder, converged, iterations, min_voltage_pu, max_voltage_drop_pct, max_current_a, losses_kw, losses_pct, load_kw, ...}`; `focus` | load-flow card (key `loadflow:<code>`) |
-| [`search_equipment`](../../backend/src/gridwright/agents/tools.py#L864) | D | `type`, `query?`, `kv?`, `phases?` | `equipment.search(..., limit=15)` | `{items: [{id, kv, phases, amps, kva}]}` | "Equipment" table (key `equipment`) |
-| [`recommend_equipment`](../../backend/src/gridwright/agents/tools.py#L885) | D | `type`, `load_kva?`, `phases?` | `equipment.recommend` | `{recommendations: [{id, reason}]}` | "Recommended equipment" (key `recommend`) |
-| [`search_knowledge`](../../backend/src/gridwright/agents/tools.py#L903) | S D V A; RP | `query`, `kinds?` (rule, cim, equipment, practice, feeder, skill, substation, memory) | `knowledge.search(query, k=5, kinds)` | `{results: [{id, kind, title, text[:600], score}]}` | — |
-| [`similar_feeders`](../../backend/src/gridwright/agents/tools.py#L923) | D A | `description` | `knowledge.similar_feeders` | `{feeders: [{feeder, title, text[:400]}]}` | "Similar feeders" (key `similar`) |
-| [`remember`](../../backend/src/gridwright/agents/tools.py#L940) | S; RP | `fact`, `feeder?` | `knowledge.remember(fact, thread_id, feeder)` | `{remembered: id}` | — |
-| [`recall`](../../backend/src/gridwright/agents/tools.py#L950) | S | `query` | `knowledge.recall` | `{memories: [text]}` | — |
-| [`change_view`](../../backend/src/gridwright/agents/tools.py#L961) | S D; RP | `view` geo/schematic, `feeder?` | `resolve_feeder` only | `{feeder, view}`; `focus(code, view)` | — |
-| [`export_nahb`](../../backend/src/gridwright/agents/tools.py#L973) | S A; RP | `feeders?`, `substation?` | resolvers only | `{download_url: "/api/v1/files/nahb/export?..."}`; action `download` | — |
-| [`import_sld_sketch`](../../backend/src/gridwright/agents/tools.py#L996) | S | `attachment_id?`, `substation?`, `feeder_name?`, `voltage_kv?` | `extras["chat"].attachments.get`, `extras["sketches"].create/run/view` | `{sketch, status, feeder_name, equipment, connections, summary, counts, can_approve, findings[:12], more, notes, next}`; live `open_sketch` via `ctx.act`; `progress` lines per stage | "Hand-drawn SLD" card (key `sketch:<id>`) |
-| [`write_todos`](../../backend/src/gridwright/agents/tools.py#L1090) | S; not MCP | `todos: [{task, status}]` | none | `{ok: true}`; emits `plan` | — |
-| [`load_skill`](../../backend/src/gridwright/agents/tools.py#L1104) | H D V | `name` | reads `skills/<name>/SKILL.md` | `{skill, instructions}` | — |
+| [`hierarchy_search`](../../backend/src/gridwright/agents/tools.py#L230) | S H D A | `query`, `level?` | `hierarchy.search(query, level, limit=8)` | `{matches: [SearchHit]}` | — |
+| [`hierarchy_overview`](../../backend/src/gridwright/agents/tools.py#L244) | H A | none | `hierarchy.get()` | regions, sub-regions, substations (feeder count, has_location), feeder count | "Network hierarchy" (key `hierarchy_overview`) |
+| [`create_hierarchy_element`](../../backend/src/gridwright/agents/tools.py#L290) | H; RP | `level` (not feeder), `name?`, `code?`, `parent_code?`, `lon?`, `lat?`, `location_query?`, `voltage_primary_kv?`, `capacity_mva?` | `find_places`, `store.library()` (matches an 11 kV source by name), `hierarchy.create`; on `ConflictError` `hierarchy.find` (+ `update` to add a missing location) | `{created, existed, notes}`; sets `active_substation`; actions `fly_to` (substation with location), `refresh_hierarchy` | — |
+| [`update_hierarchy_element`](../../backend/src/gridwright/agents/tools.py#L390) | H; RP | `level`, `code`, `parent_code?`, `name?`, `lon?`, `lat?`, `location_query?` | `hierarchy.items/search` (fuzzy code and parent), `find_places`, `hierarchy.update` | `{updated}`; action `refresh_hierarchy` | — |
+| [`list_feeders`](../../backend/src/gridwright/agents/tools.py#L444) | A; RP | `substation?`, `sub_region?`, `min_transformers?`, `max_results` (≤100, default 20) | `hierarchy.get`, `resolve_substation`, `hierarchy.search(SUB_REGION)`, `networks.get(code).summary()` per feeder | `{count, feeders: [{code,name,substation,status,transformers,load_kva,length_km}]}` sorted by DTs | "N feeder(s)" table + bar chart (key `list_feeders`) |
+| [`feeder_summary`](../../backend/src/gridwright/agents/tools.py#L483) | S D V A; RP | `feeder?` | `networks.get(code).summary()` | `{feeder, summary}`; `focus` | feeder card (key `feeder:<code>`) |
+| [`plan_route`](../../backend/src/gridwright/agents/tools.py#L504) | D | `from_substation?`, `from_query?`, `to_query?`, `to_lon?`, `to_lat?` | `resolve_substation` / `find_places`, `geo.route` | `{route_ref, to, distance_m, source, warning}`; `ctx.routes`, `last_route`; action `show_route` | — |
+| [`create_feeder`](../../backend/src/gridwright/agents/tools.py#L588) | D; RP | `name`, `substation?`, `start_query?`, `start_lon/lat?`, `mode` (geo), `route_ref?`, `destination_query?`, `trunk_length_m?`, `dt_count` (20), `dt_strategy` (hvds_1p), `dt_kva?`, `rmu_count` (3), `target_load_kva?`, `construction` (underground), `tie_to_feeder?`, `like_feeder?`, `trunk_equipment?`, `dt_equipment?` | `hierarchy.ensure_placeholder` (UNASSIGNED), `find_places`, `knowledge.spec_like`, `geo.route`, `networks.create_feeder(FeederDesignSpec, actor="agent", thread_id)` | `{feeder, name, status, mode, summary, validation, bill_of_quantities, warnings, route}`; `changed_feeders`; `active_substation`; `focus(code, mode)`; actions `show_route`?, `refresh_hierarchy` | feeder card with BoQ (key `feeder:<code>`) |
+| [`edit_feeder`](../../backend/src/gridwright/agents/tools.py#L711) | D V | `feeder?`, `commands: [dict]`, `summary` | `networks.apply(code, commands, actor="agent", thread_id, summary)` | `ChangeResult` dump; `changed_feeders`; `focus` | — |
+| [`set_switch`](../../backend/src/gridwright/agents/tools.py#L729) | D; RP | `feeder?`, `device_id` (id or label), `state` open/closed, `device_type` switch/breaker/fuse | `networks.get`, `networks.apply([update_device ...])` (phase `NONE` when open, the section's phase when closed) | `ChangeResult`; `changed_feeders`; `focus` | — |
+| [`undo_last_change`](../../backend/src/gridwright/agents/tools.py#L761) | S; RP | `feeder?` | `networks.undo(code, actor="agent")` | `ChangeResult`; `changed_feeders`; `focus` | — |
+| [`set_feeder_status`](../../backend/src/gridwright/agents/tools.py#L775) | S | `feeder?`, `status` draft/approved | `networks.set_status` | `{feeder, status}`; `refresh_hierarchy` | — |
+| [`delete_feeder`](../../backend/src/gridwright/agents/tools.py#L789) | S; RP; **needs approval**; not MCP | `feeder?` | `hierarchy.delete(FEEDER, code)` (after approval) | first `{status: awaiting_approval, action_id}`; after approval `{deleted}`, pops `active_feeder`, `refresh_hierarchy` | — |
+| [`validate_feeder`](../../backend/src/gridwright/agents/tools.py#L801) | V; RP | `feeder?` | `networks.validate(code, trigger="agent", actor="agent", thread_id)` | `{feeder, passed, counts, findings: top 12 (rule, severity, message, fixable), more}`; `focus`; action `show_findings` (top 50, without `fix`) | validation card (key `feeder:<code>`) |
+| [`auto_fix`](../../backend/src/gridwright/agents/tools.py#L839) | V; RP | `feeder?`, `rule_ids?` | `networks.auto_fix(code, rule_ids, actor="agent", thread_id)` | `{feeder, applied: True, ...ChangeResult}` or `{applied: 0, message}`; `changed_feeders` when applied; `focus` | — |
+| [`run_load_flow`](../../backend/src/gridwright/agents/tools.py#L852) | V A; RP | `feeder?` | `networks.load_flow(code).summary()` | `{feeder, converged, iterations, min_voltage_pu, max_voltage_drop_pct, max_current_a, losses_kw, losses_pct, load_kw, ...}`; `focus` | load-flow card (key `loadflow:<code>`) |
+| [`search_equipment`](../../backend/src/gridwright/agents/tools.py#L872) | D | `type`, `query?`, `kv?`, `phases?` | `equipment.search(..., limit=15)` | `{items: [{id, kv, phases, amps, kva}]}` | "Equipment" table (key `equipment`) |
+| [`recommend_equipment`](../../backend/src/gridwright/agents/tools.py#L893) | D | `type`, `load_kva?`, `phases?` | `equipment.recommend` | `{recommendations: [{id, reason}]}` | "Recommended equipment" (key `recommend`) |
+| [`search_knowledge`](../../backend/src/gridwright/agents/tools.py#L912) | S D V A; RP | `query`, `kinds?` (rule, cim, equipment, practice, feeder, skill, substation, memory) | `knowledge.search(query, k=5, kinds)` | `{results: [{id, kind, title, text[:600], score}]}` | — |
+| [`similar_feeders`](../../backend/src/gridwright/agents/tools.py#L985) | D A | `description` | `knowledge.similar_feeders` | `{feeders: [{feeder, title, text[:400]}]}` | "Similar feeders" (key `similar`) |
+| [`remember`](../../backend/src/gridwright/agents/tools.py#L1000) | S; RP | `fact`, `feeder?` | `knowledge.remember(fact, thread_id, feeder)` | `{remembered: id}` | — |
+| [`recall`](../../backend/src/gridwright/agents/tools.py#L1010) | S | `query` | `knowledge.recall` | `{memories: [text]}` | — |
+| [`change_view`](../../backend/src/gridwright/agents/tools.py#L1021) | S D; RP | `view` geo/schematic, `feeder?` | `resolve_feeder` only | `{feeder, view}`; `focus(code, view)` | — |
+| [`export_nahb`](../../backend/src/gridwright/agents/tools.py#L1033) | S A; RP | `feeders?`, `substation?` | resolvers only | `{download_url: "/api/v1/files/nahb/export?..."}`; action `download` | — |
+| [`import_sld_sketch`](../../backend/src/gridwright/agents/tools.py#L1064) | S | `attachment_id?`, `substation?`, `feeder_name?`, `voltage_kv?` | `extras["chat"].attachments.get`, `extras["sketches"].create/run/view` | `{sketch, status, feeder_name, equipment, connections, summary, counts, can_approve, findings[:12], more, notes, next}`; live `open_sketch` via `ctx.act`; `progress` lines per stage | "Hand-drawn SLD" card (key `sketch:<id>`) |
+| [`write_todos`](../../backend/src/gridwright/agents/tools.py#L1169) | S; not MCP | `todos: [{task, status}]` | none | `{ok: true}`; emits `plan` | — |
+| [`load_skill`](../../backend/src/gridwright/agents/tools.py#L1188) | H D V | `name` | reads `skills/<name>/SKILL.md` | `{skill, instructions}` | — |
 | `delegate` ([runtime.py:33](../../backend/src/gridwright/agents/runtime.py#L33)) | S only | `agent`, `task` | nested `AgentRunner.loop` | `{agent, report, tool_calls, steps}` | — |
 
 ### 5.2 Specialists and prompts
@@ -304,11 +304,11 @@ user sees now, so "this", "it", "here" and "the selected ..." refer to it).
 
 | Agent | Prompt | Allow-list |
 |---|---|---|
-| supervisor | `SUPERVISOR` ([prompts.py:22](../../backend/src/gridwright/agents/prompts.py#L22)): `COMMON` + plan with `write_todos`, delegate each step, answer simple lookups, approvals for deletes, call `import_sld_sketch` itself for photos. When `genui/system_prompt.txt` exists, `GENUI` ([prompts.py:40](../../backend/src/gridwright/agents/prompts.py#L40)) and the OpenUI component reference are appended | `SUPERVISOR_TOOLS` ([prompts.py:118](../../backend/src/gridwright/agents/prompts.py#L118)): write_todos, import_sld_sketch, hierarchy_search, feeder_summary, search_knowledge, remember, recall, delete_feeder, set_feeder_status, undo_last_change, change_view, export_nahb, + `delegate` |
-| hierarchy | find before create; parents optional; substations need locations for map feeders ([prompts.py:53](../../backend/src/gridwright/agents/prompts.py#L53)) | hierarchy_search, hierarchy_overview, create_hierarchy_element, update_hierarchy_element, load_skill |
-| designer | geo: `plan_route` then `create_feeder(route_ref)`; schematic for connectivity-only; `start_query`/coordinates without a substation; `like_feeder`; report code, size, validation, warnings ([prompts.py:66](../../backend/src/gridwright/agents/prompts.py#L66)) | hierarchy_search, feeder_summary, plan_route, create_feeder, edit_feeder, set_switch, similar_feeders, search_equipment, recommend_equipment, search_knowledge, change_view, load_skill |
-| validator | validate, explain errors with rule ids, auto_fix, re-validate, load flow when loading/voltage drop matters ([prompts.py:87](../../backend/src/gridwright/agents/prompts.py#L87)) | validate_feeder, auto_fix, run_load_flow, feeder_summary, edit_feeder, search_knowledge, load_skill |
-| analyst | answer with tool facts, cite codes and numbers ([prompts.py:102](../../backend/src/gridwright/agents/prompts.py#L102)) | list_feeders, feeder_summary, run_load_flow, search_knowledge, similar_feeders, hierarchy_overview, hierarchy_search, export_nahb |
+| supervisor | `SUPERVISOR` ([prompts.py:24](../../backend/src/gridwright/agents/prompts.py#L24)): `COMMON` + plan with `write_todos`, delegate each step, answer simple lookups, approvals for deletes, call `import_sld_sketch` itself for photos. When `genui/system_prompt.txt` exists, `GENUI` ([prompts.py:42](../../backend/src/gridwright/agents/prompts.py#L42)) and the OpenUI component reference are appended | `SUPERVISOR_TOOLS` ([prompts.py:120](../../backend/src/gridwright/agents/prompts.py#L120)): write_todos, import_sld_sketch, hierarchy_search, feeder_summary, search_knowledge, remember, recall, delete_feeder, set_feeder_status, undo_last_change, change_view, export_nahb, + `delegate` |
+| hierarchy | find before create; parents optional; substations need locations for map feeders ([prompts.py:55](../../backend/src/gridwright/agents/prompts.py#L55)) | hierarchy_search, hierarchy_overview, create_hierarchy_element, update_hierarchy_element, load_skill |
+| designer | geo: `plan_route` then `create_feeder(route_ref)`; schematic for connectivity-only; `start_query`/coordinates without a substation; `like_feeder`; report code, size, validation, warnings ([prompts.py:68](../../backend/src/gridwright/agents/prompts.py#L68)) | hierarchy_search, feeder_summary, plan_route, create_feeder, edit_feeder, set_switch, similar_feeders, search_equipment, recommend_equipment, search_knowledge, change_view, load_skill |
+| validator | validate, explain errors with rule ids, auto_fix, re-validate, load flow when loading/voltage drop matters ([prompts.py:89](../../backend/src/gridwright/agents/prompts.py#L89)) | validate_feeder, auto_fix, run_load_flow, feeder_summary, edit_feeder, search_knowledge, load_skill |
+| analyst | answer with tool facts, cite codes and numbers ([prompts.py:104](../../backend/src/gridwright/agents/prompts.py#L104)) | list_feeders, feeder_summary, run_load_flow, search_knowledge, similar_feeders, hierarchy_overview, hierarchy_search, export_nahb |
 
 The supervisor system prompt also gets the turn context from `_prepare` (rolling summary, working entities, the
 `Screen:` line, recalled memories); each specialist gets only `_entity_context` (working entities and the `Screen:`
@@ -336,8 +336,8 @@ Example pending action (emitted, then stored in `thread.pending`):
 ### 5.4 UI action types
 
 Defined by usage in tools and handled by `WorkspaceStore.applyActions`
-([workspace.store.ts:200](../../frontend/src/app/core/workspace.store.ts#L200)); TS type `UiAction` in
-[models.ts:63](../../frontend/src/app/core/models.ts#L63):
+([workspace.store.ts:207](../../frontend/src/app/core/workspace.store.ts#L207)); TS type `UiAction` in
+[models.ts:65](../../frontend/src/app/core/models.ts#L65):
 `focus_feeder {feeder, view?}`, `refresh_hierarchy`, `fly_to {lonlat, zoom}`, `show_route {coordinates}`,
 `show_findings {feeder, findings}`, `download {url}`, `open_sketch {sketch}`.
 
@@ -472,3 +472,4 @@ Afterwards update this doc's catalogue and diagrams, its change history, the REA
 | 2026-12-12 | `engineer` specialist and six study tools (Gridwright Study service) | agents/tools.py, agents/prompts.py, agents/rules_planner.py, agents/genui/__init__.py |
 | 2026-12-13 | `run_study` covers protection_coordination, arc_flash, motor_starting (options kw + node/place, place geocoded), yearly_energy, microgrid_island; `run_study`/`what_if` take `substation` (all feeders together); planner intents for EV chargers, MAIFI / fuse-saving, coordination, arc flash, motor starting, yearly energy, microgrids, substations; answers carry payback; `apply_study_recommendation` applies `add_der` and refuses several-feeder results | agents/tools.py, agents/prompts.py, agents/rules_planner.py, services/gridwright_study_client.py |
 | 2026-12-13 | Slash-command registry (`agents/commands.py`) mapping /commands to tools or planner sentences; the supervisor prompt lists them; `_after_study` stores a study brief in the thread for follow-ups | agents/commands.py, agents/prompts.py, agents/tools.py |
+| 2026-12-26 | Hierarchy tools use region and sub-region; new elements take the utility's own voltage | agents/tools.py, agents/prompts.py |

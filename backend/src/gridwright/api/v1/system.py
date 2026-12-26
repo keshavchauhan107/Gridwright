@@ -81,6 +81,7 @@ async def meta(services: ServicesDep) -> dict[str, Any]:
             "providers": settings.llm_providers,  # in the order they are tried
         },
         "typical_equipment": services.equipment.typical,
+        "nominal_kv": services.networks.params.nominal_kv,
         "enums": {
             "device_type": {d.value: d.cyme_code for d in DeviceType},
             "phase": [p.value for p in Phase],

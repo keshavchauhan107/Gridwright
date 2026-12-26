@@ -56,6 +56,9 @@ export const SCHEMATIC_STYLE: StyleSpecification = {
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#fbfcfd' } }],
 };
 
+/** Colour of a high-voltage line by its nominal kV: under 100, 100 to 200, above. */
+export const HV_COLOR: any = ['step', ['coalesce', ['get', 'kv'], 0], '#9c36b5', 100, '#c2255c', 200, '#364fc7'];
+
 export const PHASE_COLORS: [string, string][] = [
   ['ABC', '#1f2a37'],
   ['A', '#d9480f'],

@@ -25,7 +25,7 @@ import { FindingsPanelComponent } from './findings-panel.component';
 import { MapToolbarComponent } from './map-toolbar.component';
 import { MapViewToolbarComponent } from './map-view-toolbar.component';
 import { DEFAULT_MAP_SETTINGS, MapSettings, SYMBOL_SCALES, loadMapSettings, saveMapSettings } from './map-settings';
-import { BASEMAPS, FONT, PHASE_COLORS } from './map-styles';
+import { BASEMAPS, FONT, HV_COLOR, PHASE_COLORS } from './map-styles';
 import { SldViewComponent } from '../sld/sld-view.component';
 
 type Panel = 'none' | 'settings';
@@ -135,6 +135,7 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
         <label class="check"><input type="checkbox" [checked]="settings().labels" (change)="update({ labels: !settings().labels })" /> Device labels (zoom 18+)</label>
         <label class="check"><input type="checkbox" [checked]="settings().nodes" (change)="update({ nodes: !settings().nodes })" /> Nodes and junctions (zoom 22+)</label>
         <label class="check"><input type="checkbox" [checked]="settings().overview" (change)="update({ overview: !settings().overview })" /> Lines of ticked feeders</label>
+        <label class="check"><input type="checkbox" [checked]="settings().hvLines" (change)="update({ hvLines: !settings().hvLines })" /> High-voltage lines</label>
         <label class="check"><input type="checkbox" [checked]="settings().scaleBar" (change)="update({ scaleBar: !settings().scaleBar })" /> Scale bar</label>
         <label class="check"><input type="checkbox" [checked]="settings().rotate" (change)="update({ rotate: !settings().rotate })" /> Rotate and tilt the map</label>
         <button type="button" class="ghost" (click)="resetSettings()">Reset settings</button>
@@ -342,6 +343,10 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     });
     effect(() => {
       this.styleReady();
+      this.setData('gridplan-hv', this.store.view() === 'geo' ? (this.store.gridOverview() ?? EMPTY) : EMPTY);
+    });
+    effect(() => {
+      this.styleReady();
       const coords = this.store.route();
       this.setData('gridplan-route', coords && this.store.view() === 'geo' ? lineFc(coords) : EMPTY);
     });
@@ -481,7 +486,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     if (!map) return;
     this.tintRoads();
     await this.loadIcons();
-    const sources = ['gridplan-overview', 'gridplan-others', 'gridplan-active', 'gridplan-route', 'gridplan-substations', 'gridplan-highlight', 'gridplan-draft', 'gridplan-selection', 'gridplan-study'];
+    const sources = ['gridplan-hv', 'gridplan-overview', 'gridplan-others', 'gridplan-active', 'gridplan-route', 'gridplan-substations', 'gridplan-highlight', 'gridplan-draft', 'gridplan-selection', 'gridplan-study'];
     for (const id of sources) {
       if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY as any, promoteId: undefined });
     }
@@ -489,6 +494,15 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     const add = (layer: any) => {
       if (!map.getLayer(layer.id)) map.addLayer(layer);
     };
+    // the grid above the feeders: under everything else, wider and in the voltage's colour
+    add({ id: 'gridplan-hv-lines', type: 'line', source: 'gridplan-hv', filter: ['==', ['get', 'layer'], 'hv_line'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': HV_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 14, 3, 20, 6], 'line-opacity': 0.8,
+        'line-dasharray': ['case', ['get', 'underground'], ['literal', [2, 1.5]], ['literal', [1, 0]]] } });
+    add({ id: 'gridplan-hv-labels', type: 'symbol', source: 'gridplan-hv', minzoom: 11, filter: ['==', ['get', 'layer'], 'hv_line'],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 420, 'text-field': ['concat', ['to-string', ['get', 'kv']], ' kV'],
+        'text-font': FONT, 'text-size': 11 },
+      paint: { 'text-color': HV_COLOR, 'text-halo-color': '#fff', 'text-halo-width': 1.6 } });
     add({ id: 'gridplan-overview-lines', type: 'line', source: 'gridplan-overview', filter: ['==', ['get', 'layer'], 'section'],
       paint: { 'line-color': '#0f766e', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 16, 2.4], 'line-opacity': 0.75 } });
     add({ id: 'gridplan-overview-sources', type: 'symbol', source: 'gridplan-overview', filter: ['==', ['get', 'layer'], 'source'],
@@ -643,8 +657,12 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   }
 
   protected applyOverviewVisibility(): void {
-    for (const layer of ['gridplan-overview-lines', 'gridplan-overview-sources']) {
-      if (this.map?.getLayer(layer)) this.map.setLayoutProperty(layer, 'visibility', this.showOverview() ? 'visible' : 'none');
+    const shown: [string, boolean][] = [
+      ['gridplan-overview-lines', this.showOverview()], ['gridplan-overview-sources', this.showOverview()],
+      ['gridplan-hv-lines', this.settings().hvLines], ['gridplan-hv-labels', this.settings().hvLines],
+    ];
+    for (const [layer, on] of shown) {
+      if (this.map?.getLayer(layer)) this.map.setLayoutProperty(layer, 'visibility', on ? 'visible' : 'none');
     }
   }
 
@@ -827,7 +845,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (this.store.mapPan()) return; // Pan tool: the map only moves
-    const feature = this.pickFeature(e, ['gridplan-active-devices', 'gridplan-active-source', 'gridplan-active-nodes', 'gridplan-active-sections', 'gridplan-others-devices', 'gridplan-substations-icons', 'gridplan-overview-lines']);
+    const feature = this.pickFeature(e, ['gridplan-active-devices', 'gridplan-active-source', 'gridplan-active-nodes', 'gridplan-active-sections', 'gridplan-others-devices', 'gridplan-substations-icons', 'gridplan-overview-lines', 'gridplan-hv-lines']);
     this.popup?.remove();
     if (!feature) {
       this.store.selected.set(null);
@@ -933,15 +951,15 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   private async placeSubstation(lonlat: [number, number]): Promise<void> {
     const name = window.prompt('Substation name (e.g. ELM GROVE GRID)');
     if (!name) return;
-    const subdivisions = flatten(this.store.tree()).filter((n) => n.level === 'sub_division' && n.code !== 'UNASSIGNED');
+    const subRegions = flatten(this.store.tree()).filter((n) => n.level === 'sub_region' && n.code !== 'UNASSIGNED');
     const choice = window.prompt(
-      `Sub-division code (optional; leave empty to assign later)${subdivisions.length ? `: ${subdivisions.map((s) => s.code).slice(0, 8).join(', ')}` : ''}`,
+      `Sub-region code (optional; leave empty to assign later)${subRegions.length ? `: ${subRegions.map((s) => s.code).slice(0, 8).join(', ')}` : ''}`,
       '',
     );
     if (choice === null) return;
     try {
       const payload: Record<string, unknown> = { name, location: lonlat };
-      if (choice.trim()) payload['sub_division_code'] = choice.trim().toUpperCase();
+      if (choice.trim()) payload['sub_region_code'] = choice.trim().toUpperCase();
       await firstValueFrom(this.api.createHierarchy('substation', payload));
       await this.store.refreshTree();
       this.store.notify(`Substation ${name.toUpperCase()} created. Ask the assistant to build a feeder from it.`, 'success');

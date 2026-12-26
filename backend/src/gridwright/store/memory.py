@@ -14,7 +14,8 @@ from typing import Any
 from gridwright.core.errors import NotFoundError
 from gridwright.core.logging import get_logger
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.grid import GridModel, LoadProfile, merge_grids
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb import NahbDocument, NahbKeyring, nahb_bytes, read_nahb
 from gridwright.sld.document import DiagramFile
@@ -23,9 +24,8 @@ from gridwright.store.base import CommandRecord, HierarchyEntity
 log = get_logger(__name__)
 
 _LISTS: dict[type, str] = {
-    Circle: "circles",
-    Division: "divisions",
-    SubDivision: "sub_divisions",
+    Region: "regions",
+    SubRegion: "sub_regions",
     Substation: "substations",
     Feeder: "feeders",
 }
@@ -49,6 +49,7 @@ class MemoryStore:
         self._networks: dict[str, FeederNetwork] = {n.feeder_code: n for n in doc.networks}
         self._diagrams: dict[str, DiagramFile] = {d.feeder_code: d for d in doc.diagrams}
         self._library = doc.equipment
+        self._grid = doc.grid
         self._history: list[CommandRecord] = [
             CommandRecord.model_validate(r) for r in (doc.provenance or {}).get("history", [])
         ]
@@ -84,6 +85,7 @@ class MemoryStore:
                 networks=list(self._networks.values()),
                 diagrams=list(self._diagrams.values()),
                 equipment=self._library,
+                grid=self._grid,
                 provenance={"history": [r.model_dump(mode="json") for r in self._history[-500:]]},
             )
             data = nahb_bytes(doc, prune_equipment=False, keyring=self.keyring)
@@ -125,6 +127,8 @@ class MemoryStore:
             if kind is Feeder:
                 self._networks.pop(code, None)
                 self._diagrams.pop(code, None)
+                self._grid.lv_segments = [s for s in self._grid.lv_segments if s.feeder_code != code]
+                self._grid.lv_loads = [ld for ld in self._grid.lv_loads if ld.feeder_code != code]
             await self._save()
 
     # ------------------------------------------------------------------ networks
@@ -167,6 +171,29 @@ class MemoryStore:
                 raise NotFoundError(f"Feeder {diagram.feeder_code!r} does not exist")
             self._diagrams[diagram.feeder_code] = diagram.model_copy(deep=True)
             await self._save()
+
+    # ------------------------------------------------------------------ grid around the feeders
+    async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
+        if feeder is not None:
+            net = self._networks.get(feeder)
+            used = {n.structure_id for n in net.nodes if n.structure_id} if net else set()
+            part = self._grid.for_feeder(feeder, used)
+        elif substation is not None:
+            part = self._grid.for_substation(substation)
+        else:
+            part = self._grid.upper()
+        return part.model_copy(deep=True)
+
+    async def full_grid(self) -> GridModel:
+        return self._grid.model_copy(deep=True)
+
+    async def save_grid(self, grid: GridModel) -> None:
+        async with self._lock:
+            self._grid = merge_grids([self._grid, grid])
+            await self._save()
+
+    async def load_profiles(self, feeders: list[str]) -> list[LoadProfile]:
+        return [p for p in self._grid.load_profiles if p.owner_kind == "consumer_class" or p.owner in feeders]
 
     # ------------------------------------------------------------------ equipment
     async def library(self) -> EquipmentLibrary:

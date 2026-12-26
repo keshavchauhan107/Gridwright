@@ -9,34 +9,33 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from gridwright.core.errors import NotFoundError
+from gridwright.db import grid_repository
 from gridwright.db import repository as repo
 from gridwright.db.models import (
-    CircleRow,
-    DivisionRow,
     EditCommandRow,
     FeederRow,
     NodeRow,
-    SubDivisionRow,
+    RegionRow,
+    SubRegionRow,
     SubstationRow,
 )
 from gridwright.db.session import transaction
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.grid import GridModel, LoadProfile
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import FeederNetwork
 from gridwright.sld.document import DiagramFile
 from gridwright.store.base import CommandRecord, HierarchyEntity
 
 _ROWS: dict[type, Any] = {
-    Circle: CircleRow,
-    Division: DivisionRow,
-    SubDivision: SubDivisionRow,
+    Region: RegionRow,
+    SubRegion: SubRegionRow,
     Substation: SubstationRow,
     Feeder: FeederRow,
 }
 _ATTR: dict[type, str] = {
-    Circle: "circles",
-    Division: "divisions",
-    SubDivision: "sub_divisions",
+    Region: "regions",
+    SubRegion: "sub_regions",
     Substation: "substations",
     Feeder: "feeders",
 }
@@ -108,6 +107,22 @@ class PostgresStore:
             if self._overview is None or self._overview[0] != fingerprint:
                 self._overview = (fingerprint, await repo.load_overview(session))
             return self._overview
+
+    async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
+        async with self.sessions() as session:
+            return await grid_repository.load_grid(session, substation, feeder)
+
+    async def full_grid(self) -> GridModel:
+        async with self.sessions() as session:
+            return await grid_repository.load_all(session)
+
+    async def save_grid(self, grid: GridModel) -> None:
+        async with transaction(self.sessions) as session:
+            await grid_repository.save_grid(session, grid)
+
+    async def load_profiles(self, feeders: list[str]) -> list[LoadProfile]:
+        async with self.sessions() as session:
+            return await grid_repository.load_profiles(session, feeders)
 
     async def library(self) -> EquipmentLibrary:
         if self._library is None:
