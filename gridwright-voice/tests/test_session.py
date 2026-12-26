@@ -62,7 +62,7 @@ async def test_ready_event_reports_the_engine(event_log: EventLog) -> None:
 async def test_speech_start_partials_and_final(event_log: EventLog) -> None:
     s = session(event_log, FakeStt(text=by_length))
     await feed(s, clip(silence(320), tone(2048), silence(800)))
-    assert event_log.types() == ["speech_start", "partial", "partial", "partial", "final"]
+    assert event_log.types() == ["speech_start", "partial", "partial", "partial", "speech_end", "final"]
     start, final = event_log.of("speech_start")[0], event_log.of("final")[0]
     assert start == {"type": "speech_start", "utterance_id": "u1", "at_ms": 320}
     assert [p["text"] for p in event_log.of("partial")] == ["heard 896 ms", "heard 1504 ms", "heard 2112 ms"]
@@ -73,12 +73,17 @@ async def test_speech_start_partials_and_final(event_log: EventLog) -> None:
     assert final["latency_ms"] >= 0
     assert final["avg_logprob"] == -0.2
     assert final["no_speech_prob"] == 0.01
+    # speech_end, before transcription: where the transcribed audio lies on the audio clock (the onset at 320 ms
+    # minus the 300 ms pre-roll, to a frame), the same span as the final's
+    end = event_log.of("speech_end")[0]
+    assert end == {"type": "speech_end", "utterance_id": "u1", "start_ms": 32, "end_ms": 32 + 2560}
+    assert (final["start_ms"], final["end_ms"]) == (end["start_ms"], end["end_ms"])
 
 
 async def test_unchanged_partials_are_not_repeated(event_log: EventLog) -> None:
     s = session(event_log, FakeStt(text="switch to schematic"))
     await feed(s, clip(tone(2048), silence(800)))
-    assert event_log.types() == ["speech_start", "partial", "final"]
+    assert event_log.types() == ["speech_start", "partial", "speech_end", "final"]
 
 
 async def test_vocabulary_and_language_reach_the_engine(event_log: EventLog) -> None:
@@ -129,8 +134,9 @@ async def test_reset_drops_the_open_utterance(event_log: EventLog) -> None:
     await feed(s, silence(800))
     assert event_log.types() == ["speech_start"]
     await feed(s, clip(tone(500), silence(800)))
-    assert event_log.types() == ["speech_start", "speech_start", "final"]
+    assert event_log.types() == ["speech_start", "speech_start", "speech_end", "final"]
     assert event_log.of("final")[0]["utterance_id"] == "u2"
+    assert event_log.of("speech_end")[0]["utterance_id"] == "u2"  # none for the dropped utterance
 
 
 async def test_stop_flushes_the_open_utterance(event_log: EventLog) -> None:
@@ -138,9 +144,10 @@ async def test_stop_flushes_the_open_utterance(event_log: EventLog) -> None:
     await feed(s, tone(800))
     assert event_log.types() == ["speech_start"]
     await s.stop()
-    assert event_log.types() == ["speech_start", "final"]
+    assert event_log.types() == ["speech_start", "speech_end", "final"]
     # everything sent, including the pre-roll and the part-frame at the end
     assert event_log.of("final")[0]["audio_ms"] == 800
+    assert event_log.of("speech_end")[0] == {"type": "speech_end", "utterance_id": "u1", "start_ms": 0, "end_ms": 800}
 
 
 async def test_stop_without_speech_emits_nothing(event_log: EventLog) -> None:
@@ -167,7 +174,7 @@ async def test_an_unexpected_engine_exception_still_reaches_the_client(event_log
 
     s = session(event_log, FakeStt(text=broken))
     await feed(s, clip(tone(1500), silence(800)))  # the partials fail quietly, the final as an error event
-    assert event_log.types() == ["speech_start", "error"]
+    assert event_log.types() == ["speech_start", "speech_end", "error"]
     assert event_log.events[-1]["code"] == "transcription_failed"
     assert "CUDA out of memory" in event_log.events[-1]["message"]
 
@@ -195,7 +202,7 @@ async def test_partials_are_skipped_while_one_is_running_and_dropped_after_the_f
     partial_calls = [c for c in stt.calls if c.options.fast]
     assert len(partial_calls) == 1
     # the partial finished after the utterance had ended, so only the final went out
-    assert event_log.types() == ["speech_start", "final"]
+    assert event_log.types() == ["speech_start", "speech_end", "final"]
     runner.shutdown()
 
 
@@ -205,7 +212,7 @@ async def test_partials_wait_until_the_engine_keeps_up(event_log: EventLog) -> N
     stt = FakeStt(text=by_length)
     s = session(event_log, stt, runner=runner)
     await feed(s, clip(tone(2048), silence(800)))
-    assert event_log.types() == ["speech_start", "final"]
+    assert event_log.types() == ["speech_start", "speech_end", "final"]
     assert all(not c.options.fast for c in stt.calls)
 
 

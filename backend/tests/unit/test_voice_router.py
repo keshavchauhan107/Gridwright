@@ -377,7 +377,7 @@ class TestDecisions:
     def test_decision_shape(self, router: VoiceRouter) -> None:
         body = router.route("switch to schematic", SCREEN).model_dump(mode="json")
         assert set(body) == {"kind", "command_id", "tier", "text", "normalised", "actions", "chat_text", "model",
-                             "control", "say", "slots", "low_confidence"}  # fmt: skip
+                             "control", "say", "slots", "low_confidence", "applied"}  # fmt: skip
         assert body["low_confidence"] is False
         assert body["say"] == "Schematic view"
 

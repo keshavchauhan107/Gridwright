@@ -20,6 +20,7 @@ from gridwright_voice.events import (
     PartialEvent,
     ReadyEvent,
     ResetMessage,
+    SpeechEndEvent,
     SpeechStartEvent,
     StartMessage,
     StopMessage,
@@ -37,6 +38,7 @@ SERVER_MODELS: dict[str, type[BaseModel]] = {
     "Ready": ReadyEvent,
     "SpeechStart": SpeechStartEvent,
     "Partial": PartialEvent,
+    "SpeechEnd": SpeechEndEvent,
     "Final": FinalEvent,
     "Error": ErrorEvent,
 }
@@ -126,17 +128,22 @@ async def test_random_streams_only_emit_contract_events(
         await session.feed(pcm[i : i + n])
         i += n
     await session.stop()
-    # each utterance: one speech_start, then partials, then one final; ids in order
+    # each utterance: one speech_start, then partials, then one speech_end, then one final; ids in order
     starts = [e["utterance_id"] for e in log.of("speech_start")]
+    ends = [e["utterance_id"] for e in log.of("speech_end")]
     finals = [e["utterance_id"] for e in log.of("final")]
-    assert starts == finals
+    assert starts == ends == finals
     assert finals == [f"u{k + 1}" for k in range(len(finals))]
-    seen_final: set[str] = set()
+    seen_end: dict[str, dict[str, Any]] = {}
     for event in log.events:
-        if event["type"] == "final":
-            seen_final.add(event["utterance_id"])
+        if event["type"] == "speech_end":
+            seen_end[event["utterance_id"]] = event
         if event["type"] == "partial":
-            assert event["utterance_id"] not in seen_final
+            assert event["utterance_id"] not in seen_end  # no partial once the end is detected
+        if event["type"] == "final":
+            end = seen_end[event["utterance_id"]]  # speech_end comes first, with the same span
+            assert (event["start_ms"], event["end_ms"]) == (end["start_ms"], end["end_ms"])
+            assert event["end_ms"] - event["start_ms"] == event["audio_ms"]
 
 
 def contract_example(name: str) -> dict[str, Any]:
@@ -158,11 +165,14 @@ def contract_example(name: str) -> dict[str, Any]:
             "latency_ms": 0,
             "avg_logprob": None,
             "no_speech_prob": None,
+            "start_ms": 0,
+            "end_ms": 0,
         },
+        "SpeechEnd": {"type": "speech_end", "utterance_id": "u1", "start_ms": 0, "end_ms": 0},
     }[name]
 
 
-@pytest.mark.parametrize("name", ["Ready", "Final"])
+@pytest.mark.parametrize("name", ["Ready", "Final", "SpeechEnd"])
 def test_edge_values_are_allowed(name: str, server_event_validator: Draft202012Validator) -> None:
     server_event_validator.validate(contract_example(name))
 
@@ -172,6 +182,8 @@ def test_the_schema_rejects_what_the_main_app_must_not_rely_on(server_event_vali
         {"type": "partial", "utterance_id": "u1", "text": ""},  # partials are never empty
         {"type": "speech_start", "utterance_id": "x1", "at_ms": 0},
         {"type": "final", "utterance_id": "u1", "text": "hi"},  # missing fields
+        {"type": "speech_end", "utterance_id": "u1", "start_ms": 0},  # no end
+        {"type": "speech_end", "utterance_id": "u1", "start_ms": -32, "end_ms": 0},  # before the stream began
         {"type": "error", "code": "oops", "message": "?"},
         {"type": "ready", "session_id": "a", "model": "m", "device": "cpu", "language": "en", "sample_rate": 1, "x": 1},
     ]

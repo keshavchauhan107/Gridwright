@@ -11,7 +11,7 @@ app says so in plain words.
 |---|---|---|---|---|---|
 | Gridwright Study | [`gridwright-study/`](../gridwright-study/) | 8095 | OpenDSS studies: power flow, what-if scenarios, hosting capacity, capacitor placement, protection, contingency, losses | `GRIDWRIGHT_STUDY_URL` | Study tools answer that the service is not available; everything else works |
 | Gridwright Vision | [`gridwright-vision/`](../gridwright-vision/) | 8090 | Exact, model-free reading of single-line diagrams that Gridwright exported (PNG/SVG) | `GRIDWRIGHT_VISION_URL` | Every drawing goes through the AI vision-model import instead |
-| Gridwright Voice | [`gridwright-voice/`](../gridwright-voice/) | 8096 | Local speech-to-text (Whisper) for voice commands and dictation | `GRIDWRIGHT_VOICE_URL` | The browser's own speech recognition is used; voice commands still work |
+| Gridwright Voice | [`gridwright-voice/`](../gridwright-voice/) | 8096 | Local speech-to-text (Whisper) for voice commands and dictation; `speech_end` tells the app where each utterance's audio lies, so the voice agent can hear it (V4, [voice-agent.md](voice-agent.md)) | `GRIDWRIGHT_VOICE_URL` | The browser's own speech recognition is used; voice commands still work |
 
 AI model providers (OpenRouter, Gemini, Hugging Face, a self-hosted server) and web search (Tavily) follow the same
 rule: without a key the app falls back (to the built-in rule-based planner, or a "not configured" answer) instead of
@@ -53,7 +53,7 @@ connector, and the chat command `/status` shows which connectors are connected.
 |---|---|---|---|
 | Study | `study_url`, `study_api_key`, `study_sync_wait`, `study_timeout_seconds` | `services/gridwright_study_client.py` | `agents/tools.py` (`run_study`, `what_if`, ...), study API routes |
 | Vision | `vision_url`, `vision_timeout_seconds` | `sketch/vision.py` | the drawing import (`sketch/`) |
-| Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `/api/v1/voice/*` |
+| Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language`; the voice agent (in the app, not the connector): `voice_agent`, `voice_agent_send_audio`, `voice_agent_timeout_seconds`, `voice_agent_recent_turns` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `voice/stream.py`, `voice/agent.py`, `/api/v1/voice/*` |
 
 ## Run a connector
 

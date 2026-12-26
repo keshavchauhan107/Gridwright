@@ -23,7 +23,21 @@ export interface MapViewport {
 }
 
 /** UI actions that only change what is shown: applying them does not refresh the feeder data or the diagram. */
-const VIEW_ONLY_ACTIONS = new Set<UiAction['type']>(['set_view', 'zoom', 'open_panel', 'close_panel', 'clear_selection', 'clear_route']);
+const VIEW_ONLY_ACTIONS = new Set<UiAction['type']>([
+  'set_view', 'zoom', 'open_panel', 'close_panel', 'clear_selection', 'clear_route',
+  'select_elements', 'zoom_to_element', 'open_properties',
+]);
+
+/**
+ * The device an element ref names (`<type>:<id>`, as validation findings and the voice agent name elements), or null
+ * for a node or a section, which have no properties panel of their own.
+ */
+export function deviceOfRef(ref: string): { type: string; id: string } | null {
+  const cut = ref.indexOf(':');
+  if (cut <= 0 || cut === ref.length - 1) return null;
+  const type = ref.slice(0, cut);
+  return type === 'node' || type === 'section' ? null : { type, id: ref.slice(cut + 1) };
+}
 
 export interface Toast {
   text: string;
@@ -568,6 +582,16 @@ export class WorkspaceStore {
         case 'clear_selection':
           this.clearSelection();
           break;
+        case 'select_elements':
+          this.selectElements(action.ids ?? []);
+          break;
+        case 'zoom_to_element':
+          // framed on the map, or selected and framed in the diagram (the views handle highlights so)
+          if (action.id) this.mapCommands.next({ kind: 'highlight', ids: [action.id], severity: 'info' });
+          break;
+        case 'open_properties':
+          if (action.id) this.openProperties(action.id);
+          break;
         case 'clear_route':
           this.route.set(null);
           break;
@@ -703,6 +727,29 @@ export class WorkspaceStore {
         this.sldStripOpen.set(false);
         break;
     }
+  }
+
+  /**
+   * Select elements named by ref (the voice agent's `select_elements`): one device becomes the selected device, so
+   * its properties and the diagram follow it; the map and the diagram highlight and frame what was named.
+   */
+  selectElements(refs: string[]): void {
+    if (!refs.length) return;
+    const device = refs.length === 1 ? deviceOfRef(refs[0]) : null;
+    if (device) this.selected.set(device);
+    this.mapCommands.next({ kind: 'highlight', ids: refs, severity: 'info' });
+  }
+
+  /** Select a device and open its properties (the voice agent's `open_properties`). */
+  openProperties(ref: string): void {
+    const device = deviceOfRef(ref);
+    if (!device) {
+      this.notify('Only devices have a properties panel', 'info');
+      return;
+    }
+    this.selected.set(device);
+    this.mapCommands.next({ kind: 'highlight', ids: [ref], severity: 'info' });
+    this.openDrawer('properties');
   }
 
   /** Empty the map and diagram selection and close the properties panel. */

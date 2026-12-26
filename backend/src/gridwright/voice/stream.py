@@ -24,8 +24,11 @@ from starlette.websockets import WebSocket, WebSocketState
 from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.services.gridwright_voice_client import GridVoiceClient, GridVoiceStream, GridVoiceStreamError
+from gridwright.voice.agent import Outcome, TurnMemory
 from gridwright.voice.context import ScreenContext, parse_context
-from gridwright.voice.runtime import VoiceRuntime
+from gridwright.voice.media import PcmRing, wav
+from gridwright.voice.models import VoiceDecision
+from gridwright.voice.runtime import VoiceRuntime, view_only
 
 log = get_logger(__name__)
 SAMPLE_RATE = 16000
@@ -36,6 +39,8 @@ CLOSE_NORMAL = 1000
 CLOSE_POLICY = 1008  # protocol violation (no start message)
 CLOSE_TRY_AGAIN = 1013  # Gridwright Voice unavailable: the browser falls back to Web Speech
 MAX_TEXT_MESSAGE = 64 * 1024
+CLIP_PAD_MS = 100  # audio kept around the utterance's span when it goes to the voice agent
+MODES = ("command", "dictate")
 
 
 class VoiceStreamProxy:
@@ -44,9 +49,17 @@ class VoiceStreamProxy:
         self.runtime = runtime
         self.context = ScreenContext()
         self.thread_id: str | None = None
+        # "dictate": the browser types what is said, so nothing goes to the voice agent (start / context "mode")
+        self.mode = "command"
+        self.ring = PcmRing()  # the audio sent, for the voice agent's clip of each utterance
+        self.memory = TurnMemory(runtime.services.settings.voice_agent_recent_turns)
         self._send_lock = asyncio.Lock()
         self._upstream_ready = False
         self._refused: str | None = None  # the code of Gridwright Voice's error event before ready
+        self._early: dict[str, asyncio.Task[Outcome]] = {}  # utterance id -> agent call started at speech_end
+        self._watchers: set[asyncio.Task[None]] = set()  # each sends its early call's view change
+        self._applied: dict[str, VoiceDecision] = {}  # utterance id -> view change sent before its final
+        self._finals: asyncio.Task[None] | None = None  # the last final's decision; finals go out in order
 
     async def run(self) -> None:
         """Serve one accepted browser socket until either side ends the stream."""
@@ -55,6 +68,15 @@ class VoiceStreamProxy:
             return
         self.context = parse_context(start.get("context"))
         self.thread_id = start.get("thread_id") if isinstance(start.get("thread_id"), str) else None
+        self.mode = _mode(start.get("mode"), self.mode)
+        try:
+            await self._serve(start)
+        finally:
+            pending = [*self._early.values(), *self._watchers, *([self._finals] if self._finals else [])]
+            for task in pending:
+                task.cancel()  # the browser is gone: nobody reads these decisions
+
+    async def _serve(self, start: dict[str, Any]) -> None:
         self.runtime.warm()  # feeder names load while the upstream connects
         try:
             upstream = await GridVoiceClient(self.runtime.services.settings).open_stream(
@@ -116,12 +138,14 @@ class VoiceStreamProxy:
                 return "disconnected"
             data = message.get("bytes")
             if data is not None:
+                self.ring.append(data)
                 await upstream.send_audio(data)
                 continue
             parsed = _json(message.get("text"))
             kind = parsed.get("type") if parsed else None
             if kind == "context":
                 self.context = parse_context(parsed.get("context") if parsed else None)
+                self.mode = _mode(parsed.get("mode") if parsed else None, self.mode)
             elif kind in ("stop", "reset"):
                 await upstream.send_json({"type": kind})
                 if kind == "stop":
@@ -143,6 +167,7 @@ class VoiceStreamProxy:
                     parsed = _json(message.get("text"))
                     if parsed and parsed.get("type") == "context":
                         self.context = parse_context(parsed.get("context"))
+                        self.mode = _mode(parsed.get("mode"), self.mode)
         except TimeoutError:
             log.warning("voice stream flush cap reached", seconds=STOP_FLUSH_S, thread=self.thread_id)
             return "flush_cap"
@@ -155,15 +180,87 @@ class VoiceStreamProxy:
             elif kind == "error" and not self._upstream_ready:
                 self._refused = self._refused or str(event.get("code") or "error")
                 self._log_refusal(str(event.get("code")), str(event.get("message") or ""))
+            elif kind == "speech_end":
+                self._start_agent(event)  # the agent hears the audio while Whisper transcribes it
             elif kind == "final":
-                decision = await self.runtime.route(
-                    str(event.get("text") or ""),
-                    self.context,
-                    avg_logprob=_number(event.get("avg_logprob")),
-                    no_speech_prob=_number(event.get("no_speech_prob")),
-                )
-                event = {**event, "decision": decision.model_dump(mode="json")}
+                # decided in its own task, so partials and the next speech_start are not held up; sent in order
+                self._finals = asyncio.create_task(self._final(event, self._finals))
+                continue
             await self._send(event)
+        if self._finals is not None:
+            await self._finals  # the last decisions go out before the browser socket is closed
+
+    def _clip(self, start_ms: Any, end_ms: Any) -> bytes | None:
+        """The utterance's audio as WAV, from the span Gridwright Voice gave; None without one or when gone."""
+        start, end = _number(start_ms), _number(end_ms)
+        if start is None or end is None or end <= start:
+            return None
+        pcm = self.ring.clip(start, end, pad_ms=CLIP_PAD_MS)
+        return wav(pcm) if pcm else None
+
+    def _start_agent(self, event: dict[str, Any]) -> None:
+        if self.mode != "command":
+            return
+        audio = self._clip(event.get("start_ms"), event.get("end_ms"))
+        task = self.runtime.start_agent(audio, self.context, self.memory) if audio else None
+        if task is not None:
+            utterance_id = str(event.get("utterance_id") or "")
+            self._early[utterance_id] = task
+            watcher = asyncio.create_task(self._apply_early(utterance_id, task))
+            self._watchers.add(watcher)
+            watcher.add_done_callback(self._watchers.discard)
+
+    async def _apply_early(self, utterance_id: str, task: asyncio.Task[Outcome]) -> None:
+        """Send the agent's answer at once when it only changes the view and nothing said before is still open."""
+        await asyncio.wait({task})
+        if task.cancelled() or task.exception() is not None:
+            return  # the final's decision deals with it
+        decision = task.result().decision
+        first = (
+            next(iter(self._early), None) == utterance_id
+        )  # else its final came first, or an earlier one is open
+        if decision is None or not view_only(decision, self.context) or not first or self.mode != "command":
+            return
+        if self._finals is not None and not self._finals.done():
+            return
+        self._applied[utterance_id] = decision
+        await self._send(
+            {"type": "agent", "utterance_id": utterance_id, "decision": decision.model_dump(mode="json")}
+        )
+
+    async def _final(self, event: dict[str, Any], previous: asyncio.Task[None] | None) -> None:
+        early = self._early.pop(str(event.get("utterance_id") or ""), None)
+        applied = self._applied.pop(str(event.get("utterance_id") or ""), None)
+        text = str(event.get("text") or "")
+        confidence = {
+            "avg_logprob": _number(event.get("avg_logprob")),
+            "no_speech_prob": _number(event.get("no_speech_prob")),
+        }
+        try:
+            if self.mode == "dictate":  # the browser types the words; only the dictation and stop words act
+                if early is not None:
+                    early.cancel()
+                decision = (await self.runtime.ready()).route(text, self.context, **confidence)
+            else:
+                decision = await self.runtime.decide(
+                    text,
+                    self.context,
+                    early=early,
+                    memory=self.memory,
+                    applied=applied,
+                    **confidence,
+                )
+        except Exception:
+            log.exception("voice decision failed", thread=self.thread_id)
+            decision = (
+                VoiceDecision(kind="chat", tier=3, text=text, normalised=text, chat_text=text)
+                if text.strip()
+                else VoiceDecision(kind="none", text=text)
+            )
+        if previous is not None:
+            with contextlib.suppress(Exception):
+                await previous  # finals leave in utterance order
+        await self._send({**event, "decision": decision.model_dump(mode="json")})
 
     def _log_refusal(self, code: str, message: str) -> None:
         log.warning("grid voice refused the stream", code=code, message=message, thread=self.thread_id)
@@ -211,6 +308,11 @@ class VoiceStreamProxy:
         if self._open:
             with contextlib.suppress(Exception):
                 await self.ws.close(code=code)
+
+
+def _mode(value: Any, current: str) -> str:
+    """The voice mode the browser says it is in (``start`` / ``context`` messages); anything else keeps the mode."""
+    return value if isinstance(value, str) and value in MODES else current
 
 
 def _number(value: Any) -> float | None:

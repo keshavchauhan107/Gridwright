@@ -47,10 +47,10 @@ log = get_logger(__name__)
 UsageSink = Callable[[dict[str, Any]], Awaitable[None]]  # receives one record per completion
 # Streaming: receives the whole reply text so far after every chunk (it starts again from "" on a retry).
 TextSink = Callable[[str], Awaitable[None]]
-Role = Literal["planner", "fast", "vision", "voice"]
-ROLES: tuple[Role, ...] = ("planner", "fast", "vision", "voice")
+Role = Literal["planner", "fast", "vision", "voice", "voice_text"]
+ROLES: tuple[Role, ...] = ("planner", "fast", "vision", "voice", "voice_text")
 # Roles a model picked in the chat does not change: photos keep the vision order, the voice agent its own model.
-_FIXED_ROLES = ("vision", "voice")
+_FIXED_ROLES = ("vision", "voice", "voice_text")
 
 #: The model the user picked for the current chat turn, as ``"<provider>::<model>"``; ``None`` = automatic (the
 #: configured order). Set for the duration of a turn by the chat service; the gateway tries that model first and
@@ -327,6 +327,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "fast": [model],
                     "vision": [model] if settings.local_llm_vision else [],
                     "voice": [model],  # text only: audio is left out for it (capabilities unknown = kept)
+                    "voice_text": [model],
                 },
             )
         )
@@ -350,6 +351,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "fast": list(settings.gemini_models_fast),
                     "vision": list(settings.gemini_models_vision),
                     "voice": list(settings.gemini_models_fast),  # Gemini flash models take audio
+                    "voice_text": list(settings.gemini_models_fast),
                 },
                 rate_limits_per_model=True,
                 extra_body={"reasoning_effort": effort} if effort else {},
@@ -378,6 +380,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "fast": _role_models(settings.llm_model_fast, fallbacks, keep),
                     "vision": _role_models(vision, fallbacks, keep),
                     "voice": _role_models(settings.llm_model_voice, fallbacks, keep),
+                    "voice_text": _role_models(settings.llm_model_voice_text, fallbacks, keep),
                 },
                 routes_models=True,
                 headers={"HTTP-Referer": "https://gridplan.local", "X-Title": "Gridwright"},
@@ -386,6 +389,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "fast": list(settings.llm_free_models)[:3],
                     "vision": list(settings.llm_free_models_vision)[:3],
                     "voice": list(settings.llm_free_models)[:3],
+                    "voice_text": list(settings.llm_free_models)[:3],
                 },
             )
         )
@@ -410,6 +414,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
                     "fast": _role_models(settings.huggingface_model_fast, fallbacks, keep),
                     "vision": _role_models(settings.huggingface_model_vision, fallbacks, keep),
                     "voice": _role_models(settings.huggingface_model_fast, fallbacks, keep),
+                    "voice_text": _role_models(settings.huggingface_model_fast, fallbacks, keep),
                 },
             )
         )
@@ -424,6 +429,7 @@ def build_providers(settings: Settings, transport: httpx.AsyncBaseTransport | No
             settings.llm_model_fast,
             settings.llm_model_vision or settings.llm_model_planner,
             settings.llm_model_voice,
+            settings.llm_model_voice_text,
             *settings.llm_fallback_models,
         ]
         _keep_free(providers, configured)
