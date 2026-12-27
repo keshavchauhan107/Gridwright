@@ -3,6 +3,7 @@ checks the calls and carries them out.
 
 * view tools: what the user sees;
 * drawing tools: equipment on the feeder on screen, drawn step by step (section 8);
+* lookups: ``find`` tells what the app knows, ``look`` gives a picture of the screen; the model then goes on (section 4);
 * talk tools: ``plan_network`` hands planning work to the chat turn (studies, checks, designs, questions about the
   network); answer, ask, nothing.
 """
@@ -103,7 +104,7 @@ VIEW_TOOLS: list[dict[str, Any]] = [
     _fn(
         "open_panel",
         "Open or show a panel: chat (the assistant, the chatbot), drawer (the side panel), hierarchy, layers, search, "
-        "findings (the list of problems found), properties, map_toolbar (the toolbar).",
+        "findings (the list of problems found), properties, map_toolbar (the tools: the toolbar at the bottom).",
         {"panel": {"type": "string", "enum": PANEL_ENUM}},
         ["panel"],
     ),
@@ -187,18 +188,40 @@ DRAW_TOOLS: list[dict[str, Any]] = [
     ),
 ]
 
+FIND = _fn(
+    "find",
+    "Look up what is on the feeder on screen: how many there are, which one, how big, how long, open or closed, what feeds "
+    "it, what is behind it. For a question about equipment, and before a request that depends on it ('the biggest', 'the "
+    "longest', 'the open one', 'if it is closed'). You get the facts and then go on.",
+    {
+        "target": _target(
+            "What to look up: a kind with all=true, or one element by id, name or rating. Leave it out for the feeder as a "
+            "whole."
+        )
+    },
+)
+LOOK = _fn(
+    "look",
+    "Get a picture of the map or the diagram as the user sees it. Only for what a picture alone can tell: how it looks, what "
+    "is around it on the map (roads, buildings, water), whether something is crowded or overlaps.",
+    {"question": {"type": "string", "description": "what to look for"}},
+    ["question"],
+)
+
 TALK_TOOLS: list[dict[str, Any]] = [
     _fn(
         "plan_network",
         "Work for the planning assistant: run a study, calculate, check or validate; a what-if; design a whole feeder or "
-        "let the assistant plan something; and any question about the network (how much, how many, what happens if). Pass "
-        "the request as one clear instruction with the ids and numbers that were said and the feeder on screen.",
+        "let the assistant plan something; and any question that takes more than find knows (voltage drop, overloads, "
+        "cost, what happens if). Pass the request as one clear instruction with the ids and numbers that were said and the "
+        "feeder on screen.",
         {"request": {"type": "string"}},
         ["request"],
     ),
     _fn(
         "answer",
-        "Answer a question about the screen itself: which feeder, which view, what is selected.",
+        "Answer a question in one or two short sentences, only from what you were given: Screen, Selected, the result of "
+        "find or a picture.",
         {"text": {"type": "string"}},
         ["text"],
     ),
@@ -211,12 +234,13 @@ TALK_TOOLS: list[dict[str, Any]] = [
     _fn("nothing", "The words are no request: only yes, no, okay, stop, cancel, thanks, or noise.", {}),
 ]
 
-TOOLS: list[dict[str, Any]] = [*VIEW_TOOLS, *DRAW_TOOLS, *TALK_TOOLS]
+TOOLS: list[dict[str, Any]] = [*VIEW_TOOLS, *DRAW_TOOLS, FIND, *TALK_TOOLS]
 
 
 def _names(tools: Sequence[dict[str, Any]]) -> frozenset[str]:
     return frozenset(str(t["function"]["name"]) for t in tools)
 
 
-TOOL_NAMES = _names(TOOLS)
+TOOL_NAMES = _names([*TOOLS, LOOK])
 DRAW_TOOL_NAMES = _names(DRAW_TOOLS)
+LOOKUPS = _names([FIND, LOOK])  # the model goes on once it has their result

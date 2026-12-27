@@ -1,0 +1,38 @@
+{
+  "description": "Held-out set for questions and for requests that depend on what is there: phrasings that are NOT in the system prompt or the tool texts (a test checks this), written before the prompt was tuned (2026-12-27). Never tune the prompt on these sentences: when one is used to fix something, move it to voice_ask_set.json and write a new one here. Same format and feeder as voice_ask_set.json.",
+  "feeder": "town",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {"chat": true, "drawer": true}
+  },
+  "items": [
+    {"said": "tell me what I have selected", "screen": {"selection": [{"type": "transformer", "id": "TR-8"}]}, "expect": [{"answer": [["TR-8", "Market"]]}]},
+    {"said": "what's feeding this one", "screen": {"selection": [{"type": "spot_load", "id": "LD-4"}]}, "expect": [{"answer": [["TR-10"]]}]},
+    {"said": "what is connected to this", "screen": {"selection": [{"type": "node", "id": "N3"}]}, "expect": [{"answer": [["SW-1", "S9", "S3"]]}]},
+    {"said": "what size is the school road transformer", "expect": [{"answer": [["630"]]}]},
+    {"said": "how many loads does this feeder have", "expect": [{"answer": [["4"]]}]},
+    {"said": "which line is the shortest", "expect": [{"answer": [["S7"]]}]},
+    {"said": "is switch two open or closed", "expect": [{"answer": [["open"]]}]},
+    {"said": "are there any open switches", "expect": [{"answer": [["SW-2", "yes", "1"]]}]},
+    {"said": "how many kVA of transformers do we have altogether", "expect": [{"answer": [["1,080", "1080"]]}]},
+    {"said": "how long are the lines in total", "expect": [{"answer": [["2,040", "2040", "2.04", "2"]]}]},
+    {"said": "what's the smallest transformer we have", "expect": [{"answer": [["100"]]}, {"answer": [["TR-9", "TR-10"]]}]},
+    {"said": "does anything on this feeder generate power", "expect": [{"answer": [["PV-1", "50", "solar", "PV", "yes"]]}]},
+    {"said": "what does the breaker feed", "expect": [{"answer": [["S1", "520", "4"]]}]},
+    {"said": "what's the rated current of the breaker", "expect": [{"answer": [["630"]]}]},
+    {"said": "why is TR 10 dead", "expect": [{"answer": [["SW-2"]]}, {"kind": "chat"}]},
+    {"said": "take me to the transformer with the highest rating", "expect": [{"calls": [["zoom_to", {"target": {"id": "TR-7"}}]]}]},
+    {"said": "go to the smallest load and open its properties", "expect": [{"calls": [["zoom_to", {"target": {"id": "LD-3"}}], ["show_properties", {"target": {"id": "LD-3"}}]]}, {"calls": [["show_properties", {"target": {"id": "LD-3"}}]]}]},
+    {"said": "select both 100 kVA transformers", "expect": [{"calls": [["select", {"target": {"kind": "transformer", "rating_kva": 100, "all": true}}]]}]},
+    {"said": "open the closed switch", "expect": [{"calls": [["set_state", {"target": {"ref": "switch:SW-1"}, "state": "open"}]]}]},
+    {"said": "if switch two is open, close it", "expect": [{"calls": [["set_state", {"target": {"ref": "switch:SW-2"}, "state": "closed"}]]}]},
+    {"said": "delete the longest line", "expect": [{"calls": [["remove", {"target": {"ref": "section:S9"}}]]}]},
+    {"said": "swap the biggest transformer for a 250 kVA one", "expect": [{"calls": [["change", {"target": {"ref": "transformer:TR-7"}, "property": "rating", "value": "250 kVA"}]]}]},
+    {"said": "put a 25 kVA load at the end of the longest line", "expect": [{"calls": [["add", {"kind": "load", "rating": "25 kVA", "at": {"ref": "section:S9"}}]]}]},
+    {"said": "what can you see around the feeder", "expect": [{"look": true}]},
+    {"said": "does the drawing look tidy", "screen": {"view": "schematic"}, "expect": [{"look": true}]},
+    {"said": "will the school road transformer be overloaded next year", "expect": [{"kind": "chat"}]}
+  ]
+}

@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from '../../core/api.service';
 import { ChatService } from '../../core/chat.service';
-import type { PendingAction, ScreenContext, VoiceDecision } from '../../core/models';
+import type { PendingAction, ScreenContext, UiAction, VoiceDecision } from '../../core/models';
 import { WorkspaceStore } from '../../core/workspace.store';
 import { ClosedInfo, EngineUnavailable, SessionOptions, StreamEvent } from './gridwright-voice-session';
 import { GRID_VOICE_SESSION, STALE_AFTER_SEND_MS, VoiceSession } from './voice-controller';
-import { QUESTION_MS, VoiceService, VoiceStatus } from './voice.service';
+import { QUESTION_MS, REPLY_MS, VoiceService, VoiceStatus } from './voice.service';
 
 /** A Gridwright Voice stream session the test drives (events in, stop/close observed). */
 class FakeSession implements VoiceSession {
@@ -109,6 +109,9 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
   let router: (body: { text: string }) => Observable<VoiceDecision>;
   let routed: string[];
   let bodies: Routed[];
+  /** What POST /voice/look got, and its answer. */
+  let pictures: (Routed & { look: string; image: string | null })[];
+  let seen: Observable<VoiceDecision>;
   let makeSession: (o: SessionOptions) => FakeSession;
   const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t) };
   const chatService = {
@@ -132,7 +135,11 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
           provide: HttpClient,
           useValue: {
             get: () => of(status),
-            post: (_url: string, body: Routed) => {
+            post: (url: string, body: Routed & { look: string; image: string | null }) => {
+              if (url.endsWith('/voice/look')) {
+                pictures.push(body);
+                return seen;
+              }
               routed.push(body.text);
               bodies.push(body);
               return router(body);
@@ -162,6 +169,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
     composer.text = '';
     routed = [];
     bodies = [];
+    pictures = [];
     router = catalogue;
     makeSession = (o) => new FakeSession(o);
     chatService.pending.set([]);
@@ -500,6 +508,104 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       expect(composer.text).toBe('hello there');
       expect(chatService.send).not.toHaveBeenCalled();
       expect(store.toast()).toBeNull();
+    });
+  });
+
+  describe('questions and pictures (docs/voice-agent.md §8)', () => {
+    const JPEG = 'data:image/jpeg;base64,AAAA';
+    const canvas = { toDataURL: () => JPEG } as unknown as HTMLCanvasElement;
+    const none = (text: string, over: Partial<VoiceDecision> = {}): VoiceDecision =>
+      ({ kind: 'none', tier: 4, text, say: null, ask: null, question: null, ...over });
+    const answer = (text: string, say: string) => none(text, { say, is_answer: true });
+    const AROUND = 'what is around this feeder';
+    const SEEN = 'It runs along a road with houses on both sides.';
+
+    async function listening() {
+      const all = setup({ status: GRID_VOICE });
+      await all.voice.start();
+      const session = FakeSession.all[0];
+      const say = (text: string, decision: VoiceDecision) => session.emit({ type: 'final', text, decision });
+      all.store.pictures.geo = async () => canvas;
+      return { ...all, session, say };
+    }
+
+    it('an answer stays until something else is said, or a minute', async () => {
+      const { voice, store, say, session } = await listening();
+      vi.useFakeTimers();
+      try {
+        say('how many fuses are there', answer('how many fuses are there', '3 fuses'));
+        expect(voice.reply()).toEqual({ asked: 'how many fuses are there', text: '3 fuses' });
+        expect(store.toast()).toBeNull();
+        say('uh', none('uh'));
+        expect(voice.reply()).not.toBeNull();
+        session.emit({ type: 'agent', decision: ui('', 'Zoom in') }); // the next words, before they are written down
+        expect(voice.reply()).toBeNull();
+        say('what is this', answer('what is this', 'Fuse F-2'));
+        await vi.advanceTimersByTimeAsync(REPLY_MS);
+        expect(voice.reply()).toBeNull();
+        store.toggleChat(); // the composer is hidden: said in a notice too
+        say('what is this', answer('what is this', 'Fuse F-2'));
+        expect(store.toast()).toEqual({ text: 'Fuse F-2', tone: 'info' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a picture is sent once what was asked for is on screen, and its answer is shown', async () => {
+      const { voice, store, say, session } = await listening();
+      const loading = new Subject<void>();
+      vi.spyOn(store, 'applyActions').mockImplementation(async () => {
+        await new Promise<void>((resolve) => loading.subscribe({ complete: resolve }));
+        store.activeFeeder.set('F1');
+      });
+      const reply = held();
+      seen = reply.answer;
+      const show: UiAction[] = [{ type: 'focus_feeder', feeder: 'F1' }];
+      session.emit({ type: 'agent', decision: { kind: 'ui', tier: 4, text: '', actions: show, say: 'Riverside' } });
+      say('open riverside and tell me what is around', { ...none('open riverside and tell me what is around'), kind: 'ui', actions: show, applied: true, look: 'p1' });
+      await flush();
+      expect(voice.looking()).toBe(true);
+      expect(pictures).toEqual([]); // the feeder is still loading
+      loading.complete();
+      await vi.waitFor(() => expect(pictures).toHaveLength(1));
+      const { context, ...sent } = pictures[0];
+      expect(sent).toEqual({ look: 'p1', image: JPEG, thread_id: 't1', session_id: session.opts.start.session_id });
+      expect(context.active_feeder).toBe('F1');
+      await reply.give(answer(AROUND, SEEN));
+      expect(voice.looking()).toBe(false);
+      expect(voice.reply()).toEqual({ asked: AROUND, text: SEEN });
+    });
+
+    it('something else said in the meantime ends it, a cough does not', async () => {
+      const { voice, store, say } = await listening();
+      const reply = held();
+      seen = reply.answer;
+      say(AROUND, none(AROUND, { look: 'p1' }));
+      await vi.waitFor(() => expect(pictures).toHaveLength(1));
+      say('uh', none('uh'));
+      expect(voice.looking()).toBe(true);
+      say('zoom in', ui('zoom in', 'Zoom in'));
+      expect(voice.looking()).toBe(false);
+      await reply.give(answer(AROUND, SEEN));
+      expect(voice.reply()).toBeNull();
+      say(AROUND, none(AROUND, { look: 'p2' }));
+      say('cancel', control('cancel', 'cancel'));
+      expect(voice.looking()).toBe(false);
+      expect(voice.recognised()).toBe('Cancelled');
+      expect(store.toast()?.text).toBe('Zoom in'); // not "Nothing is running to cancel"
+      await flush();
+      expect(pictures).toHaveLength(1); // no picture is sent any more
+    });
+
+    it('without a picture the voice agent is told so, and a server that fails is reported', async () => {
+      const { voice, store, say } = await listening();
+      store.pictures.geo = async () => Promise.reject(new Error('the map is gone'));
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      seen = throwError(() => new Error('500'));
+      say(AROUND, none(AROUND, { look: 'p1' }));
+      await vi.waitFor(() => expect(store.toast()).toEqual({ text: 'The screen could not be looked at. Ask again', tone: 'error' }));
+      expect(pictures.map((p) => p.image)).toEqual([null]);
+      expect(voice.looking()).toBe(false);
     });
   });
 

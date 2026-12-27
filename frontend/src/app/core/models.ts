@@ -141,6 +141,7 @@ export interface ScreenContext {
     properties?: boolean;
     findings?: number;
     sketch_job?: string | null;
+    /** The toolbar at the bottom (map and diagram) is there; folded, only its "Tools" tab is. */
     map_toolbar?: boolean;
     sld_strip?: boolean;
   };
@@ -194,6 +195,13 @@ export interface VoiceDecision {
   question?: string | null;
   /** An edit could not be stored: `say` tells why. */
   failed?: boolean;
+  /** `say` answers a question: it stays on screen until something else is said, longer than a confirmation does. */
+  is_answer?: boolean;
+  /**
+   * The voice agent wants to see the screen: carry out the actions, then send a picture with this id
+   * (POST /voice/look). The answer to that is the rest of the decision.
+   */
+  look?: string | null;
 }
 
 export interface ChatMessage {

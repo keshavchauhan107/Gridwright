@@ -85,6 +85,16 @@ class Settings(BaseSettings):
     # The voice agent once there is a transcript (role "voice_text"): it only reads, so the free model that picks the
     # tools best (2026-12-26, tuning set, text: 92 % against the omni model's 86 %).
     llm_model_voice_text: str = "nvidia/nemotron-3.5-super-vl:free"
+    # What the voice agent sees with (role "voice_look"): a picture of the map or the diagram, when it asks for one. At
+    # most three models, tried in this order; empty: it never asks. Free endpoints for pictures are often busy
+    # (2026-12-27: one answer in twelve requests); the agent then goes by what the app knows.
+    llm_models_voice_look: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "google/gemma-4-31b-it:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "google/gemma-4-26b-a4b-it:free",
+        ]
+    )
     # Reasoning per role, sent to OpenRouter as ``reasoning.enabled``; None = the model's default. Voice must be
     # quick: with reasoning on, the free omni model was slower and dropped an action (voice-agent.md section 2).
     llm_reasoning_planner: bool | None = None
@@ -92,6 +102,7 @@ class Settings(BaseSettings):
     llm_reasoning_vision: bool | None = None
     llm_reasoning_voice: bool | None = False
     llm_reasoning_voice_text: bool | None = False
+    llm_reasoning_voice_look: bool | None = False
     # Free models only: every model that is not free (an OpenRouter id without ":free", any Gemini or Hugging Face
     # model; a local server counts as free) is dropped from every role, the fallbacks and the chat's model picker,
     # and a role left without a model fails with a clear error instead of calling a paid model.
@@ -283,6 +294,11 @@ class Settings(BaseSettings):
     # Drawing by voice: a change to equipment that was there before is read back first and made on "yes". What was drawn
     # by voice in the same conversation is changed at once ("undo" takes it back). Removing is always read back.
     voice_agent_confirm_changes: bool = True
+    # How often the model may go on after looking something up ("select the biggest transformer"): 1 = never.
+    voice_agent_max_steps: int = 3
+    # A picture of the screen goes to the llm_models_voice_look when a question needs one ("what is around the feeder?").
+    voice_agent_look: bool = True
+    voice_agent_look_timeout_seconds: float = 15.0
 
     @field_validator(
         "database_url",
@@ -299,6 +315,7 @@ class Settings(BaseSettings):
         "llm_reasoning_vision",
         "llm_reasoning_voice",
         "llm_reasoning_voice_text",
+        "llm_reasoning_voice_look",
         mode="before",
     )
     @classmethod
@@ -327,6 +344,7 @@ class Settings(BaseSettings):
         "llm_provider_order",
         "llm_free_models",
         "llm_free_models_vision",
+        "llm_models_voice_look",
         mode="before",
     )
     @classmethod

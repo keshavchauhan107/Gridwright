@@ -40,7 +40,7 @@ class Edits:
         try:
             net = await services.networks.get(feeder)
             library = await services.store.library()
-            nominal_kv = await self._nominal_kv(feeder)
+            nominal_kv = await self.nominal_kv(feeder)
         except GridPlanError as exc:
             log.warning("voice: feeder not loaded", feeder=feeder, error=exc.message[:200])
             raise DrawError("I could not load this feeder") from exc
@@ -58,7 +58,7 @@ class Edits:
             confirm_changes=services.settings.voice_agent_confirm_changes,
         )
 
-    async def _nominal_kv(self, feeder: str) -> float:
+    async def nominal_kv(self, feeder: str) -> float:
         try:
             return (await self.services.networks.feeder(feeder)).voltage_kv
         except NotFoundError:  # a network without an entry in the hierarchy

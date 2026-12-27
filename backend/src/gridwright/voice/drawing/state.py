@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 ASK_TTL_S = 90.0  # a question or a read-back is forgotten after this long
 STALE_S = 5.0  # the browser may report the selection from before an edit for this long
+ANSWERED_S = 30.0  # an answer selects nothing: "it" is what it named for this long, whatever else is selected
 STEPS_MAX = 20
 QUESTION_MAX = 160  # characters of an open question the model is told
 
@@ -129,10 +130,10 @@ class DrawState:
         stale = self._stale if _clock() < self._stale_until else ()
         return Drawn(self.last, self.drawn, stale, self._pointed)
 
-    def points_at(self, refs: tuple[str, ...], screen: ScreenContext) -> None:
+    def points_at(self, refs: tuple[str, ...], screen: ScreenContext, stale_s: float = STALE_S) -> None:
         """What the last words were about, for a later "it"; the browser, showing ``screen``, selects it now."""
         self._pointed = refs
-        self._outdated(screen)
+        self._outdated(screen, stale_s)
 
     @property
     def asking(self) -> tuple[Asks, str] | None:
@@ -168,9 +169,9 @@ class DrawState:
         self.last, self.drawn, self._pointed = step.last, step.drawn, ()
         self._outdated(screen)
 
-    def _outdated(self, screen: ScreenContext | None) -> None:
+    def _outdated(self, screen: ScreenContext | None, stale_s: float = STALE_S) -> None:
         self._stale = tuple(selected_refs(screen)) if screen is not None else ()
-        self._stale_until = _clock() + STALE_S
+        self._stale_until = _clock() + stale_s
 
     def prompt(self) -> dict[str, Any]:
         """What the model is told of it: what was drawn last, and the app's open question."""

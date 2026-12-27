@@ -397,7 +397,9 @@ and the confidence gate `GRIDWRIGHT_VOICE_NO_SPEECH_MAX` (0.6) and `GRIDWRIGHT_V
 whose `no_speech_prob` is above the first or whose `avg_logprob` is below the second may navigate or be typed but
 not confirm, cancel or start a chat turn. Blank values count as unset (`_blank_url`). Nothing is contacted at
 startup: `/api/v1/voice/status` checks the service when the browser asks (one shared `httpx.AsyncClient`, 1.5 s,
-cached 10 s), and the feeder-name index for voice commands is built on first use.
+cached 10 s), and the feeder-name index for voice commands is built on first use. The voice agent has settings of its own,
+`GRIDWRIGHT_VOICE_AGENT*`, `GRIDWRIGHT_LLM_MODEL_VOICE`, `_VOICE_TEXT` and `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK`:
+[voice-agent.md §10](../voice-agent.md).
 
 ## 9. Tests
 

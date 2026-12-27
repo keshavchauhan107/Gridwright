@@ -85,7 +85,7 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function getCanvasRoot(): HTMLElement | null {
+export function getCanvasRoot(): HTMLElement | null {
   return document.querySelector('.ole-canvas-root');
 }
 

@@ -130,8 +130,25 @@ def words_to_digits(tokens: list[str]) -> list[str]:
     return out
 
 
+def letters(text: str) -> str:
+    """A name as its letters and digits; "FEEDER ONE" is "feeder1"."""
+    return "".join(_name_words(text))
+
+
+def names_in(text: str) -> set[str]:
+    """Everything in the text that may be a name: "hill top 310" has Hilltop 310, but "as three" has no S3."""
+    words = _name_words(text)
+    ends = ((i, j) for i in range(len(words)) for j in range(i + 1, min(len(words), i + _LONGEST_NAME) + 1))
+    return {"".join(words[i:j]) for i, j in ends}
+
+
+def _name_words(text: str) -> list[str]:
+    return words_to_digits(_TOKEN.findall(text.lower()))
+
+
 # ------------------------------------------------------------------------------------------------ feeders
 _TOKEN = re.compile(r"[a-z]+|\d+")
+_LONGEST_NAME = 16  # words: a feeder's code, spelled out
 # The strict feeder rule (docs/voice-control.md section 5, F5): a spoken feeder resolves only when the best candidate
 # scores at least FEEDER_SCORE_MIN, leads the runner-up by FEEDER_MARGIN_MIN, and every spoken token is similar
 # (FEEDER_TOKEN_MIN) to some token of its code, name or aliases. Anything else goes to the chat, where the agent asks.
@@ -358,7 +375,8 @@ PANEL_WORDS = {
     "validation results": "findings", "warnings": "findings",
     "properties": "properties", "property": "properties", "details": "properties", "attributes": "properties",
     "toolbar": "map_toolbar", "tool bar": "map_toolbar", "map toolbar": "map_toolbar", "tools": "map_toolbar",
-    "drawing tools": "map_toolbar", "map tools": "map_toolbar",
+    "tool": "map_toolbar", "drawing tools": "map_toolbar", "map tools": "map_toolbar", "tools menu": "map_toolbar",
+    "tools bar": "map_toolbar", "toolbox": "map_toolbar", "tool box": "map_toolbar",
 }  # fmt: skip
 OVERLAY_WORDS = {
     "voltage": "voltage", "voltages": "voltage", "volts": "voltage", "voltage profile": "voltage",
@@ -385,7 +403,7 @@ OVERLAY_WORDS = {
     "island": "island", "islanding": "island", "microgrid": "island",
 }  # fmt: skip
 # Display names for `say` (the confirmation toast), as the UI shows them; actions keep the canonical values.
-PANEL_NAMES = {"map_toolbar": "map toolbar", "drawer": "side panel"}  # the drawer's own label (side-drawer)
+PANEL_NAMES = {"map_toolbar": "toolbar", "drawer": "side panel"}  # as their own buttons say
 OVERLAY_NAMES = {
     "delta_voltage": "voltage change", "delta_loading": "loading change", "hosting_kw": "hosting capacity",
     "fault_margin": "fault margin", "fault_current": "fault current", "n1_unserved": "N-1 unserved load",

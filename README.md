@@ -44,7 +44,7 @@ the app by voice.
 | ✅ **Design rule book** | 51 rules with sources. Every edit is checked and every check is recorded. |
 | ⚡ **Power-system studies** | Load flow, what-if scenarios, losses, contingency and more, through OpenDSS. |
 | 📷 **Photo → network** | Turn a photo or scan of a hand-drawn diagram into an editable feeder. |
-| 🎙️ **Voice control** | "Zoom to feeder 12", "open the study panel", "add a 100 kVA transformer, then two lines", or dictate into the chat. A step drawn by voice is applied at once; changes to existing equipment are read back first, and "undo" takes any step back. If a voice model is configured, the recording of each request is sent to it (`GRIDWRIGHT_VOICE_AGENT_SEND_AUDIO=false`: only the text). |
+| 🎙️ **Voice control** | "Zoom to feeder 12", "add a 100 kVA transformer, then two lines", "which is the longest line?", or dictate into the chat. A step drawn by voice is applied at once; changes to existing equipment are read back first, and "undo" takes any step back. If a voice model is configured, the recording of each request is sent to it (`GRIDWRIGHT_VOICE_AGENT_SEND_AUDIO=false`: only the text), and a picture of the map or the diagram when a question needs one (`GRIDWRIGHT_VOICE_AGENT_LOOK=false`: never). |
 | 🔌 **Standards** | IEC CIM (61970/61968) import and export, CYME import, and an open `.nahb` file format. |
 | 🤖 **Works with any AI** | OpenRouter, Google Gemini, Hugging Face or a self-hosted model. With no key, a built-in rule-based planner still works. |
 | 🧩 **MCP server** | Use Gridwright's tools from Claude Desktop or any other MCP client. |

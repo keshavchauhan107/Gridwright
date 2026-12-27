@@ -557,6 +557,19 @@ class TestExisting:
             "open TR 7", ("set_state", {"target": {"id": "TR-7"}, "state": "open"})
         )
 
+    def test_of_several_switches_only_one_that_is_not_so_yet_can_be_meant(self) -> None:
+        def turn(state: str) -> Call:
+            return "set_state", {"target": {"kind": "switch"}, "state": state}
+
+        s = Session(fx.town())
+        assert s.try_("open the switch", turn("open")).question == "Open switch SW-1 (1 load loses supply)?"
+        assert s.say("close the switch", turn("closed")).question == "Close switch SW-2 (1 load gets supply)?"
+        s.selected = []
+        assert (
+            s.refuses("close the switch", turn("closed")) == "switch SW-1 and switch SW-2 are closed already"
+        )
+        assert s.asks("open the switch", turn("open")).message == "Which one: SW-1 or SW-2?"
+
     def test_a_transformer_goes_with_the_loads_it_feeds(self) -> None:
         s = Session(fx.feeder())
         draft = s.say("remove the school road transformer", ("remove", {"target": {"label": "school road"}}))
@@ -672,6 +685,8 @@ class TestWhatModelsGetWrong:
             ("switch the breaker on S3 off", "set_state", "closed", "open"),
             ("switch on the breaker", "set_state", "open", "closed"),
             ("close the fuse FU 9 please", "remove", None, "closed"),
+            ("close the open switch", "set_state", "open", "closed"),  # which one, not another thing to do
+            ("open all the closed breakers", "set_state", "closed", "open"),
             # the words say something else, or not enough
             ("toggle the open breaker", "set_state", "closed", "closed"),
             ("the breaker must not stay open", "set_state", "closed", "closed"),

@@ -259,7 +259,7 @@ backend/src/gridwright/
 │   ├── slots.py                 slot resolvers (feeder, feeder_or_active, overlay, number, view, panel, text, study),
 │   │                            FeederIndex (in-memory inverted indexes over codes, names, aliases), parse_number()  [28]
 │   ├── router.py                VoiceRouter.route(text, context) → VoiceDecision (Tier 1 catalogue, Tier 3 chat)      [28]
-│   ├── models.py                VoiceDecision, RouteRequest, CONTROLS                                                 [28]
+│   ├── models.py                VoiceDecision, RouteRequest, LookRequest, CONTROLS                                    [28]
 │   ├── actions.py               UI_ACTION_TYPES (the frontend's UiAction types; drift-tested)                         [28]
 │   ├── runtime.py               VoiceRuntime (per app in services.extras["voice"]): feeder index refresh, Gridwright Voice
 │   │                            status cache, route(), decide() (one utterance: open question, catalogue, agent)     [28]
@@ -267,6 +267,8 @@ backend/src/gridwright/
 │   │                            on each final                                                                        [28]
 │   ├── media.py                 PcmRing (the last 30 s of audio) and the utterance's WAV clip                         [28]
 │   ├── agent.py                 VoiceAgent: an LLM's tool calls for one utterance → VoiceDecision (tier 4)             [28]
+│   ├── prompt.py                what the model is given: system prompt, screen and words, notes, facts, picture        [28]
+│   ├── facts.py                 what is known of an element or a feeder, in words too; made-up figures in an answer    [28]
 │   ├── tools.py, toolbox.py     the agent's tool schemas; ToolBox carries calls out: view actions, edits on a draft    [28]
 │   ├── early.py                 the answer on the audio held against the transcript, both ways                         [28]
 │   ├── selectors.py             "the 630 kVA transformer" → an element of the feeder on screen                        [28]
@@ -358,7 +360,7 @@ backend/src/gridwright/
         ├── sketches.py (177)    /sketches: catalogue, upload, from-attachment, job, files, process, corrections,
         │                        approve, reject, cim.xml                                                               [21]
         ├── studies.py           /studies: study result and overlays, proxied to Gridwright Study                             [27]
-        ├── voice.py             /voice: status, commands, route, WS stream (proxied to Gridwright Voice)                      [28]
+        ├── voice.py             /voice: status, commands, route, look, WS stream (proxied to Gridwright Voice)                [28]
         └── extensions_router.py (11)  routers(): chat, geo, knowledge and sketches routers mounted by main.py           [01]
 ```
 
@@ -521,6 +523,7 @@ backend/tests/
 │   ├── test_voice_context.py    ScreenContext validation and summary; the agent sees the Screen: line            [28] [12]
 │   ├── test_voice_api.py        /voice/status, /commands, /route, chat context, WS stream proxy with a fake Gridwright Voice [28]
 │   ├── test_voice_agent.py, test_voice_early.py, test_voice_intent.py  the voice agent on recorded answers            [28]
+│   ├── test_voice_facts.py, test_voice_steps.py  what is told of the network; lookups, answers, pictures              [28]
 │   └── test_voice_drawing.py, test_voice_drawing_session.py  drafts and equipment; questions, yes / no, undo          [28]
 ├── integration/                 need external resources; skipped when absent
 │   ├── test_postgres.py         marker `postgres`: everything in a disposable schema (GRIDWRIGHT_TEST_DATABASE_URL,
@@ -582,6 +585,7 @@ frontend/
             ├── map/             MapLibre map and everything docked on it
             │   ├── map-view.component.ts (+ .css)  map, search, Map/Schematic toggle (hosts app-sld-view), layers [05] [06] [24]
             │   ├── map-styles.ts             basemaps, phase colours (schematic style kept, unused)              [05]
+            │   ├── map-picture.ts            what the map shows, for the voice agent                             [28]
             │   ├── layers-panel.component.ts Network Hierarchy (docked left in App): availability groups, tri-state ticks [25]
             │   ├── layers-panel.spec.ts      grouping and pruning tests                                            [25]
             │   ├── findings-panel.component.ts validation findings list                                            [11]
@@ -616,6 +620,7 @@ frontend/
             │   ├── gridwright-voice-session.ts, audio-capture.ts, pcm.ts  (lazy chunk) WebSocket session with STOP_WAIT_MS,
             │   │                         AudioWorklet capture, Pcm16Downsampler → 16 kHz PCM16LE
             │   ├── screen-context.ts     buildScreenContext(store) → ScreenContext (view-dependent fields, limits)
+            │   ├── screen-picture.ts     screenPicture(store): the map or the diagram as a JPEG, for POST /voice/look
             │   ├── voice-help.component.ts  "What can I say?" popover from GET /voice/commands (@defer)
             │   └── *.spec.ts             voice-decision, screen-context, pcm, live-draft, service / controller specs
             └── sketch/          hand-drawn SLD import UI

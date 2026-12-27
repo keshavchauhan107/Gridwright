@@ -9,7 +9,8 @@ It speaks the OpenAI-compatible `/chat/completions` API to **OpenRouter**, a sel
 Gemini** (AI Studio) and **Hugging Face Inference Providers** (`router.huggingface.co`), tried in that order by
 default (`GRIDWRIGHT_LLM_PROVIDER_ORDER`); any may be configured alone. Each provider has a **key
 pool** rotated round-robin with cooldowns, so one rate-limited or out-of-credit key does not stop a conversation.
-Callers ask for a **role** (`planner`, `fast`, `vision`), not a model. The gateway retries, lowers `max_tokens` when
+Callers ask for a **role** (`planner`, `fast`, `vision`; the voice agent's `voice`, `voice_text` and `voice_look`), not a
+model. The gateway retries, lowers `max_tokens` when
 OpenRouter says the balance cannot cover the request, streams when asked, counts tokens per key and model, and
 writes one `llm_call` row per completion when a database is configured. When every provider fails it raises
 `DependencyUnavailableError`, and the chat falls back to the rule planner. Related: [ADR 0003](../adr/0003-llm-plans-code-builds.md)
@@ -403,6 +404,7 @@ providers in the usual order, so a busy or out-of-quota pick still gets an answe
 | `GRIDWRIGHT_LLM_MODEL_FAST` | `openai/gpt-4.1-mini` | `fast` role (thread summaries) |
 | `GRIDWRIGHT_LLM_MODEL_VISION` | unset → planner model | `vision` role (SLD reading) |
 | `GRIDWRIGHT_LLM_FALLBACK_MODELS` | `anthropic/claude-sonnet-4.6,openai/gpt-4.1` | OpenRouter `models` fallbacks |
+| `GRIDWRIGHT_LLM_MODEL_VOICE`, `_VOICE_TEXT`, `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK` | free models | the voice agent's roles `voice` (hears), `voice_text` (reads the transcript) and `voice_look` (sees a picture of the screen; its own list of at most three, without the fallbacks): [voice-agent.md §10](../voice-agent.md), with the free-only guard and the allowance |
 | `GRIDWRIGHT_HUGGINGFACE_API_KEYS` / `_FILE` | empty / unset | Hugging Face tokens |
 | `GRIDWRIGHT_HUGGINGFACE_BASE_URL` | `https://router.huggingface.co/v1` | HF endpoint |
 | `GRIDWRIGHT_HUGGINGFACE_MODEL_PLANNER` | `moonshotai/Kimi-K3` | HF `planner` |
@@ -469,6 +471,7 @@ cd backend && uv run pytest tests/unit/test_llm_geo.py -k "Gateway or keys"
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | Role `voice_look` for the voice agent (V4.4): a picture and the tools, to a list of models of its own; a model picked in the chat does not change it | llm/gateway.py, config.py |
 | 2026-10-11 | OpenRouter key-pool gateway with role-based models (ADR 0003, prompt.md §10.7) | llm/gateway.py |
 | 2026-10-14 | `llm_call` usage table written through `usage_sink` (migration `0003_rulebook_validation_llm`) | db/models.py, store/postgres_rules.py |
 | 2026-10-15 | `vision` role, streaming with `on_text`, `partial_json` for live SLD symbols (ADR 0010) | llm/gateway.py, llm/partial_json.py |

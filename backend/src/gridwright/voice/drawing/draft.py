@@ -1018,14 +1018,20 @@ class Draft:
         state = _STATES.get(str(args.get("state") or "").strip().lower())
         if state is None:
             raise QuestionError("Open or closed?", "state")
-        refs = self._meant(args.get("target") or {"which": "selected"}, "target", heard)
+        target = args.get("target") or {"which": "selected"}
+        try:
+            refs = self._meant(target, "target", heard)
+        except QuestionError as exc:  # "close the switch": of several, only one that is open can be meant
+            can = [e for e in self.elements() if e.ref in exc.options and self._turns(e.ref, state)]
+            among = (can, self.refs, self.screen)
+            refs = self._meant(target, "target", heard, among=among) if can else list(exc.options)
         found = [(r, self._device(r)) for r in refs]
         for ref, device in found:
             if device is None or not device.type.is_switching:
                 raise DrawError(f"{self._name(ref)} cannot be opened or closed")
         turn = [d for _, d in found if d is not None and d.state is not state]
         if not turn:
-            names = listed([self._name(r) for r in refs[:4]])
+            names = listed([self._name(r) for r in refs]) if len(refs) <= 4 else f"All {len(refs)}"
             raise DrawError(f"{names} {'are' if len(refs) > 1 else 'is'} {state.value} already")
         before = NetworkGraph(self.editor.network())
         for d in turn:
@@ -1037,6 +1043,11 @@ class Draft:
         confirm = self.confirm_changes and not set(self.show) <= self.drawn
         effect = self._effect(before, {d.uid for d in turn})
         self.ops.append(Op(did, do, f"{names}{effect}", confirm=confirm))
+
+    def _turns(self, ref: str, state: SwitchState) -> bool:
+        """Whether an element can be opened or closed and is not in that state yet."""
+        device = self._device(ref)
+        return device is not None and device.type.is_switching and device.state is not state
 
     def _effect(self, before: NetworkGraph, but: Container[str] = ()) -> str:
         """What an operation does to the supply, in words: " (12 loads lose supply)". ``but``: the switches operated."""

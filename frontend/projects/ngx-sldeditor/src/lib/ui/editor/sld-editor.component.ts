@@ -44,6 +44,7 @@ import {
   type EditorState,
 } from '../../core/store';
 import { fitToContentSoon } from '../../core/canvas/fit-to-content';
+import { nextFrames, viewPicture } from '../../core/canvas/view-picture';
 import { installKeyboardShortcuts } from '../../core/canvas/keyboard-shortcuts';
 import { useLocale, type Locale } from '../../core/i18n';
 import {
@@ -106,6 +107,8 @@ export interface SldEditorApi {
   downloadPng(filename?: string, scale?: number): void;
   /** The diagram as a PNG that carries its `DiagramFile` (read back exactly by the platform). */
   exportPng(scale?: number): Promise<Blob>;
+  /** What the canvas shows now, without toolbars and with what is selected in a blue box; `px`: its longer side. */
+  picture(px?: number): Promise<HTMLCanvasElement | null>;
   downloadDxf(filename?: string): void;
 }
 
@@ -261,6 +264,10 @@ export class SldEditorComponent {
         scale: scale ?? 2,
         diagram: useEditorStore.getState().diagram,
       }),
+    picture: async (px) => {
+      await nextFrames();
+      return viewPicture(useEditorStore.getState().internal, exportOptions(), px ?? 1280);
+    },
     downloadDxf: (name) =>
       downloadDxf(useEditorStore.getState().internal, name ?? `${baseName()}.dxf`, exportOptions()),
   };

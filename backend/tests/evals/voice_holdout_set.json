@@ -49,7 +49,7 @@
     {"said": "show the diagram and hide the chat", "expect": [{"actions": [{"type": "set_view", "view": "schematic"}, {"type": "close_panel", "panel": "chat"}]}]},
     {"said": "validate this feeder", "expect": [{"kind": "chat"}]},
     {"said": "what happens if this cable fails", "expect": [{"kind": "chat"}]},
-    {"said": "what is the total load here", "expect": [{"kind": "chat"}]},
+    {"said": "what is the total load here", "expect": [{"kind": "none", "is_answer": true}, {"kind": "chat"}]},
     {"said": "select the generator", "expect": [{"kind": "none", "say_contains": "There is no generator"}]},
     {"said": "zoom to the transformer", "expect": [{"kind": "none", "say_contains": "Which one"}]},
     {"said": "open the feeder Kingfisher", "expect": [{"kind": "none", "say_contains": "could not find"}, {"kind": "none", "say_contains": "?"}]},

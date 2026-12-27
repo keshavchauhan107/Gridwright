@@ -69,6 +69,7 @@ shortcuts, context menu.
 | `fit()` | Fit the drawing into the view. |
 | `exportSvg()` / `exportDxf()` | Export to a string. |
 | `downloadSvg(name?)` / `downloadPng(name?, scale?)` / `downloadDxf(name?)` | Download a file. |
+| `picture(px?)` | A promise of an HTML canvas with what is on screen now: no toolbars, what is selected in a box, the longer side `px` (1280). |
 
 ### Content
 

@@ -190,8 +190,10 @@ sequenceDiagram
    - Measured after F3: 7.6–7.9 ms with the service up (server side, uncached; the first call, 65 ms, creates the
      shared client), 0.9 ms cached, 1.50–1.55 s with the service down.
 8. **`GET /voice/commands`** returns `{version, commands: [{id, kind, examples, say}]}` from the catalogue
-   ([catalogue.py](../../backend/src/gridwright/voice/catalogue.py) `Command.help`). The browser's
-   `VoiceHelpComponent` groups them by id prefix, at most eight examples each, fetched once per page.
+   ([catalogue.py](../../backend/src/gridwright/voice/catalogue.py) `Command.help`). With the voice agent on, examples of how
+   to draw (`draw.agent`) and what to ask (`ask.agent`, V4.4) come first. The browser's
+   `VoiceHelpComponent` groups them by id prefix, fetched once per page: at most eight examples per group, one of
+   every command before a second of any (`groupCommands`).
 
 ### 4.3 The streaming path (proxy)
 
@@ -293,6 +295,12 @@ sequenceDiagram
     ([toolbox.py](../../backend/src/gridwright/voice/toolbox.py),
     [draft.py](../../backend/src/gridwright/voice/drawing/draft.py)) and applied as one batch before the decision goes out
     ([edits.py](../../backend/src/gridwright/voice/drawing/edits.py)), which then carries `network_changed`.
+    V4.4: a reply that calls `find` is followed by another one, with the facts of the feeder
+    ([facts.py](../../backend/src/gridwright/voice/facts.py), read by code), at most three replies in all
+    (`VoiceAgent.carry_out`); an answer with a figure that is in neither the request nor the facts is not said. What the
+    model is given is put together in [prompt.py](../../backend/src/gridwright/voice/prompt.py). A reply that calls `look`
+    ends there: the decision goes out with a `look` id, and `VoiceRuntime.look` (`POST /voice/look`, step 26a) goes on with
+    the picture.
 19. **Normalise** ([normalise.py](../../backend/src/gridwright/voice/normalise.py)): lower case; `%` → ` percent`; `-`,
     `_` and `/` → spaces; punctuation dropped (a `.` only between digits is kept); catalogue `corrections` ("bus bar"
     → busbar, "load flaw" → load flow, "s l d" → sld); `noise` words (uh, um) removed anywhere; `fillers` (please,
@@ -383,7 +391,19 @@ sequenceDiagram
     emptied composer. Controls still act.
 26. The label returned ("Schematic view") is shown in the composer's voice line as "✓ Schematic view" for 2.6 s
     (`RECOGNISED_MS`). Tooltips of the mic and the mode toggle name the engine ("Gridwright Voice (local speech service)" or
-    "Browser speech").
+    "Browser speech"). A decision with `is_answer` (V4.4) has no toast: `VoiceService.showReply` shows the question and the
+    answer in a card above the composer, until it is closed or something else is said, at most 60 s (`REPLY_MS`); with the
+    chat collapsed it is a toast as well.
+
+    **26a. A look at the screen (V4.4).** A decision with `look` has its actions carried out first; then `VoiceController.look`
+    ([voice-controller.ts](../../frontend/src/app/features/voice/voice-controller.ts)) takes a picture of the view on screen
+    ([screen-picture.ts](../../frontend/src/app/features/voice/screen-picture.ts): the map's canvas in the frame it is drawn in,
+    [map-picture.ts](../../frontend/src/app/features/map/map-picture.ts), or the visible part of the diagram,
+    `SldEditorApi.picture()`; the views register themselves in `WorkspaceStore.pictures`), sends it as a JPEG to
+    `POST /voice/look` and applies the decision that comes back like any other. The voice line shows "Looking at the
+    screen…" meanwhile. Whatever is said next, "cancel" too, ends the look, and an answer that comes late is dropped, in the
+    browser and in the backend. Without a picture within 6 s (`PICTURE_WAIT_MS`: a browser tab in the background, a map that
+    does not load) `image` is `null`, and the model answers from what the app knows.
 
 ### 4.7 The browser engine (Web Speech)
 
@@ -417,7 +437,7 @@ sequenceDiagram
     dropped at every level, `selection` cut to 50, `active_feeder` at most 64 characters (422 above). The old
     `{active_feeder, view}` body is still valid. The browser fills the fields by view: `selection` includes the SLD
     editor's selection only in the Schematic view; `map` (centre and bbox rounded to 5 decimals, zoom to 2, refreshed
-    on `moveend`) and `panels.map_toolbar` only in the geo view; `sld` and `panels.sld_strip` only in the Schematic
+    on `moveend`) only in the geo view; `sld` and `panels.sld_strip` only in the Schematic
     view; `panels.properties` only while the drawer shows a selected device's properties; ids longer than the backend
     limits are left out and names shortened ([voice-control.md §4](../voice-control.md)).
 30. **`ChatService._run_turn`** ([service.py](../../backend/src/gridwright/agents/service.py)) parses it again, stores
@@ -465,13 +485,16 @@ close 1013).
 Gridwright Voice `GET /health`: `{status, version, model, device, compute_type, loaded, vad, language, inference_ms,
 partials, sessions, max_sessions, error, auth}` with `auth` = `not_required` | `ok` | `invalid`.
 
+`POST /api/v1/voice/look {look, image, context, thread_id, session_id}` (V4.4) answers with a `VoiceDecision`, the rest of the
+one that asked for the picture ([voice-agent.md §12](../voice-agent.md)).
+
 UI actions a `ui` decision may carry: the ten earlier ones plus `set_view`, `zoom`, `open_panel`, `close_panel`,
 `clear_selection`, `clear_route` (`gridwright.voice.actions.UI_ACTION_TYPES`, checked against
 `frontend/src/app/core/models.ts` by a test). The catalogue's action values are validated per action when it loads
 (F8, `ACTION_VALUES` in `catalogue.py`): `view` in the known views (`set_view`, `focus_feeder`), `zoom` a known step
 or a slot placeholder, `panel` a known panel (`close_panel` also `all`).
 
-V1 catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.4, 32 commands):
+V1 catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.5, 32 commands):
 
 | Kind | Commands |
 |---|---|
@@ -487,12 +510,12 @@ TypeScript mirrors ([models.ts](../../frontend/src/app/core/models.ts), [22 §5]
 
 | Where | What |
 |---|---|
-| `services.extras["voice"]` (`VoiceRuntime`) | the catalogue, the router with its in-memory `FeederIndex` (rebuilt from `hierarchy.get()` when older than 30 s, in the background), the cached Gridwright Voice status (10 s; 2 s while loading), the shared health HTTP client |
+| `services.extras["voice"]` (`VoiceRuntime`) | the catalogue, the router with its in-memory `FeederIndex` (rebuilt from `hierarchy.get()` when older than 30 s, in the background), the cached Gridwright Voice status (10 s; 2 s while loading), the shared health HTTP client; V4: per browser tab (`Session`, the latest 64) the recent turns, what was drawn and asked, and the picture that is waited for; what is known of the feeder on screen (`Facts`, 15 s or until it is edited). A picture itself is not kept |
 | `VoiceStreamProxy` (one per socket) | the latest screen context, the upstream stream; nothing is stored |
 | `VoiceService` / `VoiceController` (browser) | mode (also `localStorage['gridplan.voiceMode']`), engine, the open `GridVoiceSession`, the last context JSON sent, the send time for stale finals, the help list (fetched once per page); in dictate mode `LiveDraft` (typed text, settled phrases awaiting their decision, words in progress) until the message is sent |
 | Gridwright Voice `app.state` | the engine, the `SttRunner`, the VAD factory, the session count, the load error; nothing on disk but the model cache (`GRIDWRIGHT_VOICE_MODELS_DIR`, default `~/.cache/gridvoice-models`) |
 | `Thread.entities` | `active_feeder` from the screen context, as before; the rest of the screen is per turn (`ToolContext.screen`) |
-| Network data | never changed by voice directly: `chat` decisions go through the chat turn and its tools |
+| Network data | drawing by voice (V4.3) goes through `NetworkService.apply`, one history record (actor `voice`) per utterance; everything else through the chat turn and its tools |
 
 ## 7. Errors, edge cases and fallbacks
 
@@ -520,6 +543,8 @@ TypeScript mirrors ([models.ts](../../frontend/src/app/core/models.ts), [22 §5]
 | `confirm` / `reject` with nothing pending, `cancel` with nothing running | info toast, nothing done |
 | Dictate mode, a final from before the message was sent (either engine) | the send stops listening (Gridwright Voice `reset` + `stop`, browser speech aborted); a decision that would type is dropped when it comes from that stopped session or arrives within 1,500 ms of the send; controls still act |
 | `/voice/route` fails (older server) | the text is typed (dictate mode) or goes to the assistant as a tier-3 chat decision (command mode) |
+| No model for pictures answers (V4.4) | the reading model answers from what the app knows and says that it cannot look at the screen now; no picture is asked for in the next 120 s (`BLIND_S`) |
+| `/voice/look` fails, or the id is not the open one | "I can't look at the screen right now"; an unknown id: `kind: "none"`, nothing shown |
 
 ## 8. Configuration
 
@@ -532,6 +557,7 @@ TypeScript mirrors ([models.ts](../../frontend/src/app/core/models.ts), [22 §5]
 | `GRIDWRIGHT_VOICE_NO_SPEECH_MAX` | `0.6` | a final with `no_speech_prob` above it is unreliable (gate, F1) |
 | `GRIDWRIGHT_VOICE_LOGPROB_MIN` | `-1.0` | a final with `avg_logprob` below it is unreliable (gate, F1) |
 | `GRIDWRIGHT_API_KEYS` | empty | also guards `WS /voice/stream` |
+| `GRIDWRIGHT_VOICE_AGENT` and `GRIDWRIGHT_VOICE_AGENT_*` | see [voice-agent.md §10](../voice-agent.md) | the voice agent: its mode, early answers, time limits, read-backs, how often it may look something up (`_MAX_STEPS`), pictures of the screen (`_LOOK`, `_LOOK_TIMEOUT_SECONDS`); its models are `GRIDWRIGHT_LLM_MODEL_VOICE`, `_VOICE_TEXT` and `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK` |
 
 Backend constants:
 
@@ -582,6 +608,7 @@ tests after review round 3 and the coordinator's check (226 before). The whole b
 | [test_voice_catalogue.py](../../backend/tests/unit/test_voice_catalogue.py) | every catalogue example routes to its own command (one case per example; `zoom.percent` in the Schematic view); every pattern is matched by one of its command's examples (C11, one case per pattern); the prompt starts with the active feeder and ends with the sentences, however long the names are, names no other feeder (C4) and has no word that acts on its own (F1); `STUDY_TYPES` are Gridwright Study ids (all but `powerflow`) and `PLANNER_MODEL` equals `BUILTIN_PLANNER`; a `model` template with an unknown slot is rejected; V1 coverage; catalogue actions ⊆ `UI_ACTION_TYPES`; action field values (`view`, `zoom`, `panel`) validated at load (F8); `UiAction.type` in `models.ts` equals `UI_ACTION_TYPES` (drift); help lists every command; invalid catalogues rejected |
 | [test_voice_router.py](../../backend/tests/unit/test_voice_router.py) | fillers, punctuation, corrections, noise → none; feeder names (code, name, underscores, spoken digits, number words, misheard), strictness (F5: "ASHB 1" and "ashbrook" unresolved, "RIVERBEND WTP I" and "2LK1 11KV 081899" resolve; a name said exactly resolves, two "STONEBRIDGE" stay unresolved; a prefix is no match; the runner-up must be clearly behind), ambiguous/unknown → chat; "this feeder" → active; word numbers; `zoom.level` as a level and as a percentage; `say` display names; overlays need a study; views and panels; unmatched → tier 3; controls; the confidence gate (F1: `ui` / `dictate` stand, `control` / `chat` → `none` with `low_confidence` and "Did you say"); 5,000-feeder index stays under 50 ms per route. Review round 3 (`TestReviewRound3`): a question never confirms or rejects (C1); zoom per view and unit, other combinations → chat (C2); grammatical numbers and two numbers → chat (C3); the load drop and the planner's 0.9 factor (C5); every study type's id, `say`, chat text and model, checked against the real `RulePlanner.reply` with a recording `run_step` (C6); unknown study names → chat; the common phrasings (C7); Roman numerals and spelled codes (C8); undo names its feeder, none open → chat (C9); the gated `say` and "side panel" (C10) |
 | [test_voice_context.py](../../backend/tests/unit/test_voice_context.py) | old `UiContext` body valid; unknown fields dropped; caps; summary order, rounding, 600-character cap with valid JSON; the agent sees the `Screen:` line; only `active_feeder` stored |
+| [test_voice_facts.py](../../backend/tests/unit/test_voice_facts.py), [test_voice_steps.py](../../backend/tests/unit/test_voice_steps.py) (V4.4) | what is told of one element, of many, of a feeder, and in words; answers with a figure nobody gave; a lookup and what follows from it (selecting, drawing, reading back), at most three replies, nothing drawn twice, nothing looked up on the audio alone; pictures: asked for, sent, refused, late, without a model, never a reason to change the network; `POST /voice/look` |
 | [test_voice_api.py](../../backend/tests/unit/test_voice_api.py) | `/voice/route` (with and without the confidence fields), `/voice/status` (unconfigured, healthy and cached, down, `loaded: false` → `error: "loading"`, `auth: "invalid"` → `error: "unauthorised"`, `degraded` → `error: "degraded"`, the key sent on `/health`, one shared HTTP client per runtime), `/voice/commands`, chat message with a full screen context; stream proxy with a fake Gridwright Voice: relay, latest context in the decision, confidence passed to the router, audio forwarded, `stop` relays until the upstream closes then 1000 (F4); not configured / unreachable / broken off → `engine_unavailable` + 1013; upstream `unauthorised` / `busy` logged and the status cached (F2); a refusal while opening gives the upstream `error` then `engine_unavailable`; no start → 1008; API key; `GridVoiceClient` against a real `websockets` server (API key header, start, audio, final, close 1000) and with nothing listening |
 
 Frontend (`cd frontend && npx ng test --watch=false`; 104 specs in 16 files pass, 75 before the fixes):
@@ -591,6 +618,7 @@ Frontend (`cd frontend && npx ng test --watch=false`; 104 specs in 16 files pass
 | [features/voice/voice-decision.spec.ts](../../frontend/src/app/features/voice/voice-decision.spec.ts) | `applyDecision` with a fake target: ui (toast then actions), chat (decision model, else the user's; not while a turn runs), every control, dictate, dictate mode (everything typed except `dictate_off` / `stop`; a low-confidence `none` not typed), none (ignored; with `say` an info toast in both modes), stale finals after a send, `chatFallback`, `parseCommands` |
 | voice service / controller / live-draft specs (`features/voice/`) | the status `error` → toast mapping (loading, unauthorised, busy, other code, message, generic), the stop wait (`STOP_WAIT_MS`, finals applied meanwhile, cap toast), browser speech routed in both modes, `LiveDraft` (interim words after the typed text, a settled phrase kept while routed, decisions replacing or removing their words, user edits win, Gridwright Voice partials per utterance id), `messageSent()` and stale finals in dictate mode |
 | [features/voice/screen-context.spec.ts](../../frontend/src/app/features/voice/screen-context.spec.ts) | empty values dropped (false and 0 kept); feeder, selection, overlay and rounded map camera; selection capped at 50 without duplicates; SLD state only in the Schematic view; long names shortened, long ids left out; `dropEmpty` |
+| [features/voice/screen-picture.spec.ts](../../frontend/src/app/features/voice/screen-picture.spec.ts), [features/map/map-picture.spec.ts](../../frontend/src/app/features/map/map-picture.spec.ts) (V4.4) | the picture of the view on screen as a JPEG, waiting for a view that loads, none in time; the map's canvas read in the frame that drew it, made smaller. The diagram's: `ngx-sldeditor` `tests/core/canvas/view-picture.test.ts` |
 | [features/voice/pcm.spec.ts](../../frontend/src/app/features/voice/pcm.spec.ts) | float → PCM16 clipping; 48 kHz → 16 kHz averaging; 16 kHz passthrough; output length at 44.1 / 48 kHz; chunked = whole; speech-band tone kept; invalid rates rejected; little-endian bytes |
 | [core/workspace.store.spec.ts](../../frontend/src/app/core/workspace.store.spec.ts) | the voice UI actions in `applyActions`: `set_view` without a data reload (an agent action still reloads), `zoom` steps / levels / fit (selected device, active feeder, Schematic `sldFocus`), `open_panel` / `close_panel` for every panel and `all` (assistant stays open), findings, `clear_selection`, `clear_route`, `fly_to` keeps its numeric zoom |
 
@@ -648,6 +676,8 @@ findings became fixes: "open feeder ashbrook" heard as "ASHB 1" opened `MAPL-11K
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | "Open the tools" and "close the tools" fold the toolbar at the bottom of the map and of the diagram (it was a signal nothing showed), and the screen context tells its state in both views (step 29). Catalogue 2026.12.5: "tool" and other names of it, "Opened toolbar". The help shows an example of every command (8). |
+| 2026-12-27 | V4.4 ([voice-agent.md](../voice-agent.md)): the agent looks up what is on the feeder and goes on with it (step 18); answers in a card above the composer (26), a picture of the map or the diagram on request (26a, `POST /voice/look`), examples of questions in the help (8). |
 | 2026-12-27 | The prompt for Whisper: the vocabulary as a list, then the plain sentences of `spoken`; no `hotwords` in `start` (step 12, 8, 10). A final the quick pass is unsure of is decoded again with a beam of 5, a single word without the prompt; a transcript has at most as many tokens as can be said in the clip, and what a stuck model repeats is cut (step 16). Speech counts from 120 ms, so that a quick "no" is heard (step 15), and `serve` raises its priority on Windows: on a busy machine a command took up to a minute without it. The answer on the audio and the transcript are held against each other (step 18, [voice-agent.md](../voice-agent.md) section 4). |
 | 2026-12-26 | V4.3 ([voice-agent.md](../voice-agent.md)): drawing by voice (step 18), one voice session per browser tab, the open question with Yes / No buttons in the composer, phrases of browser speech routed one after the other with their mode, catalogue 2026.12.4 (8). |
 | 2026-12-25 | V4.2 ([voice-agent.md](../voice-agent.md), ADR 0016): Gridwright Voice's `speech_end` (step 15); the proxy's audio ring, early agent call and per-final decision tasks, the browser's `mode` (step 12); `VoiceRuntime.decide` and the voice agent (step 18); the new UI actions `select_elements`, `zoom_to_element`, `open_properties`, a `chat` decision's actions applied first, and "Working…" in the voice line on `speech_end` (frontend). |

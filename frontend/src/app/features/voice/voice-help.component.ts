@@ -19,9 +19,12 @@ let cached: VoiceCommandHelp[] | null = null;
 const GROUPS: Record<string, string> = {
   view: 'Views', feeder: 'Feeders', map: 'Map', zoom: 'Map', route: 'Map', selection: 'Map', panel: 'Panels',
   drawer: 'Panels', overlay: 'Study overlays', study: 'Studies', validate: 'Studies', edit: 'Editing', undo: 'Editing',
-  draw: 'Drawing', chat: 'Assistant', control: 'Voice and approvals', approval: 'Voice and approvals',
+  draw: 'Drawing', ask: 'Questions about the network', chat: 'Assistant', control: 'Voice and approvals', approval: 'Voice and approvals',
   dictate: 'Voice and approvals', help: 'Voice and approvals',
 };
+
+/** At most this many examples in a section. */
+const GROUP_EXAMPLES = 8;
 
 /** Said when the server has no command list (an older backend). */
 const FALLBACK = ['switch to schematic', 'zoom in', 'open the hierarchy', 'clear the selection', 'run a load flow', 'start dictation'];
@@ -81,19 +84,10 @@ export class VoiceHelpComponent {
   protected readonly fallback = FALLBACK;
   private readonly commands = signal<VoiceCommandHelp[] | null>(cached);
 
-  /** The commands grouped by area, at most eight examples each; null while loading. */
+  /** The commands grouped by area; null while loading. */
   protected readonly groups = computed(() => {
     const commands = this.commands();
-    if (!commands) return null;
-    const out: { title: string; examples: string[] }[] = [];
-    for (const c of commands) {
-      const prefix = c.id.split('.')[0];
-      const title = GROUPS[prefix] ?? (c.kind === 'chat' ? 'Assistant' : prefix.charAt(0).toUpperCase() + prefix.slice(1));
-      let g = out.find((x) => x.title === title);
-      if (!g) out.push((g = { title, examples: [] }));
-      for (const e of c.examples) if (g.examples.length < 8 && !g.examples.includes(e)) g.examples.push(e);
-    }
-    return out;
+    return commands && groupCommands(commands);
   });
 
   constructor() {
@@ -115,6 +109,24 @@ export class VoiceHelpComponent {
     if (this.host.contains(target) || target?.closest?.('[data-voice-help-toggle]')) return;
     this.close();
   }
+}
+
+/**
+ * The commands by area, at most eight examples each. Every command of a group has its turn before one shows a second way
+ * to say it: "zoom in", "closer" and "enlarge the map" would else leave no room for "zoom to fit".
+ */
+export function groupCommands(commands: VoiceCommandHelp[]): { title: string; examples: string[] }[] {
+  const groups = new Map<string, string[][]>();
+  for (const c of commands) {
+    const prefix = c.id.split('.')[0];
+    const title = GROUPS[prefix] ?? (c.kind === 'chat' ? 'Assistant' : prefix.charAt(0).toUpperCase() + prefix.slice(1));
+    groups.set(title, [...(groups.get(title) ?? []), c.examples]);
+  }
+  return [...groups].map(([title, lists]) => {
+    const turns = Math.max(...lists.map((examples) => examples.length));
+    const inTurn = Array.from({ length: turns }, (_, i) => lists.flatMap((examples) => examples.slice(i, i + 1))).flat();
+    return { title, examples: [...new Set(inTurn)].slice(0, GROUP_EXAMPLES) };
+  });
 }
 
 /** The help list from `{commands: [...]}` or a bare list; entries without examples are left out. */
