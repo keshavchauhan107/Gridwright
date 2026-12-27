@@ -10,6 +10,8 @@ from gridwright.voice.context import ScreenContext
 
 DecisionKind = Literal["ui", "chat", "control", "dictate", "none"]
 Asks = Literal["confirm", "answer"]
+# What the voice agent looks at: the map or the diagram, what the camera shows, or its last seconds.
+LookAt = Literal["screen", "camera", "clip"]
 VoiceMode = Literal["command", "dictate"]
 ControlName = Literal["stop", "cancel", "confirm", "reject", "dictate_on", "dictate_off", "new_chat", "help"]
 IMAGE_MAX_CHARS = 4_000_000  # about 3 MB; the browser sends some 200 kB
@@ -62,9 +64,10 @@ class VoiceDecision(BaseModel):
     applied: bool = False
     # ``say`` answers a question, so it stays on screen longer than a confirmation.
     is_answer: bool = False
-    # The model wants to see the screen: carry out the actions, then send a picture with this id (``LookRequest``). The
-    # answer to that is the rest of the decision.
+    # The model wants to see something: carry out the actions, then send a picture of ``look_at`` with this id
+    # (``LookRequest``). The answer to that is the rest of the decision.
     look: str | None = None
+    look_at: LookAt = "screen"
 
 
 class RouteRequest(BaseModel):
@@ -88,10 +91,11 @@ class RouteRequest(BaseModel):
 
 
 class LookRequest(BaseModel):
-    """``POST /api/v1/voice/look``: the picture a decision asked for (``VoiceDecision.look``), and the screen it shows."""
+    """``POST /api/v1/voice/look``: the picture a decision asked for (``VoiceDecision.look``), and the screen as it is."""
 
     look: str = Field(max_length=64)
-    # A data URL. Without one the browser could not take a picture, and the model answers from what it knows.
+    # A data URL; a clip is one picture as well, with its frames side by side. Without one the browser could not take a
+    # picture, and the model answers from what it knows.
     image: str | None = Field(
         default=None,
         max_length=IMAGE_MAX_CHARS,

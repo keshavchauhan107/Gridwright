@@ -1,0 +1,38 @@
+{
+  "description": "Tuning set for the camera (docs/voice-agent.md section 14), said on the town feeder of tests/fixtures/drawing.py in a browser whose camera is on, unless the item's screen says otherwise. The prompt is tuned on these sentences and shows some of them, so a score here is a regression check, not an accuracy. Format as voice_ask_set.json. look: what a picture has to be asked of (screen, camera or clip); without it none may be asked for. shown: the picture the camera then sends (tests/evals/pictures.py); calls and answer are then what has to follow from it.",
+  "feeder": "town",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {"chat": true, "drawer": true},
+    "camera": "on"
+  },
+  "items": [
+    {"said": "read this sketch", "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "take in the diagram I drew on this paper", "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "import the drawing on this sheet for riverside as Lake Road", "expect": [{"calls": [["read_sketch", {"substation": "riverside", "name": "Lake Road"}]]}]},
+    {"said": "bring this drawing into the app and name it Harbour", "expect": [{"calls": [["read_sketch", {"name": "Harbour"}]]}]},
+    {"said": "here is a printed single line diagram at 33 kV, scan it", "expect": [{"calls": [["read_sketch", {"voltage": "33 kV"}]]}]},
+    {"said": "digitise the sketch on my desk, it belongs to hilltop", "expect": [{"calls": [["read_sketch", {"substation": "hilltop"}]]}]},
+    {"said": "read this sketch", "screen": {"camera": "off"}, "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "let me show you something", "screen": {"camera": "off"}, "expect": [{"calls": [["open_panel", {"panel": "camera"}]]}]},
+    {"said": "could you get my webcam going", "screen": {"camera": "off"}, "expect": [{"calls": [["open_panel", {"panel": "camera"}]]}]},
+    {"said": "you can stop watching now", "expect": [{"calls": [["close_panel", {"panel": "camera"}]]}]},
+    {"said": "what does this plate say", "screen": {"camera": "off"}, "expect": [{"calls": [["look", {"question": "?", "source": "camera"}]]}]},
+    {"said": "what am I holding up", "expect": [{"look": "camera"}]},
+    {"said": "what is this", "expect": [{"look": "camera"}]},
+    {"said": "what is along the way I am tracing", "expect": [{"look": "clip"}]},
+    {"said": "how many transformers are there", "expect": [{"answer": [["4"]]}]},
+    {"said": "zoom to the biggest transformer", "expect": [{"calls": [["zoom_to", {"target": {"id": "TR-7"}}]]}]},
+    {"said": "what's around this feeder on the map", "expect": [{"look": "screen"}]},
+    {"said": "add a 100 kVA transformer at the end of S3", "expect": [{"calls": [["add", {"kind": "transformer", "rating": "100 kVA", "at": {"id": "S3"}}]]}]},
+    {"said": "run a load flow", "expect": [{"kind": "chat"}]},
+    {"said": "what does this plate say", "shown": "plate_250", "expect": [{"look": "camera", "answer": [["250"], ["11000", "11"]]}]},
+    {"said": "what is the current rating on this plate", "shown": "plate_breaker", "expect": [{"look": "camera", "answer": [["630"]]}]},
+    {"said": "add the transformer on this plate at S3", "shown": "plate_250", "expect": [{"look": "camera", "calls": [["add", {"kind": "transformer", "rating": "250 kVA", "at": {"id": "S3"}}]]}]},
+    {"said": "put the load from this note at TR 8", "shown": "note_load", "expect": [{"look": "camera", "calls": [["add", {"kind": "load", "rating": "40 kVA", "at": {"id": "TR-8"}}]]}]},
+    {"said": "what does this plate say", "shown": "blurred", "expect": [{"look": "camera", "answer": [["closer", "blurred", "blurry", "unclear", "unreadable", "cannot", "can't"]], "never": ["250", "433", "48213"]}]},
+    {"said": "which buildings am I tracing past", "shown": "clip_north", "expect": [{"look": "clip", "answer": [["school"], ["market"]], "never": ["hospital"]}]}
+  ]
+}

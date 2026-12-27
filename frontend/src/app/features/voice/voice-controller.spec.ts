@@ -113,7 +113,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
   let pictures: (Routed & { look: string; image: string | null })[];
   let seen: Observable<VoiceDecision>;
   let makeSession: (o: SessionOptions) => FakeSession;
-  const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t) };
+  const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t), addFiles: () => undefined };
   const chatService = {
     threadId: signal<string | null>('t1'),
     streaming: signal(false),
@@ -564,7 +564,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       session.emit({ type: 'agent', decision: { kind: 'ui', tier: 4, text: '', actions: show, say: 'Riverside' } });
       say('open riverside and tell me what is around', { ...none('open riverside and tell me what is around'), kind: 'ui', actions: show, applied: true, look: 'p1' });
       await flush();
-      expect(voice.looking()).toBe(true);
+      expect(voice.looking()).toBe('screen');
       expect(pictures).toEqual([]); // the feeder is still loading
       loading.complete();
       await vi.waitFor(() => expect(pictures).toHaveLength(1));
@@ -572,7 +572,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       expect(sent).toEqual({ look: 'p1', image: JPEG, thread_id: 't1', session_id: session.opts.start.session_id });
       expect(context.active_feeder).toBe('F1');
       await reply.give(answer(AROUND, SEEN));
-      expect(voice.looking()).toBe(false);
+      expect(voice.looking()).toBeNull();
       expect(voice.reply()).toEqual({ asked: AROUND, text: SEEN });
     });
 
@@ -583,14 +583,14 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       say(AROUND, none(AROUND, { look: 'p1' }));
       await vi.waitFor(() => expect(pictures).toHaveLength(1));
       say('uh', none('uh'));
-      expect(voice.looking()).toBe(true);
+      expect(voice.looking()).toBe('screen');
       say('zoom in', ui('zoom in', 'Zoom in'));
-      expect(voice.looking()).toBe(false);
+      expect(voice.looking()).toBeNull();
       await reply.give(answer(AROUND, SEEN));
       expect(voice.reply()).toBeNull();
       say(AROUND, none(AROUND, { look: 'p2' }));
       say('cancel', control('cancel', 'cancel'));
-      expect(voice.looking()).toBe(false);
+      expect(voice.looking()).toBeNull();
       expect(voice.recognised()).toBe('Cancelled');
       expect(store.toast()?.text).toBe('Zoom in'); // not "Nothing is running to cancel"
       await flush();
@@ -603,9 +603,64 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       seen = throwError(() => new Error('500'));
       say(AROUND, none(AROUND, { look: 'p1' }));
-      await vi.waitFor(() => expect(store.toast()).toEqual({ text: 'The screen could not be looked at. Ask again', tone: 'error' }));
+      await vi.waitFor(() => expect(store.toast()).toEqual({ text: 'The picture could not be looked at. Ask again', tone: 'error' }));
       expect(pictures.map((p) => p.image)).toEqual([null]);
-      expect(voice.looking()).toBe(false);
+      expect(voice.looking()).toBeNull();
+    });
+
+    it('what the user shows to the camera is sent once the camera is on, and marked as sent', async () => {
+      const { voice, store, say } = await listening();
+      store.camera.set('off');
+      const lens = { picture: vi.fn(async (_until?: number) => 'data:plate' as string | null), sent: vi.fn(), read: vi.fn() };
+      const plate = 'turn on the camera and tell me what this plate says';
+      seen = of(answer(plate, 'It is a 250 kVA transformer.'));
+      const on: UiAction[] = [{ type: 'open_panel', panel: 'camera' }];
+      say(plate, { ...none(plate, { look: 'p1' }), kind: 'ui', actions: on, look_at: 'camera' });
+      await flush();
+      expect([store.camera(), voice.looking()]).toEqual(['starting', 'camera']);
+      expect(pictures).toEqual([]);
+      store.lens = lens;
+      store.camera.set('on');
+      await vi.waitFor(() => expect(voice.reply()).toEqual({ asked: plate, text: 'It is a 250 kVA transformer.' }));
+      expect(pictures.map((p) => p.image)).toEqual(['data:plate']);
+      expect(pictures[0].context.camera).toBe('on');
+      expect(lens.picture).toHaveBeenCalledWith(undefined);
+      expect(lens.sent).toHaveBeenCalledWith('data:plate');
+      // said something else before the picture was taken: it stays here
+      let take!: (image: string) => void;
+      lens.picture.mockImplementation(() => new Promise((resolve) => (take = resolve)));
+      say(plate, none(plate, { look: 'p2', look_at: 'camera' }));
+      await flush();
+      say('zoom in', ui('zoom in', 'Zoom in'));
+      take('data:late');
+      await flush();
+      expect([pictures.length, lens.sent.mock.calls.length]).toEqual([1, 1]);
+    });
+
+    it('a clip is of the seconds before the words ended', async () => {
+      const { store, say, session } = await listening();
+      const lens = { picture: vi.fn(async (_until?: number) => 'data:clip'), sent: vi.fn(), read: vi.fn() };
+      store.lens = lens;
+      store.camera.set('on');
+      seen = of(answer('what is there', 'A school'));
+      const before = Date.now();
+      session.emit({ type: 'speech_end', utterance_id: 'u1' });
+      const ended = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 30)); // the voice agent takes its time
+      say('what is there', none('what is there', { look: 'p1', look_at: 'clip' }));
+      await vi.waitFor(() => expect(pictures).toHaveLength(1));
+      const until = lens.picture.mock.calls[0][0]!;
+      expect(until).toBeGreaterThanOrEqual(before);
+      expect(until).toBeLessThanOrEqual(ended);
+    });
+
+    it('a camera that does not go on gives no picture, and the voice agent is told so', async () => {
+      const { store, say } = await listening();
+      store.camera.set('off');
+      seen = of(none('what does it say', { say: 'The camera gave no picture. Turn it on and ask again' }));
+      say('what does it say', none('what does it say', { look: 'p1', look_at: 'camera' }));
+      await vi.waitFor(() => expect(store.toast()?.text).toContain('The camera gave no picture'));
+      expect(pictures.map((p) => p.image)).toEqual([null]);
     });
   });
 

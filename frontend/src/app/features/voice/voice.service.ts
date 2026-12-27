@@ -24,6 +24,8 @@ export interface VoiceStatus {
    * still loading), `unauthorised` (the app's API key was rejected), another upstream code, or a message.
    */
   error?: string | null;
+  /** The voice agent may look through the camera, when there is one. */
+  camera?: boolean;
 }
 
 /** Texts for GET /voice/status `error` codes and the stream's upstream error codes (docs/voice-control.md §7.1). */
@@ -57,10 +59,11 @@ export interface VoiceReply {
   text: string;
 }
 
-/** The composer the voice writes into (dictation). */
+/** The composer the voice writes into (dictation), and photos of the camera go to. */
 export interface VoiceComposer {
   draft(): string;
   setDraft(text: string): void;
+  addFiles(files: File[]): void;
 }
 
 const MODE_KEY = 'gridplan.voiceMode';
@@ -108,9 +111,9 @@ export class VoiceService {
   readonly question = signal<VoiceQuestion | null>(null);
   /** The answer to what was asked by voice, until something else is said. */
   readonly reply = signal<VoiceReply | null>(null);
-  /** The voice agent looks at a picture of the map or the diagram, to answer from it. */
-  readonly looking = computed(() => !!this.controller()?.looking());
-  readonly helpOpen = signal(false);
+  /** What the voice agent is looking at a picture of, to answer from it. */
+  readonly looking = computed(() => this.controller()?.looking()?.at ?? null);
+  readonly helpOpen = this.store.voiceHelpOpen;
   /** The composer dictation types into (null while none is shown). */
   composer: VoiceComposer | null = null;
   /** GET /voice/status has answered (or failed). */
@@ -126,6 +129,7 @@ export class VoiceService {
 
   constructor() {
     this.statusReady = this.loadStatus();
+    globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', () => void this.offerCamera());
   }
 
   /** The composer registers itself for dictation; returns the unregister function. */
@@ -188,7 +192,7 @@ export class VoiceService {
   }
 
   openHelp(): void {
-    this.helpOpen.set(true);
+    this.store.openPanel('help');
   }
 
   /** Show the command just carried out for a moment. */
@@ -231,6 +235,15 @@ export class VoiceService {
     } catch {
       this.engine.set('browser'); // no voice endpoints: Web Speech as before
     }
+    void this.offerCamera();
+  }
+
+  /** Offer the camera when the server allows it and this computer has one; one that is on stays on. */
+  private async offerCamera(): Promise<void> {
+    const offered = !!this.status()?.camera && (await hasCamera());
+    const now = this.store.camera();
+    if (offered && now === null) this.store.camera.set('off');
+    else if (!offered && now === 'off') this.store.camera.set(null);
   }
 
   private load(): Promise<VoiceController> {
@@ -252,6 +265,15 @@ export function hasBrowserSpeech(): boolean {
 /** Microphone capture and WebSockets (a secure context: https or localhost). */
 function canStream(): boolean {
   return typeof WebSocket !== 'undefined' && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+}
+
+/** Whether there is a camera, which the browser tells before it may be used (a secure context: https or localhost). */
+async function hasCamera(): Promise<boolean> {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).some((d) => d.kind === 'videoinput');
+  } catch {
+    return false;
+  }
 }
 
 function readMode(): VoiceMode {

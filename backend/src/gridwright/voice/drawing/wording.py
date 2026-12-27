@@ -79,7 +79,7 @@ _ALSO_OPEN = frozenset({"open_panel", "close_panel", "show_feeder", "set_view", 
 _DO = re.compile(
     "add|draw|put|place|insert|install|attach|hang|hook|build|run|connect|join|tie|link|remove|delete|erase|drop|change|set|"
     "swap|replace|raise|lower|increase|reduce|extend|open|close|show|hide|go|switch|turn|zoom|centre|center|highlight|"
-    "colour|color|undo|redo|clear|fit|display|trip|get|bring|pull|move|rename|unselect|deselect"
+    "colour|color|undo|redo|clear|fit|display|trip|get|bring|pull|move|rename|unselect|deselect|read|scan|import"
 )
 _LEADS_IN = re.compile(
     "and|then|also|now|please|just|next|first|finally|so|ok|okay|you|can|could|would|will|i|i'd|we|want|need|like|to|let's|"
@@ -87,7 +87,7 @@ _LEADS_IN = re.compile(
 )
 _TOKEN = re.compile(r"[a-z0-9]+(?:['.-][a-z0-9]+)*|[,;:.!?]", re.I)
 # One of these answers a whole sentence, however many steps it has, or comes before the steps ("find").
-_FOR_ALL = frozenset({"plan_network", "ask_user", "answer", "nothing", "find", "look"})
+_FOR_ALL = frozenset({"plan_network", "ask_user", "answer", "nothing", "find", "look", "read_sketch"})
 
 
 def as_said(calls: Sequence[ToolCall], heard: str) -> list[ToolCall]:

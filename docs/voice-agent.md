@@ -2,8 +2,8 @@
 
 Status: **accepted 2026-12-25** ([ADR 0016](adr/0016-llm-voice-agent.md)); **V4.1 built 2026-12-25** (the gateway part of
 section 10); **V4.2 built 2026-12-26** (the agent for app control); **V4.3 built 2026-12-27** (drawing by voice); **V4.4 built
-2026-12-27** (questions about the network, steps that depend on them, a look at the screen). Sections 4–16 say what was built
-and measured; V4.5–V4.7 to come. Builds on [voice-control.md](voice-control.md) (V1–V3, ADR 0014): its names, screen context,
+2026-12-27** (questions about the network, steps that depend on them, a look at the screen); **V4.5 built 2026-12-27** (the
+camera: what the user shows, sketches on paper). Sections 4–16 say what was built and measured; V4.6 and V4.7 to come. Builds on [voice-control.md](voice-control.md) (V1–V3, ADR 0014): its names, screen context,
 catalogue, stream and gate stay valid unless this page says otherwise.
 
 ## 1. Goal and the decisions behind it
@@ -55,9 +55,10 @@ mic ── PCM ──► proxy ────► VAD ─ speech_end ────�
                                                                ├─► find ─► facts, by code ─────────────► the same model again
                                                                ├─► UI tools ─────► decision ──► browser applies it
                                                                ├─► drawing tools ─► NetworkService.apply (undo, audit)
-picture of the map or    ◄── decision with `look` ─────────────┤
-the diagram ── POST /voice/look ──────────────────────────────►│ ─── picture ─────────────────────────► model that sees
+picture of the map, the  ◄── decision with `look` ─────────────┤
+diagram or the camera ── POST /voice/look ────────────────────►│ ─── picture ─────────────────────────► model that sees
                                                                │ ◄── the rest of the decision             (best effort)
+photo of a paper sketch ── POST /sketches ────────────────────►├─► sketch import ► the review, which the user checks
                                                                ├─► plan_network ► chat turn (planner agents) ───────► planner model (:free)
                                                                └─► fallback: Tier 1 catalogue → rule planner (no model)
 ```
@@ -78,7 +79,8 @@ Rules (rules 1, 2, 5 and 6 of [voice-control.md §3](voice-control.md) stay; 3 a
    line"), resolved by deterministic selectors (section 7). An unknown or ambiguous target never becomes a guess.
 6. **Nothing unreliable mutates.** The confidence gate extends to the agent's mutating tools (section 9).
 7. **The app knows, the model says it** (V4.4). What is on the feeder is read off the network by code and given to the model
-   as facts; a figure in an answer that nobody gave it is not said. A picture is only for what no record can tell.
+   as facts; a figure in an answer that nobody gave it is not said. A picture is only for what no record can tell: how the screen looks, and what the user holds
+   up to the camera (V4.5).
 
 Where the code goes:
 
@@ -94,7 +96,8 @@ Where the code goes:
 | Drawing: the draft, equipment choice, state per browser tab, answers, applying and undoing | `gridwright.voice.drawing` (`draft`, `picker`, `topology`, `amounts`, `state`, `answers`, `edits`) | new |
 | Modes, fallback | `gridwright.voice.router`, `runtime`, `stream` | changed |
 | `voice` role, media parts, reasoning per role, free-only guard, budget, capabilities | `gridwright.llm.gateway`, `gridwright.llm.capabilities` | changed, new |
-| Agent events, new UI actions, answers, camera toggle (V4.5) | `frontend/src/app/features/voice/`, `core/models.ts` | changed |
+| Agent events, new UI actions, answers | `frontend/src/app/features/voice/`, `core/models.ts` | changed |
+| The camera (V4.5): its panel, stills and clips, photos for the import | `frontend/src/app/features/camera/` | new |
 | A picture of the view: of the diagram, of the map; as a JPEG for the request | `SldEditorApi.picture()` in `ngx-sldeditor`, `features/map/map-picture.ts`; `features/voice/screen-picture.ts` | new |
 
 ## 4. One utterance, step by step
@@ -180,6 +183,20 @@ not needed):
 - **"It" after an answer** is what the answer named, for 30 s, whatever is selected: "which is the longest line?" – "S7,
   840 m" – "zoom to it".
 
+**As built in V4.5** (the camera; only for a browser that has one):
+
+- **The camera goes on for a press of its button, for words that name it ("turn on the camera"), or for a yes.** "What does this
+  plate say?" with the camera off gets "That needs the camera. Turn it on?", and after the yes the app goes on with what was asked.
+  Never on the audio alone, never on an unsure transcript, and not because a model thought so.
+- **What the user shows**: `look(question, source="camera")` → the browser takes the picture (section 11) → `POST /voice/look` → the
+  model answers or makes the call. What it reads off a paper or a plate may be drawn, but is read back first: "add the
+  transformer on this plate at S3" → "Add transformer DT1, 250 kVA, at line S3?".
+- **What the user traces** with a finger: `source="clip"`, the seconds before the words ended.
+- **A drawing on paper**: `read_sketch` → the browser photographs it and hands it to the sketch import; the review opens, where the
+  user checks it and builds the feeder. Name, substation and voltage go along when they were said ("... for Riverside as Lake
+  Road"); one that the model makes up is left out.
+- **While the camera is on, "this" is what is shown**: "what is this?" is no longer answered from the selected element.
+
 ## 5. The request to the voice model
 
 - **System prompt** (fixed, versioned in `voice/agent.py`): you operate a distribution-planning app by voice; call
@@ -214,6 +231,10 @@ conversation: the model's calls as an assistant message, one `tool` message with
 a data URL in a user message that says what it shows ("the map as the user sees it now, with what is selected highlighted")
 and what the model wanted to know. The rules for pictures are in the prompt only where a picture can be asked for.
 
+As built in V4.5: `Screen` has `"camera": "on"` or `"off"` when the browser has one, and only then the prompt has the rules for the
+camera and the tools have `read_sketch`. With a picture of the camera goes what the user said, what the model wanted to know, and
+that anything blurred, dark or cut off is to be said, not guessed; the reply may use the drawing tools.
+
 ## 6. Tools
 
 | Group | Tool | Arguments | Runs | Effect |
@@ -233,7 +254,8 @@ and what the model wanted to know. The rules for pictures are in the prompt only
 | | `remove` | `target` | backend | `remove_device` / `remove_section`; always confirmed |
 | | `undo` | – | backend | `undo_last_change` on the feeder on screen |
 | Read and look | `find` | `target` | backend | the matches (id, kind, label, rating), for the next step |
-| | `look` | `source: screen \| camera` | browser | a picture for the next step (section 11) |
+| | `look` | `question`, `source: screen \| camera \| clip` | browser | a picture for the next step (section 11) |
+| | `read_sketch` | `name?`, `substation?`, `voltage?` | browser | the drawing in front of the camera goes to the sketch import (V4.5) |
 | Talk | `answer` | `text` | – | spoken / shown reply |
 | | `ask_user` | `question` | – | asks; the next utterance continues the same turn |
 | Hand-off | `plan_network` | `request` (rewritten with ids) | chat turn | studies, what-ifs, new feeders, designs, data questions |
@@ -268,7 +290,11 @@ An id the model takes from the facts is an exact reference: the words are not he
 study computes (voltage drop, overloads, cost) is not known here: those questions go to `plan_network`.
 
 `look(question)` asks for a picture of the map or the diagram, whichever is on screen (section 11). It is offered only while
-there is a model for pictures. `look(camera)` comes with V4.5.
+there is a model for pictures.
+
+**Built in V4.5**: `read_sketch`, `look` with a `source` (`camera`, `clip`; a call that leaves it out is read from the words: "this
+plate", "I am tracing"), and two more panels: `camera`, and `help`, the "What can I say?" list, which could not be closed by voice
+before. `read_sketch` needs no model for pictures: the import reads the photo.
 
 ## 7. Targets (selectors)
 
@@ -380,13 +406,19 @@ The product owner's sequence is the acceptance test: busbar → two lines → a 
   drawn by voice in the same tab may be changed without a read-back; removing is always read back.
 - **A failed edit says so** (`failed`): when somebody else changed the feeder in between, nothing is stored and the browser
   shows the feeder as it is.
-- **Pictures and camera text are data.** The prompt says so, and it is not left to the prompt: after a picture the model has
-  only the view tools and the talk tools, and an edit it calls all the same is refused ("I change nothing on a picture alone.
-  Say it with the name of the element").
+- **Pictures and camera text are data.** The prompt says so, and it is not left to the prompt: after a picture of the screen the
+  model has only the view tools and the talk tools, and an edit it calls all the same is refused ("I change nothing on a picture
+  alone. Say it with the name of the element"). What it reads off a picture of the **camera** may be drawn, because that is what the
+  user asks for, but every edit is read back and waits for the yes, additions too, and nothing is undone on a picture.
+- **The camera is never on unseen** (V4.5). Its panel, with a red dot, is there as long as it is on, beside the browser's own sign.
+  It takes pictures, no sound. It goes off with its button, with "close all panels", once a drawing was taken in, and after 3
+  minutes without use. Pictures stay in that browser tab until something is asked or a button is pressed; the panel then shows the
+  one that was sent, with the time.
 - **No made-up figures** (section 4). The check is on figures; a wrong name or state in an answer is not caught by it.
-- **What leaves the machine** (V4.4): the facts of the elements a question is about, and a picture of the map or the diagram,
-  only when the model asks for one. Never the chat, a panel or another window. `GRIDWRIGHT_VOICE_AGENT_LOOK=false` turns pictures
-  off.
+- **What leaves the machine** (V4.4): the facts of the elements a question is about, and a picture of the map, the diagram or
+  what the camera shows, only when the model asks for one. Never the chat, a panel or another window. A photo of a sketch goes where
+  every uploaded sketch goes. `GRIDWRIGHT_VOICE_AGENT_LOOK=false` turns pictures for the voice agent off,
+  `GRIDWRIGHT_VOICE_AGENT_CAMERA=false` the camera.
 - **Every model call is logged** (utterance log, V3) with the tools, results, latency and model, for evaluation.
 
 ## 10. Models: free only now, paid by settings later
@@ -407,7 +439,7 @@ The product owner's sequence is the acceptance test: busbar → two lines → a 
 | `GRIDWRIGHT_VOICE_AGENT_CONFIRM_CHANGES` | `true` | V4.3: read back changes of equipment that was there already (removals always are) |
 | `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS` | 3 | V4.4: the replies to one utterance, lookups included; 1 = the model never goes on |
 | `GRIDWRIGHT_VOICE_AGENT_LOOK`, `_LOOK_TIMEOUT_SECONDS` | `true`, 15 | V4.4: pictures of the screen, and how long an answer to one is waited for |
-| `GRIDWRIGHT_VOICE_AGENT_CAMERA` | `true` | planned (V4.5): allow the camera toggle in the UI |
+| `GRIDWRIGHT_VOICE_AGENT_CAMERA` | `true` | V4.5: the browser may offer its camera; `false`: no button, and the agent knows of no camera |
 
 The **capability registry** (`gridwright.llm.capabilities`) knows, for each configured model, its input types
 (text, image, audio, video), tool calls, strict JSON, whether reasoning is mandatory and whether it is free. The
@@ -425,14 +457,21 @@ does not apply; everything else works the same.
   highlight on the map. JPEG, at most 1280 px wide or high; about 115 kB for a map and 30–45 kB for a diagram. The actions of
   the decision are carried out first, so "open the schematic, is it crowded?" shows the schematic. When there is no picture
   within 6 s, the request goes without one and the model answers from what it knows.
-- **Camera:** a camera toggle (only when `GRIDWRIGHT_VOICE_AGENT_CAMERA` is on) with a visible indicator.
-  `look(camera)` takes one still, or 2–4 s at 2 frames per second when the user says something moves ("I'm tracing
-  the route"). Sent as pictures by default (any vision model takes them); as video only where the registry says so.
-- **Paper sketches** seen by the camera go to the existing sketch import (`import_sld_sketch`) through
-  `plan_network`, with the still as the attachment.
+- **Camera** (built in V4.5): a button beside the microphone, there when the server allows it and the computer has a camera (a
+  browser only gives it to a page on https or localhost). Its panel shows the live picture, with "Read the drawing", "Add to
+  message" (a photo for the chat) and, with more than one, "Other camera".
+  - A **still** is the sharpest of five frames within half a second: a hand is never quite still. At most 1280 px, about 110 kB.
+  - A **clip** is one picture too: six frames of the 6 s before the words ended, the sharpest of each second, side by side and
+    numbered. Every model that sees takes a picture, few take a video. For this the browser keeps the last 30 s at two frames a
+    second, in memory.
+  - When the camera has only just come on, a countdown gives 5 s to hold something up to it.
+- **Paper sketches** (built in V4.5) go straight from the browser to the sketch import (`POST /sketches`,
+  [flow 21](flows/21-sld-sketch-import.md)), as a photo of up to 4096 px; no chat turn, no request of the voice agent for the photo.
+  The feeder is never built on its own from a photo: the review opens for the user.
 - **Vision is best effort.** A `look` has its own 15 s timeout and goes to the up to three models of the role in one request.
   When none answers, the model that reads is asked to answer from what it knows and to say that it cannot see the screen, and
-  no picture is asked for in the next 2 minutes. No command of section 1 needs a picture.
+  no picture is asked for in the next 2 minutes. Of what the camera shows nobody knows anything without the picture: the app says
+  "I can't look at the camera's picture right now. Try again in a minute". No command of section 1 needs a picture.
 
 ## 12. Contract additions
 
@@ -458,6 +497,11 @@ lookups stay in the backend, and a picture goes by HTTP, so that it works with b
   screen the picture shows. An id that is not the open one (something else was said meanwhile, or the server was restarted) is
   answered with `kind: "none"` and nothing to say.
 - `GET /voice/commands` lists examples of questions (`ask.agent`) after those for drawing.
+
+**V4.5:** `VoiceDecision.look_at` (`screen` | `camera` | `clip`): what the picture is to be of. `ScreenContext.camera` (`on` | `off`; left
+out when there is none) and `panels.help`. `open_panel` and `close_panel` take `camera` and `help`; the action `read_sketch {name?,
+substation?, voltage_kv?}` photographs the drawing and imports it (`substation` is a code). `GET /voice/status` has `camera`, whether the
+browser may offer one, and `GET /voice/commands` the examples `camera.agent`.
 
 As built: a decision of the agent is a `VoiceDecision` with **`tier: 4` and the usual kinds** (not a new kind), so
 the browser applies it with its existing code: `ui` (actions, `say` = their confirmations joined with " · "), `chat`
@@ -502,6 +546,10 @@ and without Whisper): half of the answers within **2.0 s** of the transcript, 95
 question, mostly a second one with the facts. A picture was on its way 0.5 to 1.9 s after the words. How long an answer to one
 takes is not known yet: section 16.
 
+**The app's part with V4.5** (2026-12-27, headless Chrome and Brave with a recorded video as their camera and a scripted model, so without
+the model's time): a question about what is shown is answered about 3 s after it was sent, and 7.4 s after the yes when the camera has to go
+on first, 5 s of which are the countdown.
+
 ## 14. Evaluation
 
 - **Test sets** (`backend/tests/evals/voice_*_set.json`): sentences, each with the screen and the draw state it is said on and
@@ -516,6 +564,9 @@ takes is not known yet: section 16.
 - **Questions** (V4.4): `voice_ask_set.json` (27) and `voice_ask_holdout_set.json` (26), the same two roles: questions about the
   equipment, steps that depend on what is there, and questions for the planner. The answer's figures and names are compared,
   and what it selects or draws.
+- **Camera** (V4.5): `voice_camera_set.json` (25) and `voice_camera_holdout_set.json` (24), the same two roles. For twelve of the
+  sentences the camera sends a picture (`tests/evals/pictures.py`: nameplates, notes, a pen that moves over a plan, two that nobody
+  can read), and what the model makes of it is compared. A picture that was not needed counts as a miss.
 - **Harness** (`tests/evals/test_voice_agent_eval.py`): recorded model answers in CI (no network); `GRIDWRIGHT_EVAL_VOICE_LIVE=1`
   runs a set against the configured models, so free and paid ones can be compared on it; `GRIDWRIGHT_EVAL_VOICE_AUDIO=<folder>`
   adds the audio path, from recordings of the sentences and what Whisper made of them; `GRIDWRIGHT_EVAL_VOICE_REPLAY=<report>`
@@ -530,7 +581,7 @@ takes is not known yet: section 16.
 | V4.2 (**built 2026-12-26**) | Agent core for app control: `speech_end` and the clip, agent loop, view tools, new UI actions, selectors, modes and fallback | target: ≥ 95 % exact, 0 wrong mutations, p50 ≤ 4.5 s from end of speech. **Held-out set** (51 sentences written before the tuning, one run, synthetic voice, `cost_saver`): **96.1 % from text**, **90.2 % through the audio pipeline** (2 more of the 51 were corrected by the transcript); no unwanted chat turn. First version, on 34 other held-out sentences: 73.5 % and 70.6 %. Latency: section 13. The 51 have been looked at now: the next change needs a new held-out set. Not measured: the product owner's own voice |
 | V4.3 (**built 2026-12-27**) | Drawing: draw state, `add` / `connect` / `change` / `set_state` / `remove` / `undo`, equipment choice, diagram hints, read-back | the section 1 sequence passes live, by voice: **done** through the microphone of the real UI, thirteen of thirteen sentences (open a feeder, a vertical busbar, two lines, two transformers, select the second, zoom to it, its properties, another rating, "remove the last line", "no", "undo", another feeder on the map). **Held-out set for drawing** (71 sentences, synthetic voice): **97 % from text** (the first version 87 %; 30 right of the 31 sentences that were new in that run) and **97 % through the audio pipeline** (89 % the first time, with one wrong edit: three transformers for "another transformer, same size"; the rest of the way by dealing with what Whisper had misheard in it). None of the misses in the 97 % runs was a wrong edit: a step left out, a question, a chat turn, "there is no element ...". **Held-out set for app control** (45): all from text; through the audio pipeline 93 % the first time, now all. No fallback in any of these runs. The misses have been looked at since: the next change of the prompt or the tools needs new sentences. Latency: section 13. Not measured: the product owner's own voice |
 | V4.4 (**built 2026-12-27**) | The loop (`find`, facts, answers without made-up figures) and `look(screen)` | multi-step commands and "what is this?" pass (vision permitting). **Tuning set** (27 questions and dependent steps, text, live): **25 right** the first time, the other two as well once the app's mistakes behind them were mended. In the real browser with the free models the model asked for a picture where it should, and the picture was sent; **no free model has read one in the app yet** (section 16). **Not measured yet**, for want of free requests that day: the held-out set, the questions by voice, and the four older sets with the new prompt and tools (their accuracy above is that of V4.3) |
-| V4.5 | Camera, short clips, sketch hand-off, privacy indicator | a paper sketch reaches the import |
+| V4.5 (**built 2026-12-27**) | Camera, short clips, sketch hand-off, privacy indicator | a paper sketch reaches the import: **done** in the real browser (a recorded video of a hand-drawn sheet as the camera, a scripted model): "read this sketch for HILLTOP GRID as Lake Road" → the photo is uploaded, the review opens with that substation, the camera goes off. **Not measured yet**, for want of free requests that day: the two camera sets with the free models |
 | V4.6 | Conversation mode: Smart Turn end-of-turn detection, Kokoro spoken replies, interrupting by speaking | a planning session by voice |
 | V4.7 | Paid switch check; docs, flow 28, architecture | same test set on one paid model |
 
@@ -541,7 +592,9 @@ takes is not known yet: section 16.
   answered (`google/gemma-4-31b-it:free`, 4.6 s, correctly); the others were refused as busy (429, 503 "content safety screening
   is temporarily unavailable") or hung, and so were the three from the real browser. The app then says that it cannot look at the
   screen now. A paid model in `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK` settles this, with `GRIDWRIGHT_LLM_FREE_ONLY=false`.
-- V4.4 changed the prompt and the tools, so the accuracy of V4.3 has to be measured again (section 15).
+- V4.4 and V4.5 changed the prompt and the tools, so the accuracy of V4.3 has to be measured again (section 15).
+- The camera has not been tried with a real one held by hand, nor with a free model that reads its pictures. Reading a sketch needs
+  no such model, only the sketch import's own (role `vision`, or Gridwright Vision).
 - Free models come and go (Nemotron 3 Ultra 404, GLM rate-limited on the same day); the registry and fallbacks
   must keep up.
 - NVIDIA logs free-endpoint inputs and asks for no voices, faces or confidential data; the product owner accepted
@@ -557,3 +610,4 @@ takes is not known yet: section 16.
 | 2026-12-26 | **V4.2 built**: `gridwright-voice` sends `speech_end` and the final's `start_ms` / `end_ms`; the main app has `voice/media.py` (audio ring, WAV clip), `voice/selectors.py`, `voice/tools.py` (view tools, talk, hand-off), `voice/agent.py` (one hedged call to the `voice` role; checked tool calls → a tier-4 `VoiceDecision`), `VoiceRuntime.decide` and the proxy's early agent call at `speech_end`; the browser sends its `mode`, applies `select_elements` / `zoom_to_element` / `open_properties` and a `chat` decision's actions first, and shows "Working…". Settings `GRIDWRIGHT_VOICE_AGENT`, `_SEND_AUDIO`, `_TIMEOUT_SECONDS`, `_HEDGE_SECONDS`, `_RECENT_TURNS`. Changed from the plan: the decision keeps the usual kinds with `tier: 4` (no `kind: agent`), it travels in `final` (no `agent_step` / `agent_done` until V4.4), `open_properties {id}` takes a ref. Measured live (sections 13, 15): the control set passes, held-out phrasings do not reach the target. Then, on the product owner's decisions of the same day (`cost_saver`, no waiting for Whisper, accuracy first): view changes applied before the transcript (`agent` event, `applied`), role `voice_text` (Nemotron 3.5 Super VL reads better than the omni model: 92 % against 86 % on the tuning set with the same prompt), tools and prompt redesigned around the misses (`plan_network` first and named for what it does, `show_properties`, `nothing`, real overlay names), Whisper `base`. |
 | 2026-12-27 | **V4.3 built** (sections 4–9, 12–15 brought in line with it): `voice/drawing/` (a draft of the feeder, equipment choice, state per browser tab, answers to the app's questions, applying and undoing), `voice/toolbox.py` (carrying out the calls, taken out of `tools.py`), `voice/early.py` (the answer on the audio against the transcript), `SldService.draw_bars` for vertical busbars; in the browser the action `network_changed` and the open question with Yes / No buttons. Changed from the plan: `change` for `set_property`; no cursor, no `near`; a question stays open for 90 s, also while the user looks around. What brought the accuracy from 87 to 97 % on sentences the prompt does not know: the words check the calls (section 8), a missing step is asked for, both readings are given to the model where they differ (section 4), and the speech service: a hint in sentences, and a second look at what it was unsure of ([its measurements](../gridwright-voice/docs/models.md)). Found in the last run by microphone and dealt with: "open feeder one" (the model leaves out "feeder"), "remove the last line" (it left out "line"), a quick "no" lost or misheard, and "undo" written "and do" or "on you". |
 | 2026-12-27 | **V4.4 built** (sections 3–6, 9–16 brought in line with it): `voice/prompt.py` (taken out of `agent.py`) and `voice/facts.py`, the tools `find` and `look`, up to three replies per utterance, `Selected` in the request, answers held against what the model was given; role `voice_look`, `POST /voice/look`, `VoiceDecision.is_answer` and `.look`; settings `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK`, `GRIDWRIGHT_LLM_REASONING_VOICE_LOOK`, `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS`, `_LOOK`, `_LOOK_TIMEOUT_SECONDS`. In the browser: a picture of the diagram (`SldEditorApi.picture()` in `ngx-sldeditor`) or of the map, the answer card, "Looking at the screen…". Changed from the plan: facts first, pictures second, because the free models that see hardly ever answer; no new stream messages, the picture goes by HTTP; nothing is changed on what a picture shows. Found by using it in a real browser: coordinates in the screen context read as one broken number (every question on the map failed), the mic button's tooltip covering the answer, and advice to "open the map view" when only the picture model was busy. |
+| 2026-12-27 | **V4.5 built** (sections 3–6, 9–16 brought in line with it): in the browser `features/camera/` (the panel, the sharpest still, the clip as one numbered picture, the photo for the sketch import); the tools `read_sketch` and `look` with a `source`, the panels `camera` and `help`, `VoiceDecision.look_at`, `ScreenContext.camera`; three catalogue commands for the camera; the substations' names, for "... for Riverside"; setting `GRIDWRIGHT_VOICE_AGENT_CAMERA`. Changed from the plan: a sketch goes to the import directly, not through `plan_network` (no model has to hand it over); a clip is one picture, not a video; what is read off a picture of the camera may be drawn, after a yes. Added while using it: after "Turn it on?" – "yes" the app goes on with what was asked, with 5 s to hold it up. Found on the way: the sketch review showed "Assign later" although a substation was given. |

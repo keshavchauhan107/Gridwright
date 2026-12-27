@@ -17,6 +17,7 @@ import { ApiService, SlashCommand } from '../../../core/api.service';
 import { ChatService } from '../../../core/chat.service';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_PHOTOS, prepareImage, uploadName } from '../../../core/image';
 import { Attachment } from '../../../core/models';
+import { WorkspaceStore } from '../../../core/workspace.store';
 import { VoiceHelpComponent } from '../../voice/voice-help.component';
 import { VoiceService } from '../../voice/voice.service';
 import { IconComponent } from '../ui/icon.component';
@@ -41,7 +42,8 @@ export interface ComposerSubmit {
 /**
  * OpenUI Composer with photo attachments: pick, paste or drop images; each one uploads immediately and
  * shows as a removable thumbnail. Enter sends, Shift+Enter adds a line. The mic is Gridwright Voice
- * (docs/voice-control.md): in Command mode what is said is carried out, in Dictate mode it is typed here.
+ * (docs/voice-control.md): in Command mode what is said is carried out, in Dictate mode it is typed here. The camera, for
+ * showing something to the voice agent, is only there when the server allows one and this computer has one.
  */
 @Component({
   selector: 'app-composer',
@@ -104,7 +106,11 @@ export interface ComposerSubmit {
         <!-- what the voice hears (live), then the command it carried out -->
         <div class="voice-line" aria-live="polite" data-testid="voice-line">
           @if (voice.looking() && !voice.partial()) {
-            <span class="pulse wait"></span><span class="heard" title="An AI model is looking at a picture of the map or the diagram">Looking at the screen…</span>
+            @if (voice.looking() === 'screen') {
+              <span class="pulse wait"></span><span class="heard" title="An AI model is looking at a picture of the map or the diagram">Looking at the screen…</span>
+            } @else {
+              <span class="pulse wait"></span><span class="heard" title="An AI model is looking at a picture from the camera">Looking at what you show…</span>
+            }
           } @else if (voice.recognised(); as said) {
             <span class="heard ok"><app-icon name="check" />{{ said }}</span>
           } @else if (voice.connecting()) {
@@ -151,6 +157,13 @@ export interface ComposerSubmit {
             [attr.aria-checked]="voice.mode() === 'dictate'" [title]="'Dictate mode — what you say is typed into the message, nothing is sent · ' + voice.engineLabel()"
             (click)="voice.setMode('dictate')"><app-icon name="type" /></button>
         </span>
+        @if (store.camera(); as camera) {
+          <button type="button" class="tool" [class.on]="camera === 'on'" [class.wait]="camera === 'starting'" data-testid="camera"
+            [title]="camera === 'off' ? 'Camera — show a sketch or a nameplate and ask about it; nothing is sent until you ask' : 'Turn the camera off'"
+            [attr.aria-pressed]="camera !== 'off'" (click)="camera === 'off' ? store.openPanel('camera') : store.closePanel('camera')">
+            <app-icon name="camera" />
+          </button>
+        }
         <span class="divider" aria-hidden="true"></span>
         <app-agent-graph />
         @if (streaming()) {
@@ -204,6 +217,7 @@ export class ComposerComponent {
   protected readonly photos = signal<PendingPhoto[]>([]);
   protected readonly chat = inject(ChatService);
   protected readonly voice = inject(VoiceService);
+  protected readonly store = inject(WorkspaceStore);
   /** The mic's tooltip names the mode and the engine in use. */
   protected readonly micTitle = computed(() => {
     const engine = this.voice.engineLabel();
@@ -247,7 +261,9 @@ export class ComposerComponent {
     });
     inject(DestroyRef).onDestroy(() => tick && clearInterval(tick));
     // dictation types into this box
-    const detach = this.voice.attach({ draft: () => this.draft(), setDraft: (text) => this.setDraft(text) });
+    const detach = this.voice.attach({
+      draft: () => this.draft(), setDraft: (text) => this.setDraft(text), addFiles: (files) => this.addFiles(files),
+    });
     inject(DestroyRef).onDestroy(() => {
       detach();
       this.voice.stop();

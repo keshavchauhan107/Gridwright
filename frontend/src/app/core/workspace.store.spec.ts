@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from './api.service';
 import type { FeatureCollection, Meta, StudyOverlay, UiAction } from './models';
-import { MapCommand, WorkspaceStore } from './workspace.store';
+import { CAMERA_WAIT_MS, MapCommand, WorkspaceStore } from './workspace.store';
 
 function setup(api: unknown = {}): { store: WorkspaceStore; commands: MapCommand[]; focus: string[] } {
   globalThis.localStorage?.clear(); // absent in some test environments (Node 26 without a storage file)
@@ -83,6 +83,63 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
     await store.applyActions([{ type: 'show_clearances', feeder: 'F1' }]);
     expect(store.threeD()).toBe(true);
     expect(commands).toEqual([{ kind: 'clearances' }]);
+  });
+
+  it('the camera goes on and off like a panel', async () => {
+    await store.applyActions([{ type: 'open_panel', panel: 'camera' }]);
+    expect(store.camera()).toBeNull(); // none to be had here
+    expect(store.toast()?.text).toBe('There is no camera to use here');
+    store.camera.set('off');
+    await store.applyActions([{ type: 'open_panel', panel: 'camera' }]);
+    expect(store.camera()).toBe('starting');
+    store.camera.set('on');
+    await store.applyActions([{ type: 'open_panel', panel: 'camera' }]);
+    expect(store.camera()).toBe('on');
+    await store.applyActions([{ type: 'close_panel', panel: 'all' }]);
+    expect(store.camera()).toBe('off');
+  });
+
+  it('a sketch is read once the camera is on, and only then', async () => {
+    const version = store.sldVersion();
+    const read = vi.fn(async () => undefined);
+    const lens = { picture: async () => null, sent: () => undefined, read };
+    const sketch: UiAction = { type: 'read_sketch', name: 'Lake Road', substation: 'RVSD', voltage_kv: 11 };
+    store.camera.set('off');
+    await store.applyActions([sketch]);
+    expect(store.toast()?.text).toContain('The camera is off');
+    vi.useFakeTimers();
+    try {
+      await store.applyActions([{ type: 'open_panel', panel: 'camera' }, sketch]);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(read).not.toHaveBeenCalled(); // the browser asks for permission
+      store.lens = lens;
+      store.camera.set('on');
+      await vi.advanceTimersByTimeAsync(200);
+      expect(read.mock.calls).toEqual([[{ name: 'Lake Road', substation: 'RVSD', voltage_kv: 11 }]]);
+      store.closePanel('camera');
+      await store.applyActions([{ type: 'open_panel', panel: 'camera' }, sketch]);
+      store.closePanel('camera'); // permission refused
+      await vi.advanceTimersByTimeAsync(CAMERA_WAIT_MS);
+      await store.applyActions([{ type: 'open_panel', panel: 'camera' }, sketch]);
+      await vi.advanceTimersByTimeAsync(CAMERA_WAIT_MS + 200); // no answer to the browser's question
+      store.camera.set('on');
+      await vi.advanceTimersByTimeAsync(200);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(store.sldVersion()).toBe(version); // nothing to draw anew
+  });
+
+  it('the list of what can be said opens and closes like a panel, with the assistant it belongs to', async () => {
+    store.toggleChat();
+    await store.applyActions([{ type: 'open_panel', panel: 'help' }]);
+    expect([store.voiceHelpOpen(), store.chatCollapsed()]).toEqual([true, false]);
+    await store.applyActions([{ type: 'close_panel', panel: 'help' }]);
+    expect(store.voiceHelpOpen()).toBe(false);
+    store.openPanel('help');
+    store.closePanel('all');
+    expect(store.voiceHelpOpen()).toBe(false);
   });
 
   it('an agent action still refreshes the data', async () => {

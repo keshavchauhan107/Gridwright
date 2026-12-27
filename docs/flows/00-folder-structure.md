@@ -551,6 +551,7 @@ backend/tests/
 │   ├── test_voice_api.py        /voice/status, /commands, /route, chat context, WS stream proxy with a fake Gridwright Voice [28]
 │   ├── test_voice_agent.py, test_voice_early.py, test_voice_intent.py  the voice agent on recorded answers            [28]
 │   ├── test_voice_facts.py, test_voice_steps.py  what is told of the network; lookups, answers, pictures              [28]
+│   ├── test_voice_camera.py     when the camera goes on; sketches for the import; what follows from a picture         [28]
 │   └── test_voice_drawing.py, test_voice_drawing_session.py  drafts and equipment; questions, yes / no, undo          [28]
 ├── integration/                 need external resources; skipped when absent
 │   ├── test_postgres.py         marker `postgres`: everything in a disposable schema (GRIDWRIGHT_TEST_DATABASE_URL,
@@ -561,8 +562,11 @@ backend/tests/
 │   └── test_ui.py               marker `e2e`: real backend + built Angular app + Chrome via Playwright (toolbar,
 │                                map and chat; hand-drawn SLD review; device properties and equipment picker)        [22]
 └── evals/
-    └── test_agent_evals.py      golden prompts (prompt.md 1.1) checked by outcome; deterministic planner in CI,
-                                 LLM agents with GRIDWRIGHT_EVAL_LLM=1 and keys                                       [14]
+    ├── test_agent_evals.py      golden prompts (prompt.md 1.1) checked by outcome; deterministic planner in CI,
+    │                            LLM agents with GRIDWRIGHT_EVAL_LLM=1 and keys                                       [14]
+    ├── test_voice_agent_eval.py, voice_*_set.json  spoken commands against the voice models (live only); their
+    │                            reference calls in CI                                                                [28]
+    └── pictures.py              nameplates, notes and a traced plan, as a camera sees them                           [28]
 ```
 
 ---
@@ -643,6 +647,9 @@ frontend/
             │   ├── sld-equipment-properties.component.ts  inspector slot: equipment, nameplate, settings
             │   └── sld-document.ts           kind tables, refs, palette, save outcomes
             ├── properties/      property-form.component.ts: Nameplate (read-only) + Settings form           [24]
+            ├── camera/          the camera (lazy, @defer; docs/voice-agent.md §11)                               [28] [21]
+            │   ├── camera.component.ts   the panel while it is on: live picture, countdown, photo for the import or the chat
+            │   └── camera-capture.ts     the sharpest frame, the last seconds as one numbered picture
             ├── voice/           voice control (Gridwright Voice, ADR 0014, docs/voice-control.md)                    [28]
             │   ├── voice.service.ts      VoiceService (initial bundle): mode, engine from GET /voice/status, state the
             │   │                         composer binds to; loads the controller lazily
@@ -789,3 +796,4 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-12-13 | `backend/src/gridwright/domain/der.py` (DER attribute convention and checks); gridwright-study `core/economics.py`, `core/multifeeder.py`, `core/tcc.py`, `core/yearly.py`, `studies/{protection_coordination,arc_flash,motor_starting,yearly_energy,microgrid_island}/` |
 | 2026-12-27 | `gridwright-3d/`, `features/scene3d/`, `api/v1/scenes.py`, `services/gridwright_3d_client.py`, `tests/unit/test_scenes.py`, ADR 0019 ([29](29-3d-view.md)) |
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |
+| 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |

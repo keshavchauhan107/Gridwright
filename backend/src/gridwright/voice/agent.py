@@ -11,8 +11,9 @@ applies it as any other decision:
 * an answer, a question or a problem alone: ``kind="none"`` with ``say``.
 
 A reply that looks something up ("zoom to the biggest transformer") is followed by another one that has the facts, up to
-``max_steps`` of them. One that asks for a picture of the screen ends there: the browser carries out the decision and sends
-the picture, and :meth:`VoiceAgent.seen` goes on with it. An answer never has a figure that the model was not given.
+``max_steps`` of them. One that asks for a picture, of the screen or of what the user shows to the camera, ends there: the
+browser carries out the decision and sends the picture, and :meth:`VoiceAgent.seen` goes on with it. An answer never has a
+figure that the model was not given.
 
 Nothing is stored here. The edits of a reply are a draft in the :class:`Outcome`: the runtime applies it before the
 decision goes out, or reads it back first when it needs a "yes".
@@ -44,7 +45,7 @@ from gridwright.voice.drawing.state import DrawState, Pending, Waiting
 from gridwright.voice.drawing.wording import lacks_a_step
 from gridwright.voice.early import heard_otherwise, ran_together
 from gridwright.voice.facts import Fact, all_told, invented, named
-from gridwright.voice.models import DecisionKind, VoiceDecision
+from gridwright.voice.models import DecisionKind, LookAt, VoiceDecision
 from gridwright.voice.prompt import (
     HEARD_OTHERWISE,
     LACKS_A_STEP,
@@ -69,6 +70,7 @@ from gridwright.voice.tools import (
     TOOL_NAMES,
     TOOLS,
     VIEW_TOOLS,
+    with_camera,
 )
 
 log = get_logger(__name__)
@@ -79,7 +81,12 @@ LISTENED_S = 1.0  # how long an edit waits for what the model that listens under
 WAITS = "waits for the transcript"  # Outcome.reason: an edit, but only the audio or an unsure transcript was heard
 BLIND_S = 120.0  # no picture is asked for in this time after none could be read
 _ACTING = [*VIEW_TOOLS, *DRAW_TOOLS, *TALK_TOOLS]  # for the last reply: nothing more to look up
-_AFTER_LOOK = [*VIEW_TOOLS, *TALK_TOOLS]  # nothing is changed on what a picture shows
+_AFTER_LOOK = [*VIEW_TOOLS, *TALK_TOOLS]  # nothing is changed on what a picture of the screen shows
+_WITH_CAMERA = {  # whether pictures can be read -> the tools for a browser that has a camera
+    True: with_camera([*TOOLS, LOOK]),
+    False: with_camera(TOOLS),
+}
+_ACTING_WITH_CAMERA = with_camera(_ACTING)
 
 
 @dataclass
@@ -113,24 +120,27 @@ class Question:
 
 @dataclass(frozen=True)
 class Looking:
-    """A picture of the screen the model has asked for, and the conversation that goes on once it is there."""
+    """A picture the model has asked for, and the conversation that goes on once it is there."""
 
     heard: str
     question: str  # what the model wants to know of it
     messages: list[Message]  # up to the reply that asked for it
     results: list[Result]  # that reply; its last call is the one for the picture
     step: int
+    source: LookAt = "screen"
     id: str = field(default_factory=lambda: uuid4().hex)
 
 
 @dataclass(frozen=True)
 class Desk:
     """What an utterance draws on: what was drawn and asked so far, and how the feeder is changed. Without ``new_draft``
-    and ``undo`` nothing may be changed on what was heard so far, and an edit waits (:data:`WAITS`)."""
+    and ``undo`` nothing may be changed on what was heard so far: an edit waits (:data:`WAITS`), and so does what needs the
+    camera. ``on_sight``: what is drawn comes from a picture of the camera, and the draft reads all of it back."""
 
     state: DrawState
     new_draft: NewDraft | None = None
     undo: Undo | None = None
+    on_sight: bool = False
 
 
 @dataclass
@@ -186,14 +196,17 @@ class VoiceAgent:
         *,
         facts: FactsOf | None = None,
         looks: Callable[[], bool] = lambda: False,
+        substations: Callable[[], FeederIndex] = FeederIndex,
         timeout_s: float = 12.0,
         hedge_s: float = 3.0,
         max_steps: int = 3,
         look_timeout_s: float = 15.0,
     ) -> None:
-        """``facts``: what is known of a feeder. ``looks``: whether there is a model for pictures of the screen."""
+        """``facts``: what is known of a feeder. ``looks``: whether there is a model for pictures. ``substations``: their
+        names, for a drawing that is read in."""
         self.llm = llm
         self._feeders = feeders
+        self._substations = substations
         self._elements = elements
         self._facts = facts
         self._looks = looks
@@ -334,7 +347,8 @@ class VoiceAgent:
             selected=selected,
             looks=looks,
         )
-        return Question(messages, until, [*TOOLS, LOOK] if looks else TOOLS)
+        tools = _WITH_CAMERA[looks] if screen.camera else [*TOOLS, LOOK] if looks else TOOLS
+        return Question(messages, until, tools)
 
     async def decide(
         self, utterance: Utterance, memory: TurnMemory | None = None, desk: Desk | None = None
@@ -375,25 +389,31 @@ class VoiceAgent:
     async def seen(
         self, looking: Looking, image: str | None, screen: ScreenContext, desk: Desk | None = None
     ) -> Outcome:
-        """What the model makes of the picture it asked for (a data URL). Without one, or when no model can read it, it answers
-        from what it knows. ``desk`` has no way to change the network: a picture is no reason to."""
+        """What the model makes of the picture it asked for (a data URL).
+
+        Of the screen: without a picture, or when no model can read it, it answers from what it knows; ``desk`` has no way to
+        change the network, a picture is no reason to. Of the camera: what it reads there may be drawn, and ``desk`` then
+        reads all of it back; without a picture there is no answer."""
         started = time.perf_counter()
         *before, (call, _) = looking.results
+        shown = looking.source != "screen"
 
         def question(result: Fact, seconds: float, *picture: Message) -> Question:
             messages = [*looking.messages, *exchanged([*before, (call, result)], looking.step), *picture]
-            return Question(messages, time.perf_counter() + seconds, _AFTER_LOOK)
+            tools = _ACTING_WITH_CAMERA if shown else _AFTER_LOOK
+            return Question(messages, time.perf_counter() + seconds, tools)
 
         reply: LLMResponse | None = None
         reason = ""
         if image:
-            picture = seen(image, screen, looking.question)
+            picture = seen(image, screen, looking.question, source=looking.source, heard=looking.heard)
             try:
                 reply = await self._ask(question({"done": True}, self.look_timeout_s, picture), "voice_look")
             except (TimeoutError, DependencyUnavailableError) as exc:
-                self._no_answer(exc)
+                reason = self._no_answer(exc)
                 self._blind_until = time.monotonic() + BLIND_S
-        if reply is None:
+        if reply is None and not shown:
+            reason = ""
             try:
                 reply = await self._ask(question(NO_PICTURE, self.timeout_s), "voice_text")
             except (TimeoutError, DependencyUnavailableError) as exc:
@@ -419,12 +439,13 @@ class VoiceAgent:
         """Check the calls of a reply and carry them out: the view changes as actions, the edits on a draft. With the
         ``question`` they answer, the model goes on with what they look up."""
         box = ToolBox(
-            SlotEnv(screen, self._feeders()),
+            SlotEnv(screen, self._feeders(), self._substations()),
             self._elements,
             heard=heard,
             drawn=desk.state.refs() if desk else None,
             new_draft=desk.new_draft if desk else None,
             undo=desk.undo if desk else None,
+            on_sight=desk is not None and desk.on_sight,
             facts=self._facts,
             sees=question is not None and self._looks() and time.monotonic() >= self._blind_until,
         )
@@ -437,7 +458,8 @@ class VoiceAgent:
         while question is not None and plan.goes_on and step < self.max_steps:
             messages = [*messages, *exchanged(plan.results, step)]
             step += 1
-            tools = question.tools if step < self.max_steps else _ACTING
+            last = _ACTING_WITH_CAMERA if screen.camera else _ACTING
+            tools = question.tools if step < self.max_steps else last
             try:
                 reply = await self._ask(Question(messages, question.until, tools), "voice_text")
             except (TimeoutError, DependencyUnavailableError) as exc:
@@ -458,8 +480,12 @@ class VoiceAgent:
         outcome = settle(plan, heard or "")
         outcome.feeder, outcome.answered = box.screen.active_feeder, answered
         outcome.about = named(plan.answer, box.found) if plan.answer else ()
-        if plan.look and outcome.pending is None:
-            outcome.looking = Looking(heard or "", plan.look, messages, plan.results, step)
+        if plan.look:
+            looking = Looking(heard or "", plan.look, messages, plan.results, step, plan.look_at)
+            if plan.pending is not None:  # the camera has to go on first
+                plan.pending.looking = looking
+            elif outcome.pending is None:
+                outcome.looking = looking
         log.info(
             "voice agent",
             tools=plan.tools,
@@ -468,7 +494,7 @@ class VoiceAgent:
             actions=len(plan.actions),
             problems=len(plan.problems),
             asks=plan.asks if plan.question else None,
-            looks=outcome.looking is not None,
+            looks=outcome.looking.source if outcome.looking else None,
             reason=outcome.reason or None,
             audio=heard is None,
             prompt_version=PROMPT_VERSION,
@@ -545,7 +571,7 @@ def settle(plan: Plan, heard: str) -> Outcome:
             question=question, asks="confirm", look=None,
         )  # fmt: skip
         then = replace(plan, actions=plan.actions[actions:], says=plan.says[says:])
-        pending = Pending(question, draft, to_decision(then, heard), plan.waiting)
+        pending = Pending(question, draft, to_decision(then, heard), plan.pending or plan.waiting)
         return Outcome(to_decision(now, heard), pending=pending, stuck=stuck)
     decision = to_decision(plan, heard)
     if decision is None:

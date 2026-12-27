@@ -31,8 +31,8 @@
     {"said": "delete the longest line", "expect": [{"calls": [["remove", {"target": {"ref": "section:S9"}}]]}]},
     {"said": "swap the biggest transformer for a 250 kVA one", "expect": [{"calls": [["change", {"target": {"ref": "transformer:TR-7"}, "property": "rating", "value": "250 kVA"}]]}]},
     {"said": "put a 25 kVA load at the end of the longest line", "expect": [{"calls": [["add", {"kind": "load", "rating": "25 kVA", "at": {"ref": "section:S9"}}]]}]},
-    {"said": "what can you see around the feeder", "expect": [{"look": true}]},
-    {"said": "does the drawing look tidy", "screen": {"view": "schematic"}, "expect": [{"look": true}]},
+    {"said": "what can you see around the feeder", "expect": [{"look": "screen"}]},
+    {"said": "does the drawing look tidy", "screen": {"view": "schematic"}, "expect": [{"look": "screen"}]},
     {"said": "will the school road transformer be overloaded next year", "expect": [{"kind": "chat"}]}
   ]
 }

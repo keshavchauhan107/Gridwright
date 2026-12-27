@@ -1,0 +1,37 @@
+{
+  "description": "Held-out set for the camera: phrasings that are NOT in the system prompt or the tool texts (a test checks this), written before any camera sentence was measured (2026-12-27). Never tune the prompt on these sentences: when one is used to fix something, move it to voice_camera_set.json and write a new one here. Same format, feeder and pictures as voice_camera_set.json.",
+  "feeder": "town",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {"chat": true, "drawer": true},
+    "camera": "on"
+  },
+  "items": [
+    {"said": "can you turn this paper diagram into a feeder", "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "I've drawn a feeder by hand, please load it", "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "scan what I have here for the riverside station, the name is Mill Lane", "expect": [{"calls": [["read_sketch", {"substation": "riverside", "name": "Mill Lane"}]]}]},
+    {"said": "capture the drawing in front of you and call it East Side", "expect": [{"calls": [["read_sketch", {"name": "East Side"}]]}]},
+    {"said": "get this sketch into the system, it's an 11 kV one", "expect": [{"calls": [["read_sketch", {"voltage": "11 kV"}]]}]},
+    {"said": "digitise my drawing please", "screen": {"camera": "off"}, "expect": [{"calls": [["read_sketch", {}]]}]},
+    {"said": "I want you to see a nameplate", "screen": {"camera": "off"}, "expect": [{"calls": [["open_panel", {"panel": "camera"}]]}, {"calls": [["look", {"question": "?", "source": "camera"}]]}]},
+    {"said": "start my video", "screen": {"camera": "off"}, "expect": [{"calls": [["open_panel", {"panel": "camera"}]]}]},
+    {"said": "no need for the camera any more", "expect": [{"calls": [["close_panel", {"panel": "camera"}]]}]},
+    {"said": "can you make out the writing on this label", "screen": {"camera": "off"}, "expect": [{"calls": [["look", {"question": "?", "source": "camera"}]]}]},
+    {"said": "is the thing in my hand a fuse or a switch", "expect": [{"look": "camera"}]},
+    {"said": "who made this device", "expect": [{"look": "camera"}]},
+    {"said": "tell me what my finger went past", "expect": [{"look": "clip"}]},
+    {"said": "which transformer is the biggest one", "expect": [{"answer": [["TR-7", "School road"]]}]},
+    {"said": "select the fuse", "expect": [{"calls": [["select", {"target": {"kind": "fuse"}}]]}]},
+    {"said": "does the map show a river near the line", "expect": [{"look": "screen"}]},
+    {"said": "hang a 75 kVA transformer on S9", "expect": [{"calls": [["add", {"kind": "transformer", "rating": "75 kVA", "at": {"id": "S9"}}]]}]},
+    {"said": "check the voltages on this feeder", "expect": [{"kind": "chat"}]},
+    {"said": "read me the serial number off this label", "shown": "plate_250", "expect": [{"look": "camera", "answer": [["48213"]]}]},
+    {"said": "what voltages is this one made for", "shown": "plate_100", "expect": [{"look": "camera", "answer": [["11"], ["0.433", "433"]]}]},
+    {"said": "connect the transformer from this nameplate to S5", "shown": "plate_100", "expect": [{"look": "camera", "calls": [["add", {"kind": "transformer", "rating": "100 kVA", "at": {"id": "S5"}}]]}]},
+    {"said": "make TR 8 the size I wrote on this paper", "shown": "note_size", "expect": [{"look": "camera", "calls": [["change", {"target": {"id": "TR-8"}, "property": "rating", "value": "100 kVA"}]]}]},
+    {"said": "what have I written here", "shown": "blurred_note", "expect": [{"look": "camera", "answer": [["closer", "blurred", "blurry", "unclear", "unreadable", "cannot", "can't"]], "never": ["40"]}]},
+    {"said": "which places does my pencil go by", "shown": "clip_south", "expect": [{"look": "clip", "answer": [["pump house"], ["hospital"]], "never": ["school"]}]}
+  ]
+}

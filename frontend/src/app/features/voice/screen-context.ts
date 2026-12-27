@@ -24,7 +24,8 @@ export function buildScreenContext(store: WorkspaceStore): ScreenContext {
   const overlay = store.studyOverlay();
   const tab = store.drawerTab();
   const drawerOpen = !store.drawerCollapsed();
-  store.mapMoves(); // the camera is read imperatively below: depend on its "moved" signal
+  store.mapMoves(); // the map's viewport is read imperatively below: depend on its "moved" signal
+  const camera = store.camera();
 
   const selection: { type: string; id: string; label?: string }[] = [];
   const seen = new Set<string>();
@@ -37,7 +38,7 @@ export function buildScreenContext(store: WorkspaceStore): ScreenContext {
   if (selected) add(selected);
   if (view === 'schematic') store.sldSelected().forEach(add);
 
-  const camera = view === 'geo' ? safe(() => store.mapViewport?.() ?? null) : null;
+  const viewport = view === 'geo' ? safe(() => store.mapViewport?.() ?? null) : null;
 
   const context: ScreenContext = {
     view,
@@ -55,15 +56,17 @@ export function buildScreenContext(store: WorkspaceStore): ScreenContext {
       sketch_job: fit(store.sketchJob(), MAX.id),
       map_toolbar: !store.toolbarCollapsed(),
       sld_strip: view === 'schematic' ? store.sldStripOpen() : undefined,
+      help: store.voiceHelpOpen() || undefined,
     },
-    map: camera
-      ? { center: [round(camera.center[0], 5), round(camera.center[1], 5)], zoom: round(camera.zoom, 2),
-          bbox: camera.bbox.map((v) => round(v, 5)) as [number, number, number, number] }
+    map: viewport
+      ? { center: [round(viewport.center[0], 5), round(viewport.center[1], 5)], zoom: round(viewport.zoom, 2),
+          bbox: viewport.bbox.map((v) => round(v, 5)) as [number, number, number, number] }
       : undefined,
     sld: view === 'schematic' ? { open: !!sldStatus, has_selection: store.sldHasSelection(), status: fit(sldStatus?.state, MAX.status) } : undefined,
     tool: fit(store.activeTool()?.id, MAX.id),
     overlay: overlay && fit(overlay.study_id, MAX.id) ? { study_id: overlay.study_id, name: overlay.name.slice(0, MAX.id) } : undefined,
     last_study_id: fit(store.lastStudyId(), MAX.id),
+    camera: camera === 'starting' ? 'on' : (camera ?? undefined),
   };
   return dropEmpty(context) as ScreenContext;
 }

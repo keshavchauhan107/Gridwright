@@ -4,6 +4,7 @@ checks the calls and carries them out.
 * view tools: what the user sees;
 * drawing tools: equipment on the feeder on screen, drawn step by step (section 8);
 * lookups: ``find`` tells what the app knows, ``look`` gives a picture of the screen; the model then goes on (section 4);
+* the camera's, for a browser that has one (section 9): ``read_sketch``, and ``look`` at what the user shows;
 * talk tools: ``plan_network`` hands planning work to the chat turn (studies, checks, designs, questions about the
   network); answer, ask, nothing.
 """
@@ -51,8 +52,28 @@ TARGET = _target(
     "The element, described with what the user said: an id if one was said, else kind, rating or label. "
     "The app finds it. which='selected' is only for 'it', 'its', 'this one', 'that one'."
 )
-PANEL_ENUM = list(PANELS)
 OVERLAYS = ("voltage", "loading", "losses", "hosting capacity", "fault current", "unbalance", "harmonics")
+
+
+def _panel_tools(*, camera: bool = False) -> list[dict[str, Any]]:
+    names = [p for p in PANELS if camera or p != "camera"]
+    return [
+        _fn(
+            "open_panel",
+            "Open or show a panel: chat (the assistant, the chatbot), drawer (the side panel), hierarchy, layers, search, "
+            "findings (the list of problems found), properties, map_toolbar (the tools: the toolbar at the bottom), help "
+            f"(the list of what can be said){', camera' if camera else ''}.",
+            {"panel": {"type": "string", "enum": names}},
+            ["panel"],
+        ),
+        _fn(
+            "close_panel",
+            "Close or hide a panel, by the same names; 'all' for everything.",
+            {"panel": {"type": "string", "enum": [*names, "all"]}},
+            ["panel"],
+        ),
+    ]
+
 
 VIEW_TOOLS: list[dict[str, Any]] = [
     _fn(
@@ -101,19 +122,7 @@ VIEW_TOOLS: list[dict[str, Any]] = [
         {"target": TARGET},
         ["target"],
     ),
-    _fn(
-        "open_panel",
-        "Open or show a panel: chat (the assistant, the chatbot), drawer (the side panel), hierarchy, layers, search, "
-        "findings (the list of problems found), properties, map_toolbar (the tools: the toolbar at the bottom).",
-        {"panel": {"type": "string", "enum": PANEL_ENUM}},
-        ["panel"],
-    ),
-    _fn(
-        "close_panel",
-        "Close or hide a panel, by the same names; 'all' for everything.",
-        {"panel": {"type": "string", "enum": [*PANEL_ENUM, "all"]}},
-        ["panel"],
-    ),
+    *_panel_tools(),
     _fn(
         "show_overlay",
         "Colour the map by results a study has already computed. To compute something, use plan_network.",
@@ -207,6 +216,31 @@ LOOK = _fn(
     {"question": {"type": "string", "description": "what to look for"}},
     ["question"],
 )
+LOOK_AROUND = _fn(  # with a camera
+    "look",
+    "Get a picture: of the screen (the map or the diagram as the user sees it), or of what the user shows to the camera. Only "
+    "for what a picture alone can tell.",
+    {
+        "question": {"type": "string", "description": "what to look for"},
+        "source": {
+            "type": "string",
+            "enum": ["screen", "camera", "clip"],
+            "description": "camera: what the user holds up or points it at now. clip: the camera's last seconds, for a "
+            "movement: what they trace or point along. screen, if left out",
+        },
+    },
+    ["question"],
+)
+READ_SKETCH = _fn(
+    "read_sketch",
+    "Bring the drawing the user shows to the camera into the app: a sketch or a printed single-line diagram on paper becomes a "
+    "new feeder, which the user checks first. Not for a nameplate, a device or a question about a page: that is look.",
+    {
+        "name": {"type": "string", "description": "the new feeder's name, if said"},
+        "substation": {"type": "string", "description": "the substation it belongs to, if said"},
+        "voltage": {"type": "string", "description": "its voltage, if said: 11 kV"},
+    },
+)
 
 TALK_TOOLS: list[dict[str, Any]] = [
     _fn(
@@ -237,10 +271,22 @@ TALK_TOOLS: list[dict[str, Any]] = [
 TOOLS: list[dict[str, Any]] = [*VIEW_TOOLS, *DRAW_TOOLS, FIND, *TALK_TOOLS]
 
 
+def _name(tool: dict[str, Any]) -> str:
+    return str(tool["function"]["name"])
+
+
 def _names(tools: Sequence[dict[str, Any]]) -> frozenset[str]:
-    return frozenset(str(t["function"]["name"]) for t in tools)
+    return frozenset(_name(t) for t in tools)
 
 
-TOOL_NAMES = _names([*TOOLS, LOOK])
+_WITH_CAMERA = {_name(t): t for t in (*_panel_tools(camera=True), LOOK_AROUND)}
+
+
+def with_camera(tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``tools`` for a browser that has a camera."""
+    return [*(_WITH_CAMERA.get(_name(t), t) for t in tools), READ_SKETCH]
+
+
+TOOL_NAMES = _names([*TOOLS, LOOK, READ_SKETCH])
 DRAW_TOOL_NAMES = _names(DRAW_TOOLS)
 LOOKUPS = _names([FIND, LOOK])  # the model goes on once it has their result

@@ -31,8 +31,8 @@ A team of AI agents then:
 3. **studies** it with OpenDSS (load flow, what-if scenarios, hosting capacity) when the Study connector is on;
 4. **explains** what it did, with tables, charts and cards you can click.
 
-Planners can also draw and edit networks by hand, import hand-drawn single-line diagrams from a photo, look at the
-network in 3D, and control the app by voice.
+Planners can also draw and edit networks by hand, import hand-drawn single-line diagrams from a photo or by holding them
+up to the camera, look at the network in 3D, and control the app by voice.
 
 ## Features
 
@@ -44,8 +44,8 @@ network in 3D, and control the app by voice.
 | ✅ **Design rule book** | 51 rules with sources. Every edit is checked and every check is recorded. |
 | ⚡ **Power-system studies** | Load flow, what-if scenarios, losses, contingency and more, through OpenDSS. |
 | 🏙️ **3D view** | Poles, conductors, transformers and substations as they stand in the street, and a check of how far the conductors are from the ground, streets and buildings. |
-| 📷 **Photo → network** | Turn a photo or scan of a hand-drawn diagram into an editable feeder. |
-| 🎙️ **Voice control** | "Zoom to feeder 12", "add a 100 kVA transformer, then two lines", "which is the longest line?", or dictate into the chat. A step drawn by voice is applied at once; changes to existing equipment are read back first, and "undo" takes any step back. If a voice model is configured, the recording of each request is sent to it (`GRIDWRIGHT_VOICE_AGENT_SEND_AUDIO=false`: only the text), and a picture of the map or the diagram when a question needs one (`GRIDWRIGHT_VOICE_AGENT_LOOK=false`: never). |
+| 📷 **Photo → network** | Turn a photo or scan of a hand-drawn diagram into an editable feeder, or hold the sheet up to the camera and say "read this sketch". |
+| 🎙️ **Voice control** | "Zoom to feeder 12", "add a 100 kVA transformer, then two lines", "which is the longest line?", or dictate into the chat. A step drawn by voice is applied at once; changes to existing equipment are read back first, and "undo" takes any step back. If a voice model is configured, the recording of each request is sent to it (`GRIDWRIGHT_VOICE_AGENT_SEND_AUDIO=false`: only the text), and a picture of the map or the diagram when a question needs one (`GRIDWRIGHT_VOICE_AGENT_LOOK=false`: never). With the camera on, ask about what you show ("what does this plate say?"); it only goes on when you ask for it, and a picture is only sent when you ask something (`GRIDWRIGHT_VOICE_AGENT_CAMERA=false`: no camera). |
 | 🔌 **Standards and open data** | IEC CIM (61970/61968) import and export, CYME import, whole substations from Brazil's open grid database (BDGD), and an open `.nahb` file format. |
 | 🤖 **Works with any AI** | OpenRouter, Google Gemini, Hugging Face or a self-hosted model. With no key, a built-in rule-based planner still works. |
 | 🧩 **MCP server** | Use Gridwright's tools from Claude Desktop or any other MCP client. |

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
 import { ChatService } from './core/chat.service';
 import { UiAction } from './core/models';
@@ -6,22 +6,27 @@ import { Tooltips } from './core/tooltips';
 import { WorkspaceStore } from './core/workspace.store';
 import { ChatPanelComponent } from './features/chat/chat-panel.component';
 import { IconComponent } from './features/chat/ui/icon.component';
+import { CameraComponent } from './features/camera/camera.component';
 import { MapViewComponent } from './features/map/map-view.component';
 import { SideDrawerComponent } from './features/shell/side-drawer.component';
 import { SketchReviewComponent } from './features/sketch/sketch-review.component';
 import { SketchUploadComponent } from './features/sketch/sketch-upload.component';
 import { buildScreenContext } from './features/voice/screen-context';
 
+/** The review of a drawing shows it twice, beside a list of what is to be checked. */
+const REVIEW_PX = 890;
+
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MapViewComponent, SideDrawerComponent, ChatPanelComponent, SketchReviewComponent, SketchUploadComponent, IconComponent],
+  imports: [MapViewComponent, SideDrawerComponent, ChatPanelComponent, SketchReviewComponent, SketchUploadComponent, IconComponent,
+    CameraComponent],
   template: `
     <div class="shell" [class.full]="store.chatCollapsed()" [class.hier-off]="store.drawerCollapsed()"
       [style.--drawer-w]="store.drawerWidth() + 'px'">
       <!-- Left drawer (Network hierarchy | Properties): collapses to an edge tab like the assistant on the right -->
       <app-side-drawer [class.hidden]="store.drawerCollapsed()" [attr.aria-hidden]="store.drawerCollapsed()" />
-      <div class="map-col">
+      <div #mapCol class="map-col" [class.covered]="!!store.sketchJob() || store.sketchUploadOpen()">
         <!-- chips at the top of the left edge, below the search: each opens the drawer on its tab; in the Schematic
              view with several SLD feeders, "SLDs" opens the strip of open diagrams -->
         <div class="edge-chips" [class.below-search]="store.searchOpen()">
@@ -56,6 +61,9 @@ import { buildScreenContext } from './features/voice/screen-context';
         <app-map-view />
         @if (store.sketchJob()) { <app-sketch-review /> }
         @if (store.sketchUploadOpen()) { <app-sketch-upload /> }
+        @if (store.camera() === 'starting' || store.camera() === 'on') {
+          @defer (on immediate) { <app-camera /> }
+        }
         @if (store.chatCollapsed()) {
           <button type="button" class="chat-tab edge-tab right" [class.busy]="chat.streaming()" [class.unread]="unread()" data-testid="chat-tab"
             [title]="chat.streaming() ? 'Show the assistant — working on your request (' + (chat.status() || 'Thinking') + ')' : unread() ? 'Show the assistant — the answer is ready' : 'Show the assistant'"
@@ -88,6 +96,7 @@ import { buildScreenContext } from './features/voice/screen-context';
     .shell > * { min-height: 0; }
     .map-col { position: relative; min-width: 0; }
     .map-col > app-map-view { position: absolute; inset: 0; }
+    .map-col.covered > app-map-view { isolation: isolate; } /* else its search and view switch lie on top of what covers it */
     app-chat-panel.hidden { visibility: hidden; overflow: hidden; }
     /* Edge tabs of the collapsed side panels: vertically centred, below the map's tool column (which ends near
        y = 320) and between the SLD editor's top bar and bottom bars, so nothing overlaps them. */
@@ -135,6 +144,7 @@ export class App implements OnInit {
   /** Left-edge chips beyond Network: Library while placing, Properties while something is selected. */
   protected readonly placing = this.store.placingNow;
   protected readonly selecting = this.store.selectingNow;
+  private readonly mapCol = viewChild.required<ElementRef<HTMLElement>>('mapCol');
 
   constructor() {
     let wasStreaming = false;
@@ -154,6 +164,20 @@ export class App implements OnInit {
       const selected = this.store.selected();
       if (!selected || selected === this.store.selectedQuietly) return;
       if (untracked(() => this.store.view()) === 'geo') untracked(() => this.store.openDrawer('properties'));
+    });
+    // where there is little room, the left panel makes way for a review; not stored, because the user did not choose it
+    let folded = false;
+    effect(() => {
+      const reviewing = !!this.store.sketchJob();
+      untracked(() => {
+        if (reviewing && !this.store.drawerCollapsed() && this.mapCol().nativeElement.clientWidth < REVIEW_PX) {
+          folded = true;
+          this.store.drawerCollapsed.set(true);
+        } else if (!reviewing && folded) {
+          folded = false;
+          this.store.drawerCollapsed.set(false);
+        }
+      });
     });
   }
 

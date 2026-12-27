@@ -27,10 +27,26 @@ export interface MapViewport {
   bbox: [number, number, number, number];
 }
 
+/** What was said about a drawing that the camera is to photograph for the import. */
+export type Drawing = Pick<UiAction, 'name' | 'substation' | 'voltage_kv'>;
+
+/** The camera while it is on, for the voice agent and the import (features/camera, docs/voice-agent.md §11). */
+export interface Lens {
+  /** What it shows now or, with `until`, showed in the seconds before that, as a JPEG data URL; null: no picture. */
+  picture(until?: number): Promise<string | null>;
+  /** This picture goes to the AI model now: the panel shows it, with the time. */
+  sent(image: string): void;
+  /** Photograph the drawing in front of it and import it; the review opens. */
+  read(drawing: Drawing): Promise<void>;
+}
+
+/** How long a camera may take to start; the browser may have to ask for permission first. */
+export const CAMERA_WAIT_MS = 20_000;
+
 /** UI actions that only change what is shown, or refresh what they changed themselves (`network_changed`). */
 const VIEW_ONLY_ACTIONS = new Set<UiAction['type']>([
   'set_view', 'zoom', 'open_panel', 'close_panel', 'clear_selection', 'clear_route',
-  'select_elements', 'zoom_to_element', 'open_properties', 'network_changed',
+  'select_elements', 'zoom_to_element', 'open_properties', 'network_changed', 'read_sketch',
 ]);
 
 /**
@@ -122,6 +138,15 @@ export class WorkspaceStore {
    * Set by the map and the diagram while they are there.
    */
   readonly pictures: Partial<Record<View, (px: number) => Promise<HTMLCanvasElement | null>>> = {};
+  /**
+   * The camera the user shows things with; its panel is there while it is on. Null: this computer has none, or the server
+   * does not allow it (VoiceService). `starting`: no picture yet, the browser may be asking for permission.
+   */
+  readonly camera = signal<'off' | 'starting' | 'on' | null>(null);
+  /** Set by the camera panel while the camera is on. */
+  lens: Lens | null = null;
+  /** The "What can I say?" list, above the composer. */
+  readonly voiceHelpOpen = signal(false);
   /** Gridwright Study overlay drawn over the active feeder, and the overlays its study offers. */
   readonly studyOverlay = signal<StudyOverlay | null>(null);
   readonly studyOverlayNames = signal<string[]>([]);
@@ -627,6 +652,9 @@ export class WorkspaceStore {
         case 'open_properties':
           if (action.id) this.openProperties(action.id);
           break;
+        case 'read_sketch':
+          void this.readSketch({ name: action.name, substation: action.substation, voltage_kv: action.voltage_kv });
+          break;
         case 'clear_route':
           this.route.set(null);
           break;
@@ -684,6 +712,22 @@ export class WorkspaceStore {
     }
   }
 
+  /** The camera once it shows something; null when it is off, or did not start. */
+  async cameraOn(): Promise<Lens | null> {
+    for (let left = CAMERA_WAIT_MS; this.camera() === 'starting' && left > 0; left -= 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return this.camera() === 'on' ? this.lens : null;
+  }
+
+  private async readSketch(drawing: Drawing): Promise<void> {
+    if (this.camera() === 'on' || this.camera() === 'starting') {
+      await (await this.cameraOn())?.read(drawing); // a camera that does not start says so itself
+    } else {
+      this.notify('The camera is off. Turn it on, then say "read this sketch"', 'info');
+    }
+  }
+
   private fitView(): void {
     const code = this.activeFeeder();
     if (this.view() === 'schematic') {
@@ -735,6 +779,14 @@ export class WorkspaceStore {
       case 'map_toolbar':
         if (this.toolbarCollapsed()) this.toggleToolbar();
         break;
+      case 'help':
+        if (this.chatCollapsed()) this.toggleChat();
+        this.voiceHelpOpen.set(true);
+        break;
+      case 'camera':
+        if (this.camera() === 'off') this.camera.set('starting');
+        else if (!this.camera()) this.notify('There is no camera to use here', 'info');
+        break;
     }
   }
 
@@ -764,8 +816,14 @@ export class WorkspaceStore {
       case 'map_toolbar':
         if (!this.toolbarCollapsed()) this.toggleToolbar();
         break;
+      case 'help':
+        this.voiceHelpOpen.set(false);
+        break;
+      case 'camera':
+        if (this.camera()) this.camera.set('off');
+        break;
       case 'all':
-        for (const p of ['drawer', 'search', 'findings', 'map_toolbar'] as const) this.closePanel(p);
+        for (const p of ['drawer', 'search', 'findings', 'map_toolbar', 'help', 'camera'] as const) this.closePanel(p);
         this.sldStripOpen.set(false);
         break;
     }

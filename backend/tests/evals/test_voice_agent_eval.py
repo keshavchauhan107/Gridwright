@@ -5,13 +5,15 @@ Live only: ``GRIDWRIGHT_EVAL_VOICE_LIVE=1`` runs every item of a set with the re
 ``GRIDWRIGHT_EVAL_VOICE_SET``:
 
 * ``control`` (default): the tuning set for the app's views and panels. The prompt is tuned on it and shows some of its sentences, so its score is a
-  regression check, not an accuracy. Asserted (also for ``draw`` and ``ask``): exact >= 95 %.
+  regression check, not an accuracy. Asserted (also for ``draw``, ``ask`` and ``camera``): exact >= 95 %.
 * ``holdout``: phrasings the prompt never shows (a test checks it). Measured and reported, never tuned on.
 * ``draw`` and ``draw_holdout``: the same two kinds of set for drawing by voice. Each sentence is said in a small
   workspace of its own (tests/fixtures/drawing.py), and what it did to the feeder, the diagram and the screen, or what
   the app asks, is compared with what the item's reference calls do in an identical one (``Drawing``).
 * ``ask`` and ``ask_holdout``: questions, and requests that depend on what is there, on a larger feeder. An answer has to name
   what the item lists; where only a picture can tell, the model has to ask for one.
+* ``camera`` and ``camera_holdout``: the same feeder, in a browser that has a camera. What it shows is a drawn picture
+  (pictures.py); the decision that follows from it is compared.
 
 ``GRIDWRIGHT_EVAL_VOICE_ONLY=<pattern>`` runs only the sentences that match it.
 
@@ -55,12 +57,14 @@ from gridwright.voice.drawing.draft import Draft
 from gridwright.voice.drawing.wording import as_said
 from gridwright.voice.early import beyond, view_only
 from gridwright.voice.models import VoiceDecision
-from gridwright.voice.prompt import LOOK_PROMPT, SYSTEM_PROMPT
+from gridwright.voice.prompt import CAMERA_LOOK_PROMPT, CAMERA_PROMPT, LOOK_PROMPT, SYSTEM_PROMPT
 from gridwright.voice.runtime import Session, VoiceRuntime
-from gridwright.voice.slots import letters, names_in
-from gridwright.voice.tools import LOOK, TOOLS
+from gridwright.voice.slots import FeederIndex, letters, names_in
+from gridwright.voice.tools import LOOK, TOOLS, with_camera
+from tests.evals.pictures import picture
 from tests.fixtures import drawing as fx
 from tests.unit.test_voice_agent import calls, runtime_for
+from tests.unit.test_voice_camera import STATIONS
 from tests.unit.test_voice_drawing_session import CODE, OTHER, Talk, drawn_on
 
 SET_NAME = os.environ.get("GRIDWRIGHT_EVAL_VOICE_SET", "control")
@@ -94,7 +98,8 @@ class Recording:
 
     async def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
         on_audio = any(p["type"] == "input_audio" for p in messages[1]["content"])
-        old = next((a for a in self.answered if a[0] == ("voice" if on_audio else "voice_text")), None)
+        role = kwargs["role"] if kwargs.get("role") == "voice_look" else "voice" if on_audio else "voice_text"
+        old = next((a for a in self.answered if a[0] == role), None)
         if old is not None:
             self.answered.remove(old)
             reply = LLMResponse("", [ToolCall(name, name, args) for name, args in old[1]])
@@ -154,9 +159,8 @@ class Case:
     rt: VoiceRuntime
     screen: dict[str, Any]
     session: Session
-    judge: Callable[
-        [VoiceDecision | None, VoiceDecision | None], Awaitable[bool]
-    ]  # the decision, what went before
+    # the decision, what went before, and what a picture was taken of
+    judge: Callable[[VoiceDecision | None, VoiceDecision | None, str | None], Awaitable[bool]]
 
 
 class Drawing:
@@ -173,6 +177,7 @@ class Drawing:
         talk = Talk(
             services, mode="llm_first"
         )  # the calls below are carried out, whatever the catalogue knows
+        talk.llm.sees, talk.rt.substations = True, FeederIndex.build(STATIONS)
         for name, args in item.get("before", []):
             await talk.say("before this", (name, args))
         screen = {**self.base, **item.get("screen", {})}
@@ -185,11 +190,16 @@ class Drawing:
         services = talk.services
         assert services.sld is not None
         asked = decision.question or (None if decision.actions else decision.say)
+        pending = talk.session.drawing.pending
+        lit = (
+            pending if pending and pending.decision and pending.draft is None else None
+        )  # it needs the camera
         return {
             "kind": decision.kind,
             "actions": decision.actions,
             "ask": decision.ask,
             "asked": (asked or "") if decision.kind != "chat" else "",
+            "after_yes": lit and lit.decision and [lit.decision.actions, lit.looking and lit.looking.source],
             "feeders": [(await services.networks.get(f)).model_dump(mode="json") for f in (CODE, OTHER)],
             "bars": bar_directions((await services.sld.get(CODE)).diagram),
         }
@@ -200,7 +210,12 @@ class Drawing:
         if expected.get("kind") == "chat":
             wanted.append(("plan_network", {"request": item["said"]}))
         talk.llm.steps = [calls(*wanted)]
-        effect = await self._effect(talk, await talk.rt.decide(item["said"], screen, session=talk.session))
+        if "shown" in item:
+            talk.llm.steps.insert(0, calls(("look", {"question": "?", "source": expected["look"]})))
+        decision = await talk.rt.decide(item["said"], screen, session=talk.session)
+        if "shown" in item:
+            decision = await show(talk.rt, decision, item, screen)
+        effect = await self._effect(talk, decision)
         await talk.rt.aclose()
         return effect
 
@@ -212,15 +227,19 @@ class Drawing:
         talk, screen = await self._workspace(item)
         talk.services.extras["llm"], talk.services.settings.voice_agent = llm, mode  # type: ignore[assignment]
 
-        async def judge(decision: VoiceDecision | None, applied: VoiceDecision | None = None) -> bool:
+        async def judge(
+            decision: VoiceDecision | None, applied: VoiceDecision | None, looked: str | None
+        ) -> bool:
             if decision is None:
                 return False
             got = await self._effect(talk, decision)
 
             def same(expected: dict[str, Any], one: dict[str, Any] | None) -> bool:
-                if "look" in expected and decision.look is None:
+                if expected.get("look") != looked:  # nor is one taken that nobody needs
                     return False
                 if "answer" in expected and not (decision.is_answer and says(decision, expected["answer"])):
+                    return False
+                if any(says(decision, [[name]]) for name in expected.get("never", [])):
                     return False
                 if one is None:  # nothing else may have happened
                     return decision.kind == "none" and not decision.actions and decision.ask is None
@@ -243,6 +262,14 @@ def _comparable(effect: dict[str, Any]) -> dict[str, Any]:
     return {**effect, "kind": kind, "asked": sorted(re.findall(r"[\w.]+", asked))}
 
 
+async def show(
+    rt: VoiceRuntime, decision: VoiceDecision, item: dict[str, Any], screen: dict[str, Any]
+) -> VoiceDecision:
+    """The browser sends the picture that was asked for."""
+    assert decision.look, item["said"]
+    return await rt.look(decision.look, picture(item["shown"]), screen, session_id="tab-1")
+
+
 def says(decision: VoiceDecision, groups: list[list[str]]) -> bool:
     """Whether the answer names one of each group."""
     said = names_in(decision.say or "")
@@ -253,7 +280,7 @@ def plain(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", text.lower())
 
 
-@pytest.mark.parametrize("name", ["draw", "draw_holdout", "ask", "ask_holdout"])
+@pytest.mark.parametrize("name", ["draw", "draw_holdout", "ask", "ask_holdout", "camera", "camera_holdout"])
 async def test_the_reference_calls_of_the_sets_do_something(
     name: str, test_settings: Settings, cyme_result: CymeImportResult, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,10 +316,11 @@ async def test_the_reference_calls_of_the_sets_do_something(
     assert idling == []
 
 
-@pytest.mark.parametrize("name", ["holdout", "draw_holdout", "ask_holdout"])
+@pytest.mark.parametrize("name", ["holdout", "draw_holdout", "ask_holdout", "camera_holdout"])
 def test_the_held_out_sets_are_not_in_the_prompts(name: str) -> None:
     held_out = [i["said"] for i in load(name)["items"]]
-    shown = plain(SYSTEM_PROMPT + LOOK_PROMPT + json.dumps([*TOOLS, LOOK]))
+    prompts = SYSTEM_PROMPT + LOOK_PROMPT + CAMERA_PROMPT + CAMERA_LOOK_PROMPT
+    shown = plain(prompts + json.dumps([*TOOLS, LOOK, *with_camera([LOOK])]))
     assert [said for said in held_out if plain(said) in shown] == []
 
     def runs(text: str, n: int = 5) -> set[tuple[str, ...]]:
@@ -315,8 +343,10 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     async def looking(item: dict[str, Any]) -> Case:
         screen = {**data["screen"], **item.get("screen", {})}
 
-        async def judge(decision: VoiceDecision | None, applied: VoiceDecision | None = None) -> bool:
-            return matches(decision, item, applied, screen)
+        async def judge(
+            decision: VoiceDecision | None, applied: VoiceDecision | None, looked: str | None
+        ) -> bool:
+            return matches(decision, item, applied, screen) and looked is None
 
         return Case(shared, screen, shared.session(), judge)
 
@@ -335,7 +365,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
         early_ms = None
         if wav is not None and (txt := wav.with_suffix(".txt")).is_file():
             heard = txt.read_text(encoding="utf-8").strip()
-        roles = ("voice", "voice_text") if heard == old.get("heard") else ("voice",)
+        roles = ("voice", "voice_text", "voice_look") if heard == old.get("heard") else ("voice",)
         recording.answered = [answer for answer in old.get("calls", []) if answer[0] in roles]
         if wav is not None:
             replayed = bool(recording.answered) and recording.answered[0][0] == "voice"
@@ -349,8 +379,13 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
         started = time.perf_counter()
         decision = await rt.decide(heard, screen, early=task, session=case.session, applied=applied)
         read_ms = round((time.perf_counter() - started) * 1000)
-        early_ok = await case.judge(applied, None) if applied is not None else None
-        ok = await case.judge(decision, applied)
+        looked, seen_ms = decision.look_at if decision.look else None, None
+        if looked and "shown" in item:
+            started = time.perf_counter()
+            decision = await show(rt, decision, item, screen)
+            seen_ms = round((time.perf_counter() - started) * 1000)
+        early_ok = await case.judge(applied, None, None) if applied is not None else None
+        ok = await case.judge(decision, applied, looked)
         corrected = ok and early_ok is False  # something else was on screen for a moment
         rows.append(
             {
@@ -366,8 +401,10 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
                 "kind": decision.kind,
                 "done": done(decision),
                 "early_done": done(first),
+                "looked": looked,
                 "early_ms": early_ms,
                 "read_ms": read_ms,
+                "seen_ms": seen_ms,
                 "sent": recording.requests - sent,
                 "calls": recording.calls,
             }
@@ -380,6 +417,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     read = sorted(
         r["read_ms"] for r in rows if r["sent"] and any(role == "voice_text" for role, _ in r["calls"])
     )
+    seen = [r["seen_ms"] for r in rows if r["seen_ms"] is not None]
     report = {
         "set": SET_NAME,
         "mode": real.voice_agent,
@@ -394,6 +432,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
         "early_p50_ms": statistics.median(r["early_ms"] for r in early) if early else None,
         "read_p50_ms": statistics.median(read) if read else None,
         "read_p95_ms": read[math.ceil(0.95 * len(read)) - 1] if read else None,
+        "seen_p50_ms": statistics.median(seen) if seen else None,
         "requests": recording.requests,
         "rows": rows,
     }
@@ -401,5 +440,5 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     print({k: v for k, v in report.items() if k != "rows"})
-    if SET_NAME in ("control", "draw", "ask"):
+    if SET_NAME in ("control", "draw", "ask", "camera"):
         assert report["exact"] >= 0.95

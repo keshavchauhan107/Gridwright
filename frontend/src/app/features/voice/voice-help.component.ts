@@ -19,7 +19,7 @@ let cached: VoiceCommandHelp[] | null = null;
 const GROUPS: Record<string, string> = {
   view: 'Views', feeder: 'Feeders', map: 'Map', zoom: 'Map', route: 'Map', selection: 'Map', panel: 'Panels',
   drawer: 'Panels', overlay: 'Study overlays', study: 'Studies', validate: 'Studies', edit: 'Editing', undo: 'Editing',
-  draw: 'Drawing', ask: 'Questions about the network', chat: 'Assistant', control: 'Voice and approvals', approval: 'Voice and approvals',
+  draw: 'Drawing', ask: 'Questions about the network', camera: 'Camera', chat: 'Assistant', control: 'Voice and approvals', approval: 'Voice and approvals',
   dictate: 'Voice and approvals', help: 'Voice and approvals',
 };
 

@@ -21,9 +21,9 @@ router = APIRouter(prefix="/voice", tags=["voice"])
 async def status(services: ServicesDep) -> dict[str, Any]:
     """Which speech engine to use: ``gridwright-voice`` (the service answers) or ``browser`` (Web Speech API).
 
-    ``{engine, configured, reachable, model, language, error}``; ``error`` says why a reachable service is not used
-    (``loading``, ``unauthorised``, ``busy``, or the health status). The health check is cached for about 10 s
-    (2 s while the service loads its model).
+    ``{engine, configured, reachable, model, language, error, camera}``; ``error`` says why a reachable service is not
+    used (``loading``, ``unauthorised``, ``busy``, or the health status), ``camera`` whether the browser may offer its
+    camera. The health check is cached for about 10 s (2 s while the service loads its model).
     """
     runtime = voice_runtime(services)
     runtime.warm()  # load the feeder names now, in the background, so the first utterance does not wait for them
@@ -55,7 +55,7 @@ async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
 
 @router.post("/look", response_model=VoiceDecision)
 async def look(services: ServicesDep, body: LookRequest) -> VoiceDecision:
-    """The rest of a decision that asked for a picture of the screen (``look``), now that there is one."""
+    """The rest of a decision that asked for a picture (``look``), now that there is one."""
     return await voice_runtime(services).look(
         body.look, body.image, body.context, thread_id=body.thread_id, session_id=body.session_id
     )

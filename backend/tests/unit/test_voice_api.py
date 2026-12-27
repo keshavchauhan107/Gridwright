@@ -93,7 +93,7 @@ def test_route_with_confidence(client: TestClient) -> None:
 def test_status_without_grid_voice(client: TestClient) -> None:
     assert client.get("/api/v1/voice/status").json() == {
         "engine": "browser", "configured": False, "reachable": False, "model": None, "language": "en",
-        "error": None,
+        "error": None, "camera": True,
     }  # fmt: skip
 
 
@@ -114,6 +114,7 @@ def test_status_with_grid_voice(client: TestClient, monkeypatch: pytest.MonkeyPa
         "model": "small",
         "language": "en",
         "error": None,
+        "camera": True,
     }
     client.get("/api/v1/voice/status")
     assert calls == ["http://voice.test:8096"]  # cached for a few seconds
@@ -145,7 +146,7 @@ def test_status_explains_a_reachable_service_that_is_not_used(
     before = time.monotonic()
     status = client.get("/api/v1/voice/status").json()
     assert status == {"engine": "browser", "configured": True, "reachable": True, "model": "base",
-                      "language": "en", "error": error}  # fmt: skip
+                      "language": "en", "error": error, "camera": True}  # fmt: skip
     cached = voice_runtime(_services(client))._status
     assert cached is not None and before + ttl - 0.5 <= cached[0] <= time.monotonic() + ttl
 
@@ -204,7 +205,7 @@ async def test_status_after_upstream_refusals(services: Services) -> None:
     runtime = VoiceRuntime(services)
     runtime.remember_stream_error("busy")
     assert await runtime.status() == {"engine": "browser", "configured": True, "reachable": True, "model": None,
-                                      "language": "en", "error": "busy"}  # fmt: skip
+                                      "language": "en", "error": "busy", "camera": True}  # fmt: skip
     assert runtime._status is not None and runtime._status[0] > time.monotonic() + STATUS_TTL_S - 1
     runtime.remember_stream_error("engine_unavailable")
     assert runtime._status is None

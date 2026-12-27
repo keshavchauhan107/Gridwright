@@ -34,8 +34,8 @@ class Edits:
         self.services = services
         self._validations: dict[str, asyncio.Task[None]] = {}
 
-    async def draft(self, state: DrawState, screen: ScreenContext) -> Draft:
-        """The feeder on screen as it is stored now, to draw on."""
+    async def draft(self, state: DrawState, screen: ScreenContext, *, on_sight: bool = False) -> Draft:
+        """The feeder on screen as it is stored now, to draw on; ``on_sight``: from a picture."""
         services, feeder = self.services, screen.active_feeder or ""
         try:
             net = await services.networks.get(feeder)
@@ -56,6 +56,7 @@ class Edits:
             screen,
             nominal_kv=nominal_kv,
             confirm_changes=services.settings.voice_agent_confirm_changes,
+            on_sight=on_sight,
         )
 
     async def nominal_kv(self, feeder: str) -> float:

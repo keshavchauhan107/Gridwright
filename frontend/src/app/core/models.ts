@@ -91,10 +91,10 @@ export interface StudyOverlay {
 }
 
 /** Panels a voice command or an agent can open or close (`open_panel`, `close_panel`; docs/voice-control.md §6.1). */
-export type UiPanel = 'chat' | 'drawer' | 'hierarchy' | 'layers' | 'search' | 'findings' | 'properties' | 'map_toolbar';
+export type UiPanel = 'chat' | 'drawer' | 'hierarchy' | 'layers' | 'search' | 'findings' | 'properties' | 'map_toolbar' | 'help' | 'camera';
 
 export interface UiAction {
-  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'show_clearances' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties' | 'network_changed';
+  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'show_clearances' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties' | 'network_changed' | 'read_sketch';
   /** Panel to open (open_panel) or close (close_panel, which also takes "all"). */
   panel?: UiPanel | 'all';
   /**
@@ -112,6 +112,9 @@ export interface UiAction {
   /** Substation to place on the map (place_substation). */
   code?: string;
   name?: string;
+  /** read_sketch: what was said about the drawing in front of the camera, with `name` for the new feeder. */
+  substation?: string;
+  voltage_kv?: number;
   /** Sketch job to open in the review panel (open_sketch). */
   sketch?: string;
   feeder?: string;
@@ -148,6 +151,8 @@ export interface ScreenContext {
     /** The toolbar at the bottom (map and diagram) is there; folded, only its "Tools" tab is. */
     map_toolbar?: boolean;
     sld_strip?: boolean;
+    /** The "What can I say?" list is open. */
+    help?: boolean;
   };
   map?: { center?: [number, number]; zoom?: number; bbox?: [number, number, number, number] };
   sld?: { open?: boolean; has_selection?: boolean; status?: string };
@@ -155,11 +160,15 @@ export interface ScreenContext {
   tool?: string;
   overlay?: { study_id: string; name: string };
   last_study_id?: string;
+  /** Left out when there is none, or none may be used. */
+  camera?: 'on' | 'off';
   /** V2: drawing by voice. */
   draw_cursor?: { element_id: string; direction: string };
 }
 
 export type VoiceDecisionKind = 'ui' | 'chat' | 'control' | 'dictate' | 'none';
+/** What the voice agent looks at: the map or the diagram, what the camera shows, or its last seconds. */
+export type LookAt = 'screen' | 'camera' | 'clip';
 export type VoiceControl = 'stop' | 'cancel' | 'confirm' | 'reject' | 'dictate_on' | 'dictate_off' | 'new_chat' | 'help';
 
 /** What a spoken sentence means (POST /voice/route, and `decision` on a stream's `final` event; §6). */
@@ -202,10 +211,11 @@ export interface VoiceDecision {
   /** `say` answers a question: it stays on screen until something else is said, longer than a confirmation does. */
   is_answer?: boolean;
   /**
-   * The voice agent wants to see the screen: carry out the actions, then send a picture with this id
+   * The voice agent wants to see something: carry out the actions, then send a picture of `look_at` with this id
    * (POST /voice/look). The answer to that is the rest of the decision.
    */
   look?: string | null;
+  look_at?: LookAt;
 }
 
 export interface ChatMessage {

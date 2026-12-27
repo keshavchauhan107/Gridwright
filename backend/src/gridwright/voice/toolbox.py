@@ -9,6 +9,8 @@ an action. What cannot be carried out leaves a short ``problem`` (said to the us
 View tools become UI actions. ``find`` gives the model facts (:mod:`gridwright.voice.facts`), ``look`` asks for a picture of
 the screen. Drawing tools are tried out on a copy of the feeder (:mod:`gridwright.voice.drawing.draft`);
 nothing is stored here, the runtime applies the draft. ``plan_network`` hands over to the chat turn.
+
+The camera goes on only for words that name it, or once the user has said yes; what needs it while it is off asks that.
 """
 
 from __future__ import annotations
@@ -22,12 +24,13 @@ from gridwright.core.logging import get_logger
 from gridwright.llm.gateway import ToolCall
 from gridwright.voice.actions import PANELS, ZOOM_STEPS
 from gridwright.voice.context import ScreenContext
-from gridwright.voice.drawing.draft import Draft
+from gridwright.voice.drawing.amounts import numbers
+from gridwright.voice.drawing.draft import Draft, as_written
 from gridwright.voice.drawing.errors import DrawError, QuestionError
 from gridwright.voice.drawing.state import Pending, Undone, Waiting
 from gridwright.voice.drawing.wording import as_said
 from gridwright.voice.facts import Fact, Facts
-from gridwright.voice.models import Asks
+from gridwright.voice.models import Asks, LookAt, VoiceDecision
 from gridwright.voice.selectors import (
     KIND_WORDS,
     KINDS,
@@ -43,6 +46,7 @@ from gridwright.voice.selectors import (
     with_selected,
 )
 from gridwright.voice.slots import (
+    CAMERA_NAMED,
     OVERLAY_NAMES,
     PANEL_NAMES,
     RESOLVERS,
@@ -50,6 +54,7 @@ from gridwright.voice.slots import (
     ZOOM_PERCENT_RANGE,
     SlotEnv,
     letters,
+    names_in,
     parse_number,
 )
 from gridwright.voice.tools import DRAW_TOOL_NAMES, TOOL_NAMES
@@ -65,6 +70,16 @@ NO_PICTURE: Fact = {
     "problem": "The model that reads pictures does not answer now. Nothing is wrong with the screen",
     "do": "Answer what you know without it. For the rest say that you cannot look at the screen now, without advice",
 }
+SOURCES: dict[str, LookAt] = {"camera": "camera", "clip": "clip"}
+# What is held up to the camera, and what is shown to it by moving.
+_HELD_UP = re.compile(
+    r"\b(?:(?:name ?)?plate|sticker|paper|sheet|page|holding|show(?:ing)? you|my hand)\b", re.I
+)
+_TRACED = re.compile(r"\b(?:trac(?:e|es|ing)|my finger|pointing along|following along)\b", re.I)
+NO_CAMERA = "I have no camera to look through here"
+TURN_IT_ON = "That needs the camera. Turn it on?"  # no "off" in it: "yes, turn it off" must not be a yes
+NOT_SEEN = "I can't look at the camera's picture right now. Try again in a minute"
+KV_MAX = 800.0
 
 Elements = Callable[[str | None], Awaitable[list[Element]]]  # a feeder's elements
 FactsOf = Callable[[str | None], Awaitable[Facts | None]]  # what is known of a feeder
@@ -83,6 +98,12 @@ _NUMBER_RUN = re.compile(
 )
 # Where a sentence goes on to its next step.
 _NEXT = re.compile(r"[,;.]|\b(?:and|then|after that|followed by|plus)\b", re.I)
+# What stands around a name: "the riverside substation", "feeder called lake road".
+_AROUND_NAME = re.compile(
+    r"^(?:(?:the|a|as|for|new|feeder|sub[ -]?station|called|named)\s+)+|(?:\s+(?:feeder|(?:sub[ -]?)?station))+$",
+    re.I,
+)
+_VOLTS = re.compile(r"(?<![a-z])(?:v|volts?)\b", re.I)
 
 
 @dataclass
@@ -96,7 +117,7 @@ class Plan:
     question: str | None = None
     asks: Asks = "answer"  # what the question wants: an answer, or a yes
     waiting: Waiting | None = None  # the call that goes on when the question is answered
-    pending: Pending | None = None  # an undo that needs a "yes" first
+    pending: Pending | None = None  # an undo, or the camera, that needs a "yes" first
     problems: list[str] = field(default_factory=list)
     no_request: bool = False  # the words were no request at all (a bare "yes", noise)
     draft: Draft | None = None  # the edits, for the runtime to apply
@@ -107,7 +128,8 @@ class Plan:
     results: list[tuple[ToolCall, Fact]] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)  # everything looked up so far
     goes_on: bool = False  # the last reply looked something up: the model decides again, with the facts
-    look: str | None = None  # what the model wants to see on the screen; it decides again with the picture
+    look: str | None = None  # what the model wants to see; it decides again with the picture
+    look_at: LookAt = "screen"
 
     @property
     def empty(self) -> bool:
@@ -136,8 +158,9 @@ class ToolBox:
     What a reply looks up the model gets back (:attr:`Plan.results`), and it decides again: :meth:`run` with the plan so far.
 
     ``heard``: the transcript, None while only the audio has been heard: then nothing is looked up. ``new_draft`` and
-    ``undo``: how the network is changed; without them an edit waits (:attr:`Plan.waits`). ``facts``: what is known of a
-    feeder. ``sees``: whether a picture can be read now."""
+    ``undo``: how the network is changed; without them an edit waits (:attr:`Plan.waits`), and so does what needs the
+    camera. ``on_sight``: the calls come from a picture of the camera. ``facts``: what is known of a feeder. ``sees``:
+    whether a picture can be read now."""
 
     def __init__(
         self,
@@ -148,6 +171,7 @@ class ToolBox:
         drawn: Drawn | None = None,
         new_draft: NewDraft | None = None,
         undo: Undo | None = None,
+        on_sight: bool = False,
         facts: FactsOf | None = None,
         sees: bool = False,
     ) -> None:
@@ -159,6 +183,7 @@ class ToolBox:
         self._elements = elements
         self._new_draft = new_draft
         self._undo = undo
+        self._on_sight = on_sight
         self._facts = facts
         self._sees = sees
         self.found: list[Element] = []  # what the lookups found
@@ -258,7 +283,9 @@ class ToolBox:
 
     def _ask(self, plan: Plan, question: str, missing: str, options: Sequence[str]) -> None:
         plan.question = question
-        plan.waiting = Waiting(self._call, missing, question, tuple(options), self._rest, self.heard or "")
+        plan.waiting = Waiting(
+            self._call, missing, question, tuple(options), self._rest, self.heard or "", self._on_sight
+        )
         self._stopped = True
 
     async def _target(self, plan: Plan, raw: Any) -> Resolution | None:
@@ -344,7 +371,7 @@ class ToolBox:
         if self._undo is None:
             self._wait(plan)
             return
-        if self.draft is not None and self.draft.changed:
+        if self._on_sight or (self.draft is not None and self.draft.changed):
             self._stop(plan, "Say undo by itself")
             return
         said = args.get("steps")
@@ -468,6 +495,13 @@ class ToolBox:
         if panel == "properties" and args.get("target") is not None:
             await self._t_show_properties(plan, args)
             return
+        if panel == "camera":
+            was_on = self.screen.camera == "on"
+            if self._camera(plan) and was_on:
+                plan.answer = "The camera is on"
+            elif plan.pending and plan.pending.decision:
+                plan.pending.decision.say = "Camera on. Show me something and ask about it"
+            return
         plan.actions.append({"type": "open_panel", "panel": panel})
         plan.says.append(f"Opened {PANEL_NAMES.get(panel, panel)}")
 
@@ -478,7 +512,10 @@ class ToolBox:
             plan.problems.append("I don't know that panel")
             return
         plan.actions.append({"type": "close_panel", "panel": panel})
-        plan.says.append("Closed the panels" if panel == "all" else f"Closed {PANEL_NAMES.get(panel, panel)}")
+        if panel in ("camera", "all") and self.screen.camera:
+            self.screen = self.screen.model_copy(update={"camera": "off"})
+        said = {"all": "Closed the panels", "camera": "Camera off"}
+        plan.says.append(said.get(panel) or f"Closed {PANEL_NAMES.get(panel, panel)}")
 
     async def _t_show_overlay(self, plan: Plan, args: dict[str, Any]) -> None:
         overlay = RESOLVERS["overlay"](str(args.get("overlay") or ""), self.env)
@@ -541,11 +578,88 @@ class ToolBox:
         self._stopped = True  # what comes after it needs the picture
         if self.heard is None:
             return
-        if self._sees:
+        source = SOURCES.get(str(args.get("source") or self._shown()).strip().lower(), "screen")
+        if source != "screen" and self.screen.camera and not self._sees:
+            self._stop(plan, NOT_SEEN)
+        elif source != "screen" and not self._camera(plan):
+            return
+        elif self._sees:
             plan.look = str(args.get("question") or self.heard).strip()[:LOOK_MAX]
+            plan.look_at = source
         else:
             plan.goes_on = True
             plan.facts.append(NO_PICTURE)
+
+    # --- the camera -------------------------------------------------------------------------------------------
+    def _shown(self) -> LookAt:
+        """What to look at when the call does not say: the camera when it is on, or named, for what is held up to it."""
+        heard = self.heard or ""
+        named = CAMERA_NAMED.search(heard)
+        if not named and self.screen.camera != "on":
+            return "screen"
+        return "clip" if _TRACED.search(heard) else "camera" if named or _HELD_UP.search(heard) else "screen"
+
+    def _camera(self, plan: Plan) -> bool:
+        """Whether the camera is on, or goes on: at once for words that name it; for any others the user is asked first, and
+        what needs it is done after the yes (``plan.pending``). Words that are not sure, or not there yet, wait."""
+        turn_on = {"type": "open_panel", "panel": "camera"}
+        if self._new_draft is None:
+            self._wait(plan)
+        elif not self.screen.camera:
+            self._stop(plan, NO_CAMERA)
+        elif self.screen.camera == "on":
+            return True
+        elif CAMERA_NAMED.search(self.heard or ""):
+            plan.actions.append(turn_on)
+            plan.says.append("Camera on")
+            self.screen = self.screen.model_copy(update={"camera": "on"})
+            return True
+        else:
+            plan.question, plan.asks = TURN_IT_ON, "confirm"
+            done = VoiceDecision(kind="ui", tier=4, actions=[turn_on], say="Camera on")
+            plan.pending = Pending(TURN_IT_ON, decision=done)
+            self._stopped = True
+            return True
+        return False
+
+    async def _t_read_sketch(self, plan: Plan, args: dict[str, Any]) -> None:
+        if not self._camera(plan):
+            return
+        action: dict[str, Any] = {"type": "read_sketch"}
+        says = "Reading the drawing"
+        if name := self._said(args.get("name")):
+            action["name"] = name
+            says += f' as "{name}"'
+        if station := self._said(args.get("substation")):
+            code = RESOLVERS["substation"](station, self.env)
+            if code is None:
+                plan.problems.append(f'I know no substation "{station}", so the feeder has none yet')
+            else:
+                action["substation"] = code
+                says += f" for {self.env.substations.name_of(code)}"
+        if (kv := self._kv_said(args.get("voltage"))) is not None:
+            action["voltage_kv"] = kv
+        if plan.pending and (then := plan.pending.decision):
+            then.actions.append(action)
+            then.say = f"Camera on · {says}"
+            return
+        plan.actions.append(action)
+        plan.says.append(says)
+
+    def _said(self, value: Any) -> str | None:
+        """A name from the call, if it is in the words: a model fills in "New feeder" where nobody named one."""
+        whole = " ".join(str(value or "").split())
+        bare = _AROUND_NAME.sub("", whole)
+        name = whole if letters(bare).isdigit() else bare  # "feeder 5" is called that
+        said = letters(name) and letters(name) in names_in(self.heard or "")
+        return as_written(name) if said else None
+
+    def _kv_said(self, value: Any) -> float | None:
+        said = [n for n in numbers(str(value or "")) if n in numbers(self.heard or "")]
+        if len(said) != 1:
+            return None
+        kv = said[0] / 1000 if _VOLTS.search(str(value)) else said[0]
+        return kv if 0 < kv <= KV_MAX else None
 
     # --- talk and hand-off ------------------------------------------------------------------------------------
     async def _t_answer(self, plan: Plan, args: dict[str, Any]) -> None:

@@ -394,7 +394,7 @@ class TestDecisions:
         body = router.route("switch to schematic", SCREEN).model_dump(mode="json")
         assert set(body) == {"kind", "command_id", "tier", "text", "normalised", "actions", "chat_text", "model",
                              "control", "say", "ask", "question", "failed", "slots", "low_confidence",
-                             "applied", "is_answer", "look"}  # fmt: skip
+                             "applied", "is_answer", "look", "look_at"}  # fmt: skip
         assert body["low_confidence"] is False
         assert body["say"] == "Schematic view"
 

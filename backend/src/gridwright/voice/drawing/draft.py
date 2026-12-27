@@ -198,7 +198,10 @@ class Draft:
         *,
         nominal_kv: float | None = None,
         confirm_changes: bool = True,
+        on_sight: bool = False,
     ) -> None:
+        """``on_sight``: it is drawn from a picture, so all of it is read back."""
+        self.on_sight = on_sight
         self.feeder = net.feeder_code
         self.editor = Editor(net)
         self.picker = picker
@@ -230,7 +233,7 @@ class Draft:
     @property
     def question(self) -> str | None:
         """What to read back before any of it is carried out; None when nothing needs a "yes"."""
-        if not any(op.confirm for op in self.ops):
+        if not self.ops or not (self.on_sight or any(op.confirm for op in self.ops)):
             return None
         warnings = [f"{w}." for w in dict.fromkeys(op.warning for op in self.ops) if w]
         text = f"{self.ops[0].do} {self.ops[0].what}"
@@ -482,7 +485,7 @@ class Draft:
         old = {f"node:{n}" for n in self.editor.nodes} - self.drawn
         spots, per = self._where(args, count, heard)
         many = sum(1 for s in spots if f"node:{s.node}" in old) > CONFIRM_SPOTS
-        name = _called(args.get("name"))
+        name = as_written(args.get("name"))
         made: list[_Made] = []
         for spot in spots:
             for _ in range(per):
@@ -910,7 +913,7 @@ class Draft:
             self.bars[key] = turned
             return "", "", turned
         if prop == "name":
-            name = _called(value)
+            name = as_written(value)
             if not name:
                 raise QuestionError("What should it be called?", "value")
             if kind == "node":
@@ -1178,7 +1181,7 @@ def _power(size: tuple[float, str | None] | None) -> tuple[float, str | None] | 
     return (size[0], "kW") if size and size[1] == "kWh" else size
 
 
-def _called(value: Any) -> str | None:
+def as_written(value: Any) -> str | None:
     """A name as it is written on the drawing. Speech has no capitals: "market square" becomes "Market Square"."""
     name = _text(value)
     if name is None or not name.islower():

@@ -306,6 +306,10 @@ class Settings(BaseSettings):
     # A picture of the screen goes to the llm_models_voice_look when a question needs one ("what is around the feeder?").
     voice_agent_look: bool = True
     voice_agent_look_timeout_seconds: float = 15.0
+    # The camera: the user turns it on in the browser, with a button or in words, and shows something to it. A drawing on
+    # paper goes to the sketch import, a picture of anything else to the llm_models_voice_look. Nothing leaves the browser
+    # until something is asked. false: no camera button, and the agent knows of no camera.
+    voice_agent_camera: bool = True
 
     @field_validator(
         "database_url",

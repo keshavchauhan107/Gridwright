@@ -11,6 +11,7 @@ import yaml
 from gridwright.agents.service import BUILTIN_PLANNER
 from gridwright.voice.actions import (
     AGENT_UI_ACTION_TYPES,
+    CAMERA_UI_ACTION_TYPES,
     DRAW_UI_ACTION_TYPES,
     EXISTING_UI_ACTION_TYPES,
     PANELS,
@@ -47,11 +48,14 @@ SCREEN = {
     "overlay": {"study_id": "st_1", "name": "voltage"},
     "last_study_id": "st_1",
 }
-# Commands that need another screen: a zoom percentage is spoken in the Schematic view (C2), "it" with one selected.
+# Commands that need another screen: a zoom percentage is spoken in the Schematic view (C2), "it" with one selected, and
+# the camera in a browser that has one.
 TRANSFORMER = {"type": "transformer", "id": "RVSD-11KV-000001:DT3"}
 SCREEN_FOR = {
     "zoom.percent": {**SCREEN, "view": "schematic"},
     "zoom.selected": {**SCREEN, "selection": [TRANSFORMER]},
+    "camera.on": {**SCREEN, "camera": "off"},
+    "camera.sketch": {**SCREEN, "camera": "on"},
 }
 EXAMPLES = [(c.id, example) for c in builtin_catalogue().commands for example in c.examples]
 PATTERNS = [(c.id, raw) for c in builtin_catalogue().commands for raw in c.patterns]
@@ -114,11 +118,11 @@ def test_catalogue_actions_are_known_ui_actions() -> None:
     catalogue = builtin_catalogue()
     assert catalogue.action_types() <= UI_ACTION_TYPES
     assert set(VOICE_UI_ACTION_TYPES) <= catalogue.action_types()  # every new action has a spoken command
-    # the voice agent's actions (V4) have no catalogue command, but for "zoom to it"
-    agents = (*AGENT_UI_ACTION_TYPES, *DRAW_UI_ACTION_TYPES)
-    assert set(agents) & catalogue.action_types() == {"zoom_to_element"}
+    # the voice agent's actions (V4) have no catalogue command, but for "zoom to it" and "read this sketch"
+    agents = (*AGENT_UI_ACTION_TYPES, *DRAW_UI_ACTION_TYPES, *CAMERA_UI_ACTION_TYPES)
+    assert set(agents) & catalogue.action_types() == {"zoom_to_element", "read_sketch"}
     total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(agents)
-    assert len(UI_ACTION_TYPES) == total == 21
+    assert len(UI_ACTION_TYPES) == total == 22
 
 
 def test_ui_action_types_match_the_frontend() -> None:

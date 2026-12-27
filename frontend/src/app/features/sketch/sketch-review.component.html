@@ -197,7 +197,7 @@
             <label>Type
               <select [value]="e.symbol" (change)="correct([{ op: 'set_symbol', equipment_id: e.id, symbol: $any($event.target).value }])">
                 @if (e.symbol === 'unknown') { <option value="unknown">Unknown: choose a type</option> }
-                @for (s of catalogue(); track s.key) { <option [value]="s.key">{{ s.label }}</option> }
+                @for (s of catalogue(); track s.key) { <option [value]="s.key" [selected]="s.key === e.symbol">{{ s.label }}</option> }
               </select>
             </label>
             <label>Name
@@ -290,7 +290,7 @@
               <label class="grow">Substation
                 <select [value]="ir.meta.substation_code ?? ''" (change)="correct([{ op: 'set_meta', substation_code: $any($event.target).value || null }])">
                   <option value="">Assign later</option>
-                  @for (s of store.substations(); track s.code) { <option [value]="s.code">{{ s.name }}</option> }
+                  @for (s of store.substations(); track s.code) { <option [value]="s.code" [selected]="s.code === ir.meta.substation_code">{{ s.name }}</option> }
                 </select>
               </label>
               <label class="kv">kV <input type="number" [value]="ir.meta.voltage_kv ?? 11" (change)="correct([{ op: 'set_meta', voltage_kv: +$any($event.target).value || null }])" /></label>

@@ -48,6 +48,20 @@ describe('buildScreenContext', () => {
     expect(ctx.map).toEqual({ center: [77.21235, 28.61235], zoom: 14.23, bbox: [77.1, 28.5, 77.3, 28.7] });
   });
 
+  it('tells whether the camera is on, when there is one, and whether the list of what to say is open', () => {
+    const store = makeStore();
+    const camera = () => buildScreenContext(store).camera;
+    expect('camera' in buildScreenContext(store)).toBe(false);
+    store.camera.set('off');
+    expect(camera()).toBe('off');
+    store.camera.set('starting'); // the browser may be asking for permission: it is on its way
+    expect(camera()).toBe('on');
+    store.camera.set('on');
+    expect(camera()).toBe('on');
+    store.openPanel('help');
+    expect(buildScreenContext(store).panels?.help).toBe(true);
+  });
+
   it('caps the selection at 50 items without duplicates', () => {
     const store = makeStore();
     store.view.set('schematic');

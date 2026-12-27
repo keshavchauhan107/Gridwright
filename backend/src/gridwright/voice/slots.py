@@ -377,7 +377,12 @@ PANEL_WORDS = {
     "toolbar": "map_toolbar", "tool bar": "map_toolbar", "map toolbar": "map_toolbar", "tools": "map_toolbar",
     "tool": "map_toolbar", "drawing tools": "map_toolbar", "map tools": "map_toolbar", "tools menu": "map_toolbar",
     "tools bar": "map_toolbar", "toolbox": "map_toolbar", "tool box": "map_toolbar",
+    "help": "help", "help list": "help", "voice help": "help", "commands": "help", "voice commands": "help",
+    "command list": "help", "list of commands": "help", "what can i say": "help", "what i can say": "help",
+    "camera": "camera", "webcam": "camera", "web cam": "camera", "video": "camera", "video camera": "camera",
 }  # fmt: skip
+#: The camera goes on for words that name it, and for no others.
+CAMERA_NAMED = re.compile(r"\b(?:camera|web ?cam|video)s?\b", re.I)
 OVERLAY_WORDS = {
     "voltage": "voltage", "voltages": "voltage", "volts": "voltage", "voltage profile": "voltage",
     "loading": "loading", "loadings": "loading", "load": "loading", "overload": "loading", "overloads": "loading",
@@ -494,10 +499,11 @@ def _bare(raw: str | None) -> str:
 # ------------------------------------------------------------------------------------------------ resolvers
 @dataclass
 class SlotEnv:
-    """What a resolver may look at: the screen and the feeder index."""
+    """What a resolver may look at: the screen, and the names of the feeders and the substations."""
 
     context: ScreenContext
     feeders: FeederIndex
+    substations: FeederIndex = field(default_factory=FeederIndex)
 
     def feeder_name(self, code: str) -> str:
         """The display name of a resolved feeder: the screen's name for the active one, else the index's."""
@@ -589,7 +595,8 @@ def resolve_panel(raw: str | None, env: SlotEnv) -> str | None:
     text = _bare(raw)
     for suffix in (" panel", " tab", " pane", " window"):
         text = text.removesuffix(suffix)
-    return PANEL_WORDS.get(text)
+    panel = PANEL_WORDS.get(text)
+    return panel if panel != "camera" or env.context.camera else None
 
 
 def resolve_text(raw: str | None, env: SlotEnv) -> str | None:
@@ -606,6 +613,24 @@ def resolve_study_type(raw: str | None, env: SlotEnv) -> str | None:
     """A spoken study name → its Gridwright Study id ("n minus one" → contingency_n1); unknown names are ``None``."""
     text = _STUDY_SUFFIX.sub("", _bare(raw))
     return STUDY_WORDS.get(text)
+
+
+_STATION_WORDS = re.compile(r"\b(?:sub ?-?stations?|stations?|s/s)\b", re.I)
+
+
+def resolve_substation(raw: str | None, env: SlotEnv) -> str | None:
+    """A substation's code, by the strict rule for feeder names."""
+    return env.substations.match(_STATION_WORDS.sub(" ", raw or ""))
+
+
+def resolve_camera(raw: str | None, env: SlotEnv) -> str | None:
+    """The browser has a camera (needs no words)."""
+    return env.context.camera
+
+
+def resolve_camera_on(raw: str | None, env: SlotEnv) -> str | None:
+    """The camera is on (needs no words)."""
+    return env.context.camera if env.context.camera == "on" else None
 
 
 def resolve_selected(raw: str | None, env: SlotEnv) -> str | None:
@@ -628,6 +653,9 @@ RESOLVERS: dict[str, Resolver] = {
     "study": resolve_study,
     "study_type": resolve_study_type,
     "selected": resolve_selected,
+    "substation": resolve_substation,
+    "camera": resolve_camera,
+    "camera_on": resolve_camera_on,
 }
 # Resolvers whose slot also gets a ``<slot>_name`` (the display name) for `say` ("Opening {feeder_name}").
 FEEDER_RESOLVERS = frozenset({"feeder", "feeder_or_active"})

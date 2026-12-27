@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any
 
 from gridwright.llm.gateway import ToolCall
-from gridwright.voice.actions import VIEW_ONLY_ACTION_TYPES, VIEWS
+from gridwright.voice.actions import VIEW_ONLY_ACTION_TYPES, VIEWS, turns_camera_on
 from gridwright.voice.context import Panels, ScreenContext
 from gridwright.voice.drawing.amounts import numbers, sizes
 from gridwright.voice.models import VoiceDecision
@@ -73,6 +73,8 @@ def view_only(decision: VoiceDecision, screen: ScreenContext) -> bool:
     ):
         return False
     if decision.ask is not None:  # what it asks is answered later: that needs the transcript's decision
+        return False
+    if turns_camera_on(decision.actions):  # never on the audio alone
         return False
     types = [a.get("type") for a in decision.actions]
     return decision.kind == "ui" and bool(types) and all(t in VIEW_ONLY_ACTION_TYPES for t in types)
@@ -223,7 +225,8 @@ def _view(screen: ScreenContext) -> list[dict[str, Any]]:
 
 
 def _open_panels(panels: Panels | None) -> dict[str, bool]:
-    """Which panels were open, as far as the browser says so. The findings are gone once their panel is closed."""
+    """Which panels were open, as far as the browser says so. The findings are gone once their panel is closed, and the
+    camera stays off once it is."""
     if panels is None:
         return {}
     shown = {
@@ -231,5 +234,6 @@ def _open_panels(panels: Panels | None) -> dict[str, bool]:
         "drawer": panels.drawer,
         "search": panels.search,
         "map_toolbar": panels.map_toolbar,
+        "help": panels.help,
     }
     return {panel: is_open for panel, is_open in shown.items() if is_open is not None}

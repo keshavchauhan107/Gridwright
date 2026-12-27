@@ -8,7 +8,8 @@ the chat turn unchanged as Tier 3, where the rule planner or the LLM agents answ
 The confidence gate (docs/voice-control.md section 6, F1): when the recogniser's final is unreliable
 (``no_speech_prob`` above ``no_speech_max`` or ``avg_logprob`` below ``logprob_min``), ``ui`` and ``dictate``
 decisions stand, but ``control`` and ``chat`` decisions become ``kind: "none"`` with ``low_confidence`` and a
-"Did you say ...?" ``say``, so a cough heard as "Yes." cannot approve a pending change.
+"Did you say ...?" ``say``, so a cough heard as "Yes." cannot approve a pending change. So do those that turn the camera on
+or take its picture.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from gridwright.voice.actions import uses_camera
 from gridwright.voice.catalogue import Catalogue, Command, builtin_catalogue
 from gridwright.voice.context import ScreenContext, parse_context
 from gridwright.voice.models import VoiceDecision
@@ -96,9 +98,11 @@ class VoiceRouter:
 
 
 def held_back(decision: VoiceDecision) -> VoiceDecision:
-    """What becomes of a decision on an unsure transcript: a control or chat decision is asked about first."""
-    if decision.kind in _GATED_KINDS:
+    """What becomes of a decision on an unsure transcript: control, chat and the camera are asked about first."""
+    camera = uses_camera(decision.actions)
+    if decision.kind in _GATED_KINDS or camera:
         decision.kind = "none"
+        decision.actions = [] if camera else decision.actions
         decision.low_confidence = True
         decision.say = did_you_say(decision.text)
     return decision

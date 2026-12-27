@@ -4,7 +4,7 @@ import { TimeoutError, firstValueFrom, timeout } from 'rxjs';
 
 import { API } from '../../core/api.service';
 import { ChatService } from '../../core/chat.service';
-import type { ScreenContext, VoiceDecision } from '../../core/models';
+import type { LookAt, ScreenContext, VoiceDecision } from '../../core/models';
 import { WorkspaceStore } from '../../core/workspace.store';
 import { VoiceInput } from '../chat/composer/voice-input';
 import type { ClosedInfo, EngineUnavailable, GridVoiceSession, SessionOptions, StreamEvent } from './gridwright-voice-session';
@@ -64,9 +64,9 @@ export const GRID_VOICE_SESSION = new InjectionToken<(opts: SessionOptions) => P
  * typed, replaced by the settled phrase; a control's or a stale final's words are removed). A send stops listening;
  * finals of words said before the send are discarded, not typed.
  *
- * A decision with `look` is not complete: the voice agent wants to see the screen. Once its actions are on screen a
- * picture of the map or the diagram goes to POST /voice/look, and the answer is carried out like any decision, unless
- * something else was said in the meantime.
+ * A decision with `look` is not complete: the voice agent wants to see the screen, or what the user shows to the camera.
+ * Once its actions are on screen a picture of that goes to POST /voice/look, and the answer is carried out like any
+ * decision, unless something else was said in the meantime.
  */
 @Injectable({ providedIn: 'root' })
 export class VoiceController {
@@ -87,7 +87,7 @@ export class VoiceController {
   });
 
   /** The picture the voice agent looks at (`VoiceDecision.look`), until it has answered or something else is said. */
-  readonly looking = signal<string | null>(null);
+  readonly looking = signal<{ id: string; at: LookAt } | null>(null);
 
   private readonly streaming = signal(false);
   private readonly streamPartial = signal('');
@@ -103,6 +103,8 @@ export class VoiceController {
   private readonly stoppedBySend = new WeakSet<VoiceSession>();
   /** When the composer last sent a message in dictate mode (0 = never). */
   private sentAt = 0;
+  /** When the last words ended: a clip of the camera is of the seconds before. */
+  private saidAt = 0;
   /** Bumped by stop(): a start still on its way (status, stream, microphone) is dropped. */
   private startTicket = 0;
   private contextTimer: ReturnType<typeof setTimeout> | null = null;
@@ -233,24 +235,27 @@ export class VoiceController {
     } finally {
       this.applying = null;
     }
-    if (decision.look) void this.look(decision.look);
+    if (decision.look) void this.look(decision.look, decision.look_at ?? 'screen');
   }
 
   /** Send the picture a decision asked for, once its actions are on screen, and carry out what is made of it. */
-  private async look(id: string): Promise<void> {
-    this.looking.set(id);
+  private async look(id: string, at: LookAt): Promise<void> {
+    const saidAt = this.saidAt;
+    this.looking.set({ id, at });
     await this.shown.catch(() => undefined);
-    const image = await screenPicture(this.store);
-    if (this.looking() !== id) return;
+    const lens = at === 'screen' ? null : await this.store.cameraOn();
+    const image = at === 'screen' ? await screenPicture(this.store) : ((await lens?.picture(at === 'clip' ? saidAt : undefined)) ?? null);
+    if (this.looking()?.id !== id) return;
+    if (image) lens?.sent(image);
     const context = buildScreenContext(this.store);
     const body = { look: id, image, context, thread_id: this.chat.threadId(), session_id: this.sessionId };
     let decision: VoiceDecision;
     try {
       decision = await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/look`, body).pipe(timeout(ROUTE_TIMEOUT_MS)));
     } catch {
-      decision = { kind: 'none', text: '', say: 'The screen could not be looked at. Ask again', failed: true };
+      decision = { kind: 'none', text: '', say: 'The picture could not be looked at. Ask again', failed: true };
     }
-    if (this.looking() !== id) return;
+    if (this.looking()?.id !== id) return;
     this.looking.set(null);
     this.apply(decision, { mode: 'command' });
   }
@@ -345,6 +350,7 @@ export class VoiceController {
         if (this.voice.mode() === 'dictate') this.live.interim(e.text ?? '', e.utterance_id); // the words appear as spoken
         break;
       case 'speech_end':
+        this.saidAt = Date.now();
         // the end of what was said: the voice agent and Whisper are on it (command mode: the voice line shows it)
         if (current && this.voice.mode() !== 'dictate') this.streamPartial.set('Working…');
         break;
@@ -418,6 +424,7 @@ export class VoiceController {
       base: () => '',
       error: (message) => this.browserError(input, message),
       segment: (said) => {
+        this.saidAt = Date.now();
         if (dictating()) this.live.hold(said); // stays in the composer while the decision is fetched
         void this.route(said);
         return false; // the recogniser never writes the draft itself
@@ -452,7 +459,7 @@ export class VoiceController {
     sendChat: (text, model) => void this.chat.send(text, [], { model }).then(() => void this.chat.loadThreads()),
     stopListening: () => this.voice.stop(),
     cancelTurn: () => {
-      if (!this.chat.streaming()) return !!this.applying?.looked; // a look at the screen ends when anything is said
+      if (!this.chat.streaming()) return !!this.applying?.looked; // a look at a picture ends when anything is said
       this.chat.stop();
       return true;
     },

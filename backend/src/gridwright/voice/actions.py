@@ -6,6 +6,9 @@ The catalogue's ``ui`` commands may only emit these; a test parses ``models.ts``
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 # The chat agents' actions: ten from before voice control, and the clearance check of the 3D view.
 EXISTING_UI_ACTION_TYPES: tuple[str, ...] = (
     "focus_feeder",
@@ -39,8 +42,14 @@ AGENT_UI_ACTION_TYPES: tuple[str, ...] = (
 # Drawing by voice (V4.3): the network of a feeder changed on the server. {feeder, ids: [ref, ...]}: load it again, then
 # select and frame what was drawn or changed.
 DRAW_UI_ACTION_TYPES: tuple[str, ...] = ("network_changed",)
+# The camera (V4.5). {name?, substation?, voltage_kv?}: photograph the drawing in front of it and import it.
+CAMERA_UI_ACTION_TYPES: tuple[str, ...] = ("read_sketch",)
 UI_ACTION_TYPES: frozenset[str] = frozenset(
-    EXISTING_UI_ACTION_TYPES + VOICE_UI_ACTION_TYPES + AGENT_UI_ACTION_TYPES + DRAW_UI_ACTION_TYPES
+    EXISTING_UI_ACTION_TYPES
+    + VOICE_UI_ACTION_TYPES
+    + AGENT_UI_ACTION_TYPES
+    + DRAW_UI_ACTION_TYPES
+    + CAMERA_UI_ACTION_TYPES
 )
 
 # What the agent may do before the transcript is there: actions that only change what is shown. Listed one by one, so
@@ -62,4 +71,25 @@ VIEW_ONLY_ACTION_TYPES: frozenset[str] = frozenset(
 # Values the new actions accept.
 VIEWS = ("geo", "schematic")
 ZOOM_STEPS = ("in", "out", "fit")
-PANELS = ("chat", "drawer", "hierarchy", "layers", "search", "findings", "properties", "map_toolbar")
+PANELS = (
+    "chat",
+    "drawer",
+    "hierarchy",
+    "layers",
+    "search",
+    "findings",
+    "properties",
+    "map_toolbar",
+    "help",
+    "camera",
+)
+
+
+def turns_camera_on(actions: Iterable[dict[str, Any]]) -> bool:
+    return any(a.get("type") == "open_panel" and a.get("panel") == "camera" for a in actions)
+
+
+def uses_camera(actions: Iterable[dict[str, Any]]) -> bool:
+    """Whether the camera goes on or a picture of it is taken: only for words that were surely said."""
+    actions = list(actions)
+    return turns_camera_on(actions) or any(a.get("type") in CAMERA_UI_ACTION_TYPES for a in actions)

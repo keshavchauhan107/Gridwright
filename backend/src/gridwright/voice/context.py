@@ -42,6 +42,7 @@ class Panels(_Part):
     sketch_job: str | None = Field(default=None, max_length=64)
     map_toolbar: bool | None = None
     sld_strip: bool | None = None
+    help: bool | None = None  # the "What can I say?" list
 
 
 class MapState(_Part):
@@ -83,6 +84,8 @@ class ScreenContext(_Part):
     overlay: OverlayState | None = None
     last_study_id: str | None = Field(default=None, max_length=64)
     draw_cursor: DrawCursor | None = None
+    # "on" or "off"; None when the browser has none, or none is offered.
+    camera: str | None = Field(default=None, max_length=16)
 
     @field_validator("selection", mode="before")
     @classmethod
@@ -137,6 +140,7 @@ class ScreenContext(_Part):
             else None,
             "sld": _clean(self.sld.model_dump()) if self.sld else None,
             "tool": self.tool,
+            "camera": self.camera,
             "overlay": _clean(self.overlay.model_dump()) if self.overlay else None,
             "last_study_id": self.last_study_id,
             "draw_cursor": _clean(self.draw_cursor.model_dump()) if self.draw_cursor else None,

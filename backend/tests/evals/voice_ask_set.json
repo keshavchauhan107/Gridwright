@@ -32,8 +32,8 @@
     {"said": "remove the smallest load", "expect": [{"calls": [["remove", {"target": {"ref": "spot_load:LD-3"}}]]}]},
     {"said": "change the longest line to 500 metres", "expect": [{"calls": [["change", {"target": {"ref": "section:S9"}, "property": "length", "value": "500 metres"}]]}]},
     {"said": "add a 40 kVA load at the biggest transformer", "expect": [{"calls": [["add", {"kind": "load", "rating": "40 kVA", "at": {"ref": "transformer:TR-7"}}]]}]},
-    {"said": "what's around this feeder on the map", "expect": [{"look": true}]},
-    {"said": "is the diagram too crowded", "screen": {"view": "schematic"}, "expect": [{"look": true}]},
+    {"said": "what's around this feeder on the map", "expect": [{"look": "screen"}]},
+    {"said": "is the diagram too crowded", "screen": {"view": "schematic"}, "expect": [{"look": "screen"}]},
     {"said": "what is the voltage drop at the far end", "expect": [{"kind": "chat"}]}
   ]
 }

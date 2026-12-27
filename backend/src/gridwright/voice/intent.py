@@ -57,6 +57,8 @@ SLOT_HELP = {
     "zoom_percent": "a schematic zoom percentage 10-800",
     "text": "free text",
     "study": "leave out (the study on screen)",
+    "camera": "leave out",
+    "camera_on": "leave out",
 }
 
 SYSTEM = """You map one spoken command of a grid-planning web app to one command of its catalogue.

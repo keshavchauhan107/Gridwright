@@ -8,7 +8,7 @@ the behaviour with those fixes.
 
 > **V4 accepted (2026-12-25):** an LLM voice agent in front of every spoken request, with this page's
 > catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway), V4.2 (the agent for app
-> control), V4.3 (drawing by voice) and V4.4 (questions about the network, a look at the screen) are built.
+> control), V4.3 (drawing by voice), V4.4 (questions about the network, a look at the screen) and V4.5 (the camera) are built.
 
 You can drive Gridwright by speaking: navigate the app, draw the network, start studies and ask
 questions. This page is the single source of truth for the design. The contracts in sections 4–7 are binding for
@@ -120,13 +120,14 @@ drops them (`extra="ignore"`). Lists are capped as noted.
   "panels": {                                     // what is open right now
     "chat": true, "drawer": true, "drawer_tab": "hierarchy" | "layers" | "...",
     "search": false, "properties": false, "findings": 3, "sketch_job": null,
-    "map_toolbar": true, "sld_strip": false
+    "map_toolbar": true, "sld_strip": false, "help": false
   },
   "map": { "center": [77.21, 28.61], "zoom": 14.2, "bbox": [77.1, 28.5, 77.3, 28.7] },
   "sld": { "open": false, "has_selection": false, "status": "saved" },
   "tool": "breaker",                              // active drawing/placing tool id, if any
   "overlay": { "study_id": "st_123", "name": "voltage" },
   "last_study_id": "st_123",
+  "camera": "on" | "off",                         // V4.5
   "draw_cursor": { "element_id": "BRK-1", "direction": "down" }   // V2: drawing by voice
 }
 ```
@@ -145,10 +146,12 @@ in both views):
 | `panels.properties` | `true` only while the drawer shows the Properties tab for a selected device | |
 | `panels.map_toolbar` | always | the toolbar at the bottom of the map and of the diagram; `false` while it is folded into its "Tools" tab |
 | `panels.sld_strip` | Schematic view only | |
+| `panels.help` | the "What can I say?" list is open (V4.5) | |
 | `map` | geo view only | centre and bbox rounded to 5 decimals, zoom to 2; re-read on MapLibre `moveend` |
 | `sld` | Schematic view only | `open`, `has_selection`, `status` of the editor |
 | `overlay`, `last_study_id` | a study overlay is or was drawn | `last_study_id` = the last overlay drawn |
 | `tool` | a drawing or placing tool is active | |
+| `camera` | the computer has a camera and the server allows it (V4.5) | `on` also while it is starting; without the field there is none, and the agent is told of none |
 
 Ids longer than the backend's field limits are left out and names are shortened, so a request never fails validation
 (recorded in the frontend change row below). `false` and `0` are kept because they say something (the chat is
@@ -337,10 +340,12 @@ open/close each panel, the drawer tabs, clear selection, show/clear overlay (by 
 commands: run a load flow, validate the feeder, undo the last change, run a study of type X, what if load grows N
 percent; and as controls: new chat, stop listening, cancel, confirm/reject the pending approval, dictate mode
 on/off ("start dictation" / "stop dictation"), and "what can I say" (control `help`, which opens the help popover).
-32 commands in version 2026.12.5: 18 `ui`, 6 `chat`, 8 `control`. The newest, `zoom.selected` ("zoom to it", "fit the
-selection"), goes to the one selected element through the resolver `selected`, which needs exactly one. With the voice agent
-on, `GET /voice/commands` starts with entries on how to draw (`draw.agent`) and what to ask (`ask.agent`, V4.4), which are no
-catalogue commands.
+35 commands in version 2026.12.6: 21 `ui`, 6 `chat`, 8 `control`. `zoom.selected` ("zoom to it", "fit the
+selection") goes to the one selected element through the resolver `selected`, which needs exactly one. The newest are the camera's
+(V4.5): `camera.on` and `camera.off`, and `camera.sketch` ("read this sketch"), which needs a camera that is on (resolver
+`camera_on`); with it off the words go to the voice agent, which asks first. With the voice agent
+on, `GET /voice/commands` starts with entries on how to draw (`draw.agent`), what to ask (`ask.agent`, V4.4) and what to show
+(`camera.agent`, V4.5), which are no catalogue commands.
 
 ## 6. Voice decision contract (`VoiceDecision`)
 
@@ -365,7 +370,8 @@ catalogue commands.
   "question": "Remove DT3?" | null,
   "failed": false,                      // V4.3: an edit could not be stored; `say` tells why
   "is_answer": false,                   // V4.4: `say` answers a question, so it stays on screen longer
-  "look": "5f0c..." | null              // V4.4: carry out the actions, then send a picture with this id (7.1)
+  "look": "5f0c..." | null,             // V4.4: carry out the actions, then send a picture with this id (7.1)
+  "look_at": "screen" | "camera" | "clip"  // V4.5: what the picture is to be of
 }
 ```
 
@@ -380,7 +386,8 @@ engine sends none, so no gate applies there). A final is **unreliable** when `no
 GRIDWRIGHT_VOICE_NO_SPEECH_MAX` (default 0.6) or `avg_logprob < GRIDWRIGHT_VOICE_LOGPROB_MIN` (default -1.0). For an
 unreliable final:
 
-- decisions of kind `ui` and `dictate` apply unchanged (navigation is harmless and visible; typed text is reviewed);
+- decisions of kind `ui` and `dictate` apply unchanged (navigation is harmless and visible; typed text is reviewed), except for
+  the camera (V4.5): turning it on or photographing with it is held back like the ones below, and a "yes" then does it;
 - decisions of kind `control` (any control) and `chat` (tier 1 or 3) become `kind: "none"` with
   `low_confidence: true` and `say: 'Did you say "<text>"?'`; `command_id`, `control` and `chat_text` stay filled so a
   client could offer a retry.
@@ -399,11 +406,12 @@ available to the chat agents and to director mode (`?uiHook=1`).
 |---|---|---|
 | `set_view` | `view: "geo" \| "schematic"` | Switch the main view (opens the active feeder's SLD for `schematic`) |
 | `zoom` | `zoom: "in" \| "out" \| "fit" \| number` | Map zoom one step, fit to the active feeder or selection, or an absolute level; in the Schematic view the diagram zooms instead (1.4× per step) and a number is a percentage, 100 = 1:1. Voice sends a number only in the matching unit (C2): `zoom.level` (0–22) in the geo view, `zoom.percent` (10–800) in the Schematic view; any other combination goes to the chat |
-| `open_panel` | `panel: "chat" \| "drawer" \| "hierarchy" \| "layers" \| "search" \| "findings" \| "properties" \| "map_toolbar"` | Open or show that panel (hierarchy and layers are both the drawer's Network tab; `map_toolbar` is the toolbar at the bottom of the map and of the diagram, closed: folded into its "Tools" tab) |
+| `open_panel` | `panel: "chat" \| "drawer" \| "hierarchy" \| "layers" \| "search" \| "findings" \| "properties" \| "map_toolbar" \| "help" \| "camera"` | Open or show that panel (hierarchy and layers are both the drawer's Network tab; `map_toolbar` is the toolbar at the bottom of the map and of the diagram, closed: folded into its "Tools" tab; V4.5: `help` is the "What can I say?" list, `camera` turns the camera on or off) |
 | `close_panel` | `panel` as above, or `"all"` | Close it (`findings` clears the findings, as the panel's close button); `all` closes everything except the assistant, where the mic and its state are shown |
 | `clear_selection` | – | Empty the map and SLD selection, close the properties panel |
 | `clear_route` | – | Remove the drawn route |
 | `select_elements`, `zoom_to_element`, `open_properties`, `network_changed` | `ids`, `id`, `id`, `feeder` + `ids` | The voice agent's (V4), by ref: see [voice-agent.md §12](voice-agent.md). `zoom_to_element` also selects a device, without opening the drawer |
+| `read_sketch` | `name?`, `substation?` (code), `voltage_kv?` | V4.5: photograph the drawing in front of the camera and import it; the review opens ([voice-agent.md §11](voice-agent.md)) |
 | `show_clearances` | `feeder` | The chat agents' (3D view, 2026-12-27): the 3D view with the clearance check open ([29](flows/29-3d-view.md)) |
 
 The backend validates action types against this list (`gridwright.voice.actions.UI_ACTION_TYPES`), and a test checks
@@ -553,7 +561,7 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | **V1** (built and verified 2026-12-20) | Gridwright Voice service (STT + VAD, WS + OpenAI-compatible HTTP, CLI, tests, docs); `gridwright.voice` (catalogue, ScreenContext, Tier 1 router with the confidence gate, `/voice/route`, `/voice/stream` proxy, `/voice/status`, `/voice/commands`); screen context on every chat message; frontend voice feature (command and dictation modes, AudioWorklet capture, Web Speech fallback, new UI actions); `start.ps1` / `stop.ps1` integration |
 | V2 | Drawing by voice: the `draw_cursor` in the screen context, `draw.*` catalogue commands mapped to `edit_feeder` through the rule planner, and Tier 2 small-LLM matching against the catalogue |
 | V3 | Spoken replies (Kokoro `POST /v1/audio/speech`), a wake word, per-user vocabulary, an utterance log in the database with an evaluation set |
-| V4 (accepted 2026-12-25; V4.1 to V4.4 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
+| V4 (accepted 2026-12-25; V4.1 to V4.5 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
 
 ## Change history
 
@@ -574,3 +582,4 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | 2026-12-27 | The hint for Whisper ends in plain sentences (catalogue key `spoken`) instead of the commands' examples in a list, and `start` carries no `hotwords` any more (5, 7.2): far fewer short commands misheard, and no repetition loops (measured in `gridwright-voice/docs/models.md`). `units_written` also reads the dash in "TR 7-1000 kVA" as "to", and a lone "and do." or "on you." as "Undo." (5). |
 | 2026-12-27 | **V4.4** ([voice-agent.md](voice-agent.md)): `is_answer` and `look` in the decision (6), `POST /voice/look`, `ask.agent` in `/voice/commands` (5, 7.1). |
 | 2026-12-27 | "Open the tools" opens the toolbar on screen: `map_toolbar` stood for a signal that no component showed; it is the toolbar behind the "Tools" tab now, in both views (4, 6.1). Catalogue 2026.12.5: the words "tool", "toolbox", "tools menu" and "tools bar", "toolbar" read back, and what Whisper `base` makes of "close tools" and "hide tools" ("close to als", "high tools") as corrections (5). |
+| 2026-12-27 | **V4.5** ([voice-agent.md](voice-agent.md)): the camera. Catalogue 2026.12.6 with `camera.on`, `camera.off` and `camera.sketch`, 35 commands, and the "What can I say?" list opened and closed like a panel (5); `look_at` in the decision, no camera on words that are not sure (6); the action `read_sketch`, the panels `camera` and `help` (6.1); `camera` in the screen context (4) and in `/voice/status`, `camera.agent` in `/voice/commands` (7.1). |

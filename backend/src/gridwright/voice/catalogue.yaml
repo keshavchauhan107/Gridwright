@@ -10,7 +10,7 @@
 # ends. `{slot}` is replaced by a named group, resolved by the resolver named in `slots`:
 #   feeder, feeder_or_active, overlay, number, zoom_level (geo view, 0-22), zoom_percent (Schematic view, 10-800),
 #   view, panel, text, study_type (a spoken study name -> its Gridwright Study id), study (the study on screen or the last
-#   one; it needs no placeholder).
+#   one; it needs no placeholder), camera (the browser has one) and camera_on (it is on; neither needs a placeholder).
 # Commands are tried in order; the first one whose pattern matches and whose slots all resolve wins. When the words
 # fit a pattern but a slot does not resolve (an unknown or ambiguous feeder, no feeder open, no study on screen, a
 # number that is not one grammatical number, a zoom in the other view's unit), the next commands are tried, and in
@@ -29,7 +29,7 @@
 # number slot), `panel` one of the panels (close_panel also "all").
 # Bump `version` whenever commands change.
 
-version: "2026.12.5"
+version: "2026.12.6"
 
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation]
@@ -172,6 +172,41 @@ commands:
     actions: [{type: zoom, zoom: "{percent}"}]
     say: Zoom to {percent} percent
 
+  # ------------------------------------------------------------------------------------------------ camera
+  # Before the panels, whose words it shares. Only words that name the camera turn it on, and an unsure transcript does not
+  # (gridwright.voice.router). A drawing is read when the camera is on; else the words go to the voice agent, which asks.
+  - id: camera.on
+    kind: ui
+    patterns:
+      - "(turn|switch|put) on (the |my )?(camera|webcam|video)"
+      - "(turn|switch|put) (the |my )?(camera|webcam|video) on"
+      - "(open|start|show|use|enable) (the |my )?(camera|webcam|video)"
+      - "(camera|webcam|video) on"
+    slots: {camera: camera}
+    examples: ["turn on the camera", "switch the webcam on", "open the camera", "camera on"]
+    actions: [{type: open_panel, panel: camera}]
+    say: Camera on
+
+  - id: camera.off
+    kind: ui
+    patterns:
+      - "(turn|switch) off (the |my )?(camera|webcam|video)"
+      - "(turn|switch) (the |my )?(camera|webcam|video) off"
+      - "(close|stop|hide|disable) (the |my )?(camera|webcam|video)"
+      - "(camera|webcam|video) off"
+    examples: ["turn off the camera", "switch the webcam off", "close the camera", "camera off"]
+    actions: [{type: close_panel, panel: camera}]
+    say: Camera off
+
+  - id: camera.sketch
+    kind: ui
+    patterns:
+      - "(read|scan|import|take in|bring in|photograph) (this|that|the|my) (paper |hand ?drawn |printed )?(sketch|drawing|diagram|sld|single line)( in| into the app| (from|with) the camera)?"
+    slots: {camera: camera_on}
+    examples: ["read this sketch", "import the drawing", "scan my hand drawn diagram"]
+    actions: [{type: read_sketch}]
+    say: Reading the drawing
+
   # ------------------------------------------------------------------------------------------------ panels
   - id: panel.close_all
     kind: ui
@@ -187,7 +222,8 @@ commands:
       - "go to (the )?{panel}( panel| tab)?"
     slots: {panel: panel}
     examples: ["open the layers", "open the tools", "show the hierarchy", "open findings", "show the chat panel",
-               "open search", "open the properties panel", "open the drawer", "show the toolbar", "go to the findings"]
+               "open search", "open the properties panel", "open the drawer", "show the toolbar", "go to the findings",
+               "open the list of commands"]
     actions: [{type: open_panel, panel: "{panel}"}]
     say: Opened {panel}
 
@@ -195,7 +231,8 @@ commands:
     kind: ui
     patterns: ["(close|hide|dismiss) (the )?{panel}( panel| tab| pane| window| list)?"]
     slots: {panel: panel}
-    examples: ["close the chat", "close the tools", "hide the layers panel", "close findings", "close the properties"]
+    examples: ["close the chat", "close the tools", "hide the layers panel", "close findings", "close the properties",
+               "close the help", "close the what can I say list"]
     actions: [{type: close_panel, panel: "{panel}"}]
     say: Closed {panel}
 
@@ -403,8 +440,9 @@ commands:
   - id: control.help
     kind: control
     control: help
-    patterns: ["what can i say", "what (can|should) i (say|ask)", "help", "(show )?(the )?voice commands",
-               "what commands (are there|can i use|do you understand)", "(show )?(the )?voice help"]
+    # "show the voice commands" is panel.open: the same list
+    patterns: ["what can i say", "what (can|should) i (say|ask)", "help", "(the )?voice commands",
+               "what commands (are there|can i use|do you understand)", "(the )?voice help"]
     examples: ["what can I say", "voice commands", "help", "what should I ask", "what commands are there",
-               "show the voice help"]
+               "voice help"]
     say: Here is what you can say

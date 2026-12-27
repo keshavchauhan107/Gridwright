@@ -174,7 +174,8 @@ Presentational components (`ThreadHeader`, `WelcomeScreen`, `UserMessage`, `Assi
 3. [app.ts:9](../../frontend/src/app/app.ts#L9) `App` (`app-root`, OnPush) lays out a CSS grid: map column
    `minmax(0, 1fr)` and a chat column of 470 px (380 px under 1100 px viewport width). The map column stacks
    `<app-map-view>` (absolutely positioned to fill it), and conditionally `<app-sketch-review>` when
-   `store.sketchJob()` is set and `<app-sketch-upload>` when `store.sketchUploadOpen()` is true. A toast at the
+   `store.sketchJob()` is set, `<app-sketch-upload>` when `store.sketchUploadOpen()` is true and `<app-camera>` while the camera
+   is on. A review needs 890 px: where the column has less, the left panel folds until it is closed. A toast at the
    bottom shows `store.toast()` with tone classes `info` / `error` / `success`.
 4. `App.ngOnInit` calls `WorkspaceStore.init()` ([workspace.store.ts:54](../../frontend/src/app/core/workspace.store.ts#L54)):
    `GET /api/v1/meta` → `meta` signal (on failure the toast says the API cannot be reached), then
@@ -265,6 +266,13 @@ form, shared by the SLD inspector and the map's device sheet ([24](24-sld-diagra
 - `AssistantMessageComponent` renders markdown via `MarkdownPipe` (`marked`, bound with `[innerHTML]` so Angular
   sanitises it), then the generative UI in a `@defer (on immediate)` block, then the "What I did" step timeline,
   then follow-up suggestions on the latest answer.
+
+**camera/** — [28](28-voice-control.md) steps 26b and 26c, [voice-agent.md §11](../voice-agent.md)
+
+- `CameraComponent` (`app-camera`, `@defer` in `App`): there while `store.camera()` is `starting` or `on`; it owns the `MediaStream` and
+  stops it when it goes. While the camera shows something it is `store.lens` (`picture(until?)`, `sent(image)`, `read(drawing)`) for the
+  voice controller and the action `read_sketch`. A photo for the chat goes to the composer (`VoiceComposer.addFiles`).
+- `camera-capture.ts`: the sharpest of a few frames, the clip as one numbered picture, the camera's problems in words. No Angular.
 
 **voice/** — section 4.8, [docs/voice-control.md](../voice-control.md)
 
@@ -365,8 +373,9 @@ message's `actions` to [`WorkspaceStore.applyActions()`](../../frontend/src/app/
 | `set_view` | `setView(view)` (Schematic opens the active feeder's SLD; `3d` the 3D view) |
 | `show_clearances` | the 3D view with the clearance check open: `mapCommands.next({kind: 'clearances'})` |
 | `zoom` | `zoom('in' \| 'out' \| 'fit' \| n)`: `mapCommands.next({kind: 'zoom', step: ±1})` or `{level: n}`; the map view zooms MapLibre, the SLD view zooms its diagram (step 1.4×, a number is a percentage there); `fit` frames the selected device, else the active feeder, else the ticked feeders (Schematic: `sldFocus`) |
-| `open_panel` | `openPanel(panel)`: `chat` → `chatCollapsed` false; `drawer` → `drawerCollapsed` false; `hierarchy` / `layers` → `openDrawer('hierarchy')` (the Network tab is the layers panel); `properties` → `openDrawer('properties')` (toast when nothing is selected); `search` → `searchOpen`; `findings` → `findingsMinimised` false (toast when there are none); `map_toolbar` → `toolbarCollapsed` false (the toolbar at the bottom of both views, out of its "Tools" tab) |
-| `close_panel` | `closePanel(panel)`: the reverse; `findings` clears them (as the panel's ×); `properties` collapses the drawer when it shows Properties; `all` closes the drawer, search, findings, toolbar and SLD strip but not the assistant (the mic lives there) |
+| `open_panel` | `openPanel(panel)`: `chat` → `chatCollapsed` false; `drawer` → `drawerCollapsed` false; `hierarchy` / `layers` → `openDrawer('hierarchy')` (the Network tab is the layers panel); `properties` → `openDrawer('properties')` (toast when nothing is selected); `search` → `searchOpen`; `findings` → `findingsMinimised` false (toast when there are none); `map_toolbar` → `toolbarCollapsed` false (the toolbar at the bottom of both views, out of its "Tools" tab); `help` → `voiceHelpOpen`; `camera` → `camera` `starting`, which brings the panel (toast when there is none) |
+| `close_panel` | `closePanel(panel)`: the reverse; `findings` clears them (as the panel's ×); `properties` collapses the drawer when it shows Properties; `all` closes the drawer, search, findings, toolbar, the help, the camera and the SLD strip but not the assistant (the mic lives there) |
+| `read_sketch` | `cameraOn()`, then the camera panel's `read({name, substation, voltage_kv})`: photo → sketch import → review; a toast when the camera is off |
 | `clear_selection` | `selected` null, `sldSelected` empty, `mapCommands.next({kind: 'clear_selection'})` (map highlight cleared, SLD editor selection emptied), drawer back to Network |
 | `clear_route` | `route.set(null)` |
 
@@ -517,6 +526,8 @@ Browser storage (per viewer, best effort, wrapped in try/catch):
 | `selected` | device whose properties panel is open |
 | `sketchJob`, `sketchUploadOpen` | sketch review / upload overlays |
 | `loading`, `toast` | feeder loading flag; current toast (auto-cleared after 4.5 s) |
+| `camera` | `off`, `starting`, `on`; `null` when this computer has none or the server does not allow it |
+| `voiceHelpOpen` | the "What can I say?" list is open (`VoiceService.helpOpen` is the same signal) |
 | `searchOpen`, `findingsMinimised` | the map search box is open; the findings panel is folded (both settable by `open_panel` / `close_panel`) |
 | `sldSelected` | what is selected in the SLD editor as network refs (`type`, `id`; ≤ 50), published by `SldViewComponent.onSelection` for the screen context |
 | `lastStudyId` | the last Gridwright Study whose overlay was drawn (screen context `last_study_id`) |
@@ -572,6 +583,7 @@ The frontend persists nothing on the server by itself; every durable change is a
 | `DIAGRAM_ZOOM_STEP` in `sld-view.component.ts` | 1.4 | one spoken zoom step in the Schematic view |
 | `SELECTION_CAP` in `screen-context.ts` | 50 | selected items sent in the screen context |
 | `RECOGNISED_MS` (`voice.service.ts`), `CONTEXT_DEBOUNCE_MS` (`voice-controller.ts`) | 2600 ms, 400 ms | how long "✓ command" shows; screen-context updates to a stream |
+| `SETTLE_MS`, `IDLE_MS` (`camera.component.ts`), `CAMERA_WAIT_MS` (`workspace.store.ts`) | 5 s, 180 s, 20 s | time to hold something up to a camera that has just come on; it goes off when unused; how long one may take to start |
 | `REPLY_MS` (`voice.service.ts`), `PICTURE_WAIT_MS` (`screen-picture.ts`), `SETTLE_MS` (`map-picture.ts`) | 60 s, 6 s, 2.5 s | how long an answer stays; how long a picture of the screen is waited for; how long of that the map gets to come to rest |
 | `FRAME` (`audio-capture.ts`), `readyTimeoutMs`, `STOP_WAIT_MS`, `MAX_BUFFERED` (`gridwright-voice-session.ts`) | 2048 samples (~43 ms at 48 kHz), 20 s, 30 s, 1 MiB | capture frame, wait for `ready`, wait for the server's close (and the last `final`) after stop, unsent audio beyond which frames are dropped |
 | `STALE_AFTER_SEND_MS` (voice) | 1.5 s | a dictated decision this soon after a message was sent is dropped (the words began before the send) |
@@ -592,6 +604,7 @@ The frontend persists nothing on the server by itself; every durable change is a
 | [features/voice/screen-context.spec.ts](../../frontend/src/app/features/voice/screen-context.spec.ts) | empty values dropped (false and 0 kept), feeder, selection, overlay and rounded map camera, selection capped at 50 without duplicates, SLD state, feeder code / name caps, `dropEmpty` | same |
 | [features/voice/voice-decision.spec.ts](../../frontend/src/app/features/voice/voice-decision.spec.ts) | `applyDecision` with a fake target: ui, chat (model override, busy turn), every control, dictate, dictate mode, none (ignored; with `say` an info toast in both modes); `chatFallback`; `groupCommands`, `parseCommands` (help) | same |
 | [features/map/map-toolbar.spec.ts](../../frontend/src/app/features/map/map-toolbar.spec.ts) | the toolbar as shown: folded into its "Tools" tab and unfolded by `close_panel` / `open_panel` and by a click | same |
+| [features/camera/camera.component.spec.ts](../../frontend/src/app/features/camera/camera.component.spec.ts), [camera-capture.spec.ts](../../frontend/src/app/features/camera/camera-capture.spec.ts) | the stream's life, the countdown, stills, clips, the photo for the import and the chat, what was sent, off when unused | same |
 | voice service / controller / live-draft specs (`features/voice/`) | status `error` → toast mapping, the stop wait (`STOP_WAIT_MS`, finals applied, cap toast), browser speech routed in both modes, `LiveDraft` (interim words, settled phrases while routed, decisions replacing or removing their words, user edits win), `messageSent()` and stale finals in dictate mode (104 frontend specs in 16 files after the 2026-12-20 fixes) | same |
 | [features/voice/pcm.spec.ts](../../frontend/src/app/features/voice/pcm.spec.ts) | float → PCM16 clipping, 48 kHz → 16 kHz averaging, 16 kHz passthrough, output length at 44.1 / 48 kHz, chunked = whole, speech-band level kept, invalid rates, little-endian bytes | same |
 | [backend/tests/e2e/test_ui.py](../../backend/tests/e2e/test_ui.py) | real backend + built app in Chrome (Playwright): toolbar, map and chat; hand-drawn SLD review; device properties and equipment picker | `cd frontend && npx ng build`, then `cd ../backend && uv run pytest -m e2e` (skipped without Playwright, Chrome or the build) |
@@ -632,6 +645,7 @@ steps, its Change history, the [README](README.md) change log.
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | Voice agent V4.5 ([28](28-voice-control.md) §11): the camera panel, its button in the composer, signals `camera` and `voiceHelpOpen`, UI action `read_sketch`, panels `camera` and `help` | `features/camera/*`, `features/voice/*`, `core/workspace.store.ts`, `core/models.ts`, `app.ts`, `features/chat/composer/composer.component.ts` |
 | 2026-12-27 | 3D view: `features/scene3d/` (lazy chunk), signal `threeD`, UI action `show_clearances`, view `3d` in `focus_feeder`, `set_view` and `show_overlay`, map commands `look` and `clearances`; feeder maps are requested once and four at a time | `features/scene3d/*`, `features/map/map-view.component.ts`, `core/workspace.store.ts`, `core/models.ts` |
 | 2026-12-27 | `open_panel` / `close_panel` `map_toolbar` fold the toolbar that is on screen (`toolbarCollapsed`), in both views; `mapToolbarOpen`, which no component read, is gone. "What can I say?" gives every command of a section its turn (`groupCommands`) | core/workspace.store.ts, features/voice/screen-context.ts, features/voice/voice-help.component.ts |
 | 2026-12-27 | Voice agent V4.4 ([28](28-voice-control.md) §11): the answer card, "Looking at the screen…", pictures of the map and the diagram. The tooltip of a control that was pressed stays away until the pointer has left it, and a tooltip opens on focus only for the keyboard (`tooltips.spec.ts`) | features/voice, features/map/map-picture.ts, features/sld/sld-view.component.ts, features/chat/composer, core/tooltips.ts, core/workspace.store.ts |

@@ -18,6 +18,7 @@ from gridwright.voice.models import Asks, VoiceDecision
 from gridwright.voice.selectors import Drawn, selected_refs, short
 
 if TYPE_CHECKING:
+    from gridwright.voice.agent import Looking
     from gridwright.voice.drawing.draft import Draft
 
 ASK_TTL_S = 90.0  # a question or a read-back is forgotten after this long
@@ -55,18 +56,21 @@ class Waiting:
     options: tuple[str, ...] = ()  # refs of the elements the question offers
     rest: tuple[ToolCall, ...] = ()
     heard: str = ""  # the utterance the calls came from
+    on_sight: bool = False  # the calls came from a picture of the camera: they are read back once complete
     until: float = field(default_factory=_until)
 
 
 @dataclass
 class Pending:
-    """An edit read back to the user, carried out on "yes": a ``draft``, or the undoing of the history record ``undo``."""
+    """What is done on "yes": an edit read back to the user (a ``draft``, or the undoing of the history record ``undo``), or
+    turning the camera on (a ``decision`` alone) and then what it is for: an action of the decision, or a picture."""
 
     question: str
     draft: Draft | None = None
-    decision: VoiceDecision | None = None  # what the browser gets once the draft is applied
-    waiting: Waiting | None = None  # a question of the same reply that comes after the "yes"
+    decision: VoiceDecision | None = None  # what the browser gets, once the draft is applied if there is one
+    then: Pending | Waiting | None = None  # a question of the same reply that comes after the "yes"
     undo: int | None = None
+    looking: Looking | None = None  # the picture of the camera the model asked for
     until: float = field(default_factory=_until)
 
 

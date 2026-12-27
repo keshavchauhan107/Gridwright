@@ -17,7 +17,7 @@ export class LiveDraft {
   /** The draft as last written here; null when nothing of ours is shown (the whole draft is then the base). */
   private shown: string | null = null;
 
-  constructor(private readonly composer: () => VoiceComposer | null) {}
+  constructor(private readonly composer: () => Pick<VoiceComposer, 'draft' | 'setDraft'> | null) {}
 
   /** Words in progress; empty removes them. */
   interim(words: string, id?: string): void {
