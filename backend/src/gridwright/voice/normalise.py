@@ -14,6 +14,32 @@ _SPACE = re.compile(r"\s+")
 _PUNCT = re.compile(r"[^\w\s.']|_")
 _DOT = re.compile(r"(?<!\d)\.|\.(?!\d)")
 _QUOTE = re.compile(r"(?<![a-z])'|'(?![a-z])")
+# What speech recognition makes of "kVA": "100 kV-a-transformer", "75 kV-a", "100 kV ADT", "20 kV a loads", "the 250 kVa1".
+# "At 11 kV a transformer" is a voltage. Of "to" before a size: "the rating of TR 7-1000 kVA". And of "undo": "On do that",
+# and said alone "and do." or "on you." (only alone: "and do a validation" is a request).
+_MISHEARD = tuple(
+    (re.compile(heard, re.I), written)
+    for heard, written in (
+        (r"(?<![a-z])([km])\.?v[.-]a(r?)-(?=[a-z])", r"\1VA\2 "),
+        (r"(?<![a-z])([km])\.?v[.-]a(r?)\b", r"\1VA\2"),
+        (r"(\d\s?)kv a(?=dts?\b)", r"\1kVA "),
+        (r"(\d\s?)kv a(?=\s+(?:each|ones?|loads|transformers|dts)\b|\s*(?:$|[.,;!?]))", r"\1kVA"),
+        (r"(\d\s?)kva1\b", r"\1kVA one"),
+        (
+            r"\b((?!(?:of|to|by|at|with|from|or|and)\b)[a-z]+[\s-]?\d+)-(?=\d[\d,.]*\s?(?:[km]va|kw|kvar|kwh)\b)",
+            r"\1 to ",
+        ),
+        (r"^\s*on do\b", "Undo"),
+        (r"^\s*(?:and do|on you)(?=\W*$)", "Undo"),
+    )
+)
+
+
+def units_written(text: str) -> str:
+    """The text with sizes written as they were said, whatever speech recognition made of them."""
+    for heard, written in _MISHEARD:
+        text = heard.sub(written, text)
+    return text
 
 
 class Normaliser:

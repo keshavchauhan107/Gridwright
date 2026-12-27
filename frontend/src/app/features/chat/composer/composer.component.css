@@ -52,6 +52,13 @@ textarea { width: 100%; border: 0; outline: 0; resize: none; font: inherit; font
 .voice-line .help { flex: none; width: 20px; height: 20px; border: 0; border-radius: 6px; padding: 0; background: var(--surface-2); color: var(--muted);
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .voice-line .help:hover, .voice-line .help[aria-expanded=true] { color: var(--text); background: var(--brand-soft); }
+.voice-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--brand-soft); font-size: 12.5px; color: var(--text); }
+.voice-ask .text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.voice-ask button { flex: none; padding: 3px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text);
+  font: inherit; font-weight: 600; cursor: pointer; }
+.voice-ask button:hover { background: var(--surface-2); }
+.voice-ask .yes, .voice-ask .yes:hover { border-color: transparent; background: var(--brand); color: #fff; }
 .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
 .pulse.wait { background: var(--muted); }
 @keyframes pulse { 50% { opacity: .3; transform: scale(.7); } }

@@ -275,11 +275,14 @@ class Settings(BaseSettings):
     # decision waits for the transcript, and cost_saver asks the model only when the catalogue does not match.
     voice_agent_early: bool = True
     voice_agent_send_audio: bool = True  # the utterance audio goes with each call to a model that takes audio
-    voice_agent_timeout_seconds: float = 8.0  # a slower answer falls back to the catalogue
+    voice_agent_timeout_seconds: float = 12.0  # a slower answer falls back to the catalogue
     # No answer after this long: the same request goes again and the first answer wins (free endpoints stall now and
     # then for many seconds; most answers take about a second). 0 = off.
     voice_agent_hedge_seconds: float = 3.0
     voice_agent_recent_turns: int = 4  # earlier utterances and what was done, sent to the model as "Recent"
+    # Drawing by voice: a change to equipment that was there before is read back first and made on "yes". What was drawn
+    # by voice in the same conversation is changed at once ("undo" takes it back). Removing is always read back.
+    voice_agent_confirm_changes: bool = True
 
     @field_validator(
         "database_url",

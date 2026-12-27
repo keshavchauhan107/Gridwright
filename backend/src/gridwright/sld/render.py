@@ -4,6 +4,7 @@
 
 * without a stored document, or with one whose source is ``auto``, the automatic layout
   (:mod:`gridwright.sld.layout`); drawing-only symbols, annotations and sheets of the stored one are kept;
+* the automatic layout keeps a busbar upright that is so in the stored document (:func:`turned`);
 * with a placed document (``user``, ``migrated``, ``vision``...): the fields rendered from the network (name,
   state, equipment, params) are refreshed, and when the document still draws exactly this network
   (``plan`` yields no commands) it is returned as it is, whatever the planner drew;
@@ -19,6 +20,7 @@ centre of a 40-unit box, ``SldEnd``, ``route``) is converted by :func:`from_lega
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from gridwright.domain.equipment import EquipmentLibrary
@@ -63,14 +65,19 @@ from gridwright.sld.layout import auto_layout
 from gridwright.sld.sync import DiagramMappingError, plan
 
 _RENDERED = ("name", "state", "equipment", "params")
+BAR_SPAN = 120.0  # a junction drawn as a busbar
 
 
 def render(
-    net: FeederNetwork, stored: DiagramFile | None = None, library: EquipmentLibrary | None = None
+    net: FeederNetwork,
+    stored: DiagramFile | None = None,
+    library: EquipmentLibrary | None = None,
+    vertical: Collection[str] = (),
 ) -> DiagramFile:
-    """The diagram of ``net``: ``stored`` reconciled with the network, or the automatic layout."""
+    """The diagram of ``net``: ``stored`` reconciled with the network, or the automatic layout. ``vertical``: nodes whose
+    busbar is drawn upright if it is new."""
     if stored is None:
-        return auto_layout(net, library)
+        return auto_layout(net, library, vertical)
     if stored.source is SldSource.AUTO:
         return relayout(net, stored, library)
     refreshed = refresh(net, stored, library)
@@ -80,17 +87,82 @@ def render(
         consistent = False
     if consistent:
         return refreshed
-    return rebuild(net, auto_layout(net, library), refreshed, keep=True)
+    return rebuild(net, auto_layout(net, library, vertical), refreshed, keep=True)
 
 
 def relayout(
-    net: FeederNetwork, stored: DiagramFile | None = None, library: EquipmentLibrary | None = None
+    net: FeederNetwork,
+    stored: DiagramFile | None = None,
+    library: EquipmentLibrary | None = None,
+    bars: Mapping[str, str | None] | None = None,
 ) -> DiagramFile:
-    """The automatic layout; drawing-only items, annotations and sheets of ``stored`` are kept."""
-    fresh = auto_layout(net, library)
+    """The automatic layout; drawing-only items, annotations and sheets of ``stored`` are kept, and so are the busbars an
+    automatic layout had upright. ``bars``: busbars to turn (:func:`turned`)."""
+    upright = (
+        {n for n, how in bar_directions(stored).items() if how == "vertical"} if _is_auto(stored) else set()
+    )
+    for node, how in (bars or {}).items():
+        if how is not None:
+            (upright.add if how == "vertical" else upright.discard)(node)
+    fresh = auto_layout(net, library, upright)
     if stored is None:
         return fresh
     return rebuild(net, fresh, stored, keep=False).stamp(source=SldSource.AUTO, underlay=None)
+
+
+def _is_auto(stored: DiagramFile | None) -> bool:
+    return stored is not None and stored.source is SldSource.AUTO
+
+
+def bar_directions(doc: DiagramFile | None) -> dict[str, str | None]:
+    """How the busbars of a diagram are drawn: node -> "vertical" or "horizontal"."""
+    out: dict[str, str | None] = {}
+    for bus in doc.buses if doc else ():
+        ref = parse_ref(bus.ref)
+        if ref is not None and ref[0] == "node" and bus.layout is not None:
+            out.setdefault(ref[1], "vertical" if bus.layout.rot in (90, 270) else "horizontal")
+    return out
+
+
+def turned(
+    net: FeederNetwork,
+    stored: DiagramFile | None,
+    bars: Mapping[str, str | None],
+    library: EquipmentLibrary | None = None,
+) -> DiagramFile:
+    """The diagram with the busbars at these nodes "vertical" or "horizontal" (None: as they are). The automatic layout
+    makes room for them; in a placed document they turn where they are, and a node drawn as a mere junction becomes a
+    busbar."""
+    if stored is None or _is_auto(stored):
+        return relayout(net, stored, library, bars)
+    doc = render(net, stored, library, {n for n, how in bars.items() if how == "vertical"})
+    for node, how in bars.items():
+        _draw_bar(doc, node_ref(node), how)
+    return doc
+
+
+def _draw_bar(doc: DiagramFile, ref: str, how: str | None) -> None:
+    bus = next((b for b in doc.buses if b.ref == ref and b.layout is not None), None)
+    if bus is None:
+        junction = next((j for j in doc.junctions if j.ref == ref and j.layout is not None), None)
+        if junction is None or junction.layout is None:
+            return
+        bus = Bus(
+            id=junction.id,
+            name=junction.name,
+            ref=ref,
+            layout=BusLayout(at=junction.layout.at, span=BAR_SPAN),
+        )
+        doc.junctions.remove(junction)
+        doc.buses.append(bus)
+    elif how is None or how == ("vertical" if bus.layout and bus.layout.rot in (90, 270) else "horizontal"):
+        return
+    assert bus.layout is not None
+    bus.layout = bus.layout.model_copy(update={"rot": 90 if how == "vertical" else None})
+    points = doc.points()
+    for wire in doc.wires:
+        if bus.id in (end_item(wire.ends[0])[0], end_item(wire.ends[1])[0]):
+            wire.path = points.route(*wire.ends)
 
 
 def refresh(net: FeederNetwork, stored: DiagramFile, library: EquipmentLibrary | None = None) -> DiagramFile:
@@ -497,4 +569,6 @@ def from_legacy(data: dict[str, Any]) -> DiagramFile:
     return doc
 
 
-__all__ = ["GRID", "from_legacy", "is_legacy", "load_document", "refresh", "relayout", "render"]
+__all__ = [
+    "GRID", "bar_directions", "from_legacy", "is_legacy", "load_document", "refresh", "relayout", "render", "turned",
+]  # fmt: skip

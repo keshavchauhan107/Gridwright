@@ -43,9 +43,10 @@ class Settings(BaseSettings):
     device: Device = "auto"
     compute_type: str = "auto"  # auto -> float16 on CUDA, int8 on CPU
     language: Language = "en"
-    beam_size: int = Field(default=1, ge=1, le=10)
-    # 0 = up to 8 threads (stt.cpu_threads): CTranslate2's own default of 4 was ~30 % slower on this laptop CPU
+    beam_size: int = Field(default=5, ge=1, le=10)  # for finals the quick pass is unsure of (docs/models.md section 5)
+    # 0 = one thread per core, at most 8 (stt.cpu_threads)
     cpu_threads: int = Field(default=0, ge=0)
+    raise_priority: bool = True  # `serve` runs before ordinary processes, on Windows (stt.raise_priority)
     stt_workers: int = Field(default=1, ge=1, le=8)  # bounded executor for blocking CTranslate2 calls
     models_dir: Path = DEFAULT_MODELS_DIR
     preload: bool = True
@@ -56,7 +57,7 @@ class Settings(BaseSettings):
     energy_threshold_db: float = -45.0
     partial_interval_ms: int = Field(default=600, ge=0)  # 0 = no partials
     silence_ms: int = Field(default=500, ge=100)
-    min_speech_ms: int = Field(default=200, ge=0)
+    min_speech_ms: int = Field(default=120, ge=0)  # a quick "no" has 190 ms after a browser's noise suppression
     max_utterance_s: float = Field(default=15.0, gt=0.5, le=30.0)  # Whisper's window is 30 s
     # Rate of stream audio when a start message gives none. The engine always runs at 16 kHz; other rates are resampled.
     sample_rate: int = Field(default=16000, ge=8000, le=48000)

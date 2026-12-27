@@ -11,6 +11,7 @@ import yaml
 from gridwright.agents.service import BUILTIN_PLANNER
 from gridwright.voice.actions import (
     AGENT_UI_ACTION_TYPES,
+    DRAW_UI_ACTION_TYPES,
     EXISTING_UI_ACTION_TYPES,
     PANELS,
     UI_ACTION_TYPES,
@@ -46,8 +47,12 @@ SCREEN = {
     "overlay": {"study_id": "st_1", "name": "voltage"},
     "last_study_id": "st_1",
 }
-# Commands that need another screen: a zoom percentage is spoken in the Schematic view (C2).
-SCREEN_FOR = {"zoom.percent": {**SCREEN, "view": "schematic"}}
+# Commands that need another screen: a zoom percentage is spoken in the Schematic view (C2), "it" with one selected.
+TRANSFORMER = {"type": "transformer", "id": "RVSD-11KV-000001:DT3"}
+SCREEN_FOR = {
+    "zoom.percent": {**SCREEN, "view": "schematic"},
+    "zoom.selected": {**SCREEN, "selection": [TRANSFORMER]},
+}
 EXAMPLES = [(c.id, example) for c in builtin_catalogue().commands for example in c.examples]
 PATTERNS = [(c.id, raw) for c in builtin_catalogue().commands for raw in c.patterns]
 
@@ -69,6 +74,18 @@ def test_every_pattern_has_an_example(command_id: str, pattern: str) -> None:
     assert command is not None
     compiled = command.compiled[command.patterns.index(pattern)]
     assert any(compiled.fullmatch(catalogue.normalise(e)) for e in command.examples), pattern
+
+
+def test_zoom_to_it_is_the_one_selected_element() -> None:
+    router = VoiceRouter(builtin_catalogue(), FEEDERS)
+    d = router.route("Zoom to it.", {**SCREEN, "selected": TRANSFORMER})
+    assert d.actions == [{"type": "zoom_to_element", "id": "transformer:RVSD-11KV-000001:DT3"}]
+    assert d.say == "Zoomed to DT3"
+    named = {**SCREEN, "selection": [{**TRANSFORMER, "label": "School road"}]}
+    assert router.route("zoom to the selection", named).say == "Zoomed to School road"
+    for screen in (SCREEN, {**SCREEN, "selection": [TRANSFORMER, {"type": "breaker", "id": "BRK-1"}]}):
+        assert router.route("zoom to it", screen).kind == "chat"  # which one? the agent knows, or asks
+    assert router.route("zoom to the feeder", SCREEN_FOR["zoom.selected"]).command_id == "zoom.fit"
 
 
 def test_v1_coverage() -> None:
@@ -97,10 +114,11 @@ def test_catalogue_actions_are_known_ui_actions() -> None:
     catalogue = builtin_catalogue()
     assert catalogue.action_types() <= UI_ACTION_TYPES
     assert set(VOICE_UI_ACTION_TYPES) <= catalogue.action_types()  # every new action has a spoken command
-    # the voice agent's actions (V4) have no catalogue command: only the agent emits them
-    assert not set(AGENT_UI_ACTION_TYPES) & catalogue.action_types()
-    total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(AGENT_UI_ACTION_TYPES)
-    assert len(UI_ACTION_TYPES) == total == 19
+    # the voice agent's actions (V4) have no catalogue command, but for "zoom to it"
+    agents = (*AGENT_UI_ACTION_TYPES, *DRAW_UI_ACTION_TYPES)
+    assert set(agents) & catalogue.action_types() == {"zoom_to_element"}
+    total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(agents)
+    assert len(UI_ACTION_TYPES) == total == 20
 
 
 def test_ui_action_types_match_the_frontend() -> None:
@@ -117,35 +135,42 @@ def test_ui_action_types_match_the_frontend() -> None:
     }
 
 
-def test_hotwords_and_prompt_for_grid_voice() -> None:
-    catalogue = builtin_catalogue()
-    assert "busbar" in catalogue.hotwords() and len(catalogue.hotwords()) <= 64
-    prompt = catalogue.prompt(["ASHBROOK 8261"])
-    assert len(prompt) <= PROMPT_MAX_CHARS
-    assert prompt.startswith("Grid planning terms: ASHBROOK 8261, busbar")
-    assert "switch to schematic" in prompt and "run a load flow" in prompt
-    # F1: no examples of the commands that act on their own; short noises must not be biased towards them
-    phrases = prompt.split("Commands: ", 1)[1].rstrip(".").split(", ")
-    for command in catalogue.commands:
-        if command.kind == "control" or command.id == "edit.undo":
-            assert not set(command.examples) & set(phrases), command.id
-    assert "confirm" not in phrases and "undo" not in phrases and "cancel" not in phrases
+class TestPrompt:
+    """What speech recognition is told to expect."""
 
+    def test_the_names_on_screen_the_terms_and_sentences_as_they_are_said(self) -> None:
+        prompt = builtin_catalogue().prompt(["NORTHFIELD VIA LAKESIDE", "2LK1-11KV-081869"])
+        assert prompt.startswith(
+            "Grid planning terms: NORTHFIELD VIA LAKESIDE, 2LK1-11KV-081869, busbar, feeder, breaker, "
+        )
+        assert ", substation. Validate the feeder. What if load grows 20 percent? " in prompt
+        assert prompt.endswith(" one on each transformer. Put 30 kW of solar on S2.")
+        assert len(prompt) <= PROMPT_MAX_CHARS
 
-def test_the_prompt_names_no_feeder() -> None:
-    """C4: no example that names a feeder or has 3+ digits ("open feeder ASHB 8261" biased the recogniser)."""
-    catalogue = builtin_catalogue()
-    bare = catalogue.prompt()
-    assert not re.search(r"\d{3,}", bare) and "ashb" not in bare.lower(), bare
-    assert len(bare) <= PROMPT_MAX_CHARS
-    # The active feeder that the stream adds stays, and the chat commands still fit within the cap (B9).
-    active = catalogue.prompt(["NORTHFIELD VIA LAKESIDE", "2LK1-11KV-081869"])
-    assert len(active) <= PROMPT_MAX_CHARS
-    assert active.startswith("Grid planning terms: NORTHFIELD VIA LAKESIDE, 2LK1-11KV-081869, busbar")
-    for phrase in ("validate the feeder", "what if load grows 20 percent", "run a load flow"):
-        assert phrase in active, (phrase, active)
-    commands = active.split("Commands: ", 1)[1]
-    assert not re.search(r"\d{3,}", commands) and "ashb" not in commands.lower()
+    def test_long_names_do_not_push_the_sentences_out(self) -> None:
+        catalogue = builtin_catalogue()
+        prompt = catalogue.prompt([f"SUBSTATION NUMBER {i} VIA A VERY LONG ROAD" for i in range(20)])
+        assert prompt.startswith("Grid planning terms: SUBSTATION NUMBER 0 VIA A VERY LONG ROAD, ")
+        assert prompt.endswith(f". {' '.join(catalogue.spoken)}") and len(prompt) <= PROMPT_MAX_CHARS
+
+    def test_no_word_in_it_acts_on_its_own(self) -> None:
+        """F1: the words of a prompt turn up in the transcripts of short noises."""
+        catalogue = builtin_catalogue()
+        words = set(catalogue.normalise(catalogue.prompt()).split())
+        assert not words & {"yes", "no", "okay", "confirm", "approve", "reject", "cancel", "stop", "undo"}
+        router = VoiceRouter(catalogue, FEEDERS)
+        for sentence in catalogue.spoken:
+            routed = router.route(sentence, SCREEN)
+            assert routed.kind != "control" and routed.command_id != "edit.undo", sentence
+
+    def test_kilowatt_hours_are_not_in_it(self) -> None:
+        """With "50 kWh" in the prompt, "hang a forty kilowatt load on ..." was written "Hang a 40 kWh on ..."."""
+        assert "kwh" not in builtin_catalogue().prompt().lower()
+
+    def test_it_names_no_feeder(self) -> None:
+        """C4: speech recognition would hear that feeder's name, or its number, in others."""
+        bare = builtin_catalogue().prompt()
+        assert not re.search(r"\d{3,}(?! (?:kVA|metres)\b)", bare) and "ashb" not in bare.lower()
 
 
 def test_help_lists_every_command() -> None:

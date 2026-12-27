@@ -1,7 +1,7 @@
 # Gridwright Voice command catalogue: the single source of the spoken vocabulary (docs/voice-control.md section 5).
 #
 # One file gives the Tier 1 matcher (gridwright.voice.router), the "What can I say?" help (GET /api/v1/voice/commands),
-# the `prompt` and `hotwords` sent to the Gridwright Voice service at the start of each stream, and test cases
+# the `prompt` sent to the Gridwright Voice service at the start of each stream (`vocabulary` and `spoken`), and test cases
 # (tests/unit/test_voice_catalogue.py): every `examples` entry must route to its own command, and every pattern must
 # be matched by at least one of its command's examples.
 #
@@ -27,14 +27,31 @@
 # capacity", "N-1 contingency") and a number keeps a spoken "percent"; actions and chat text keep the canonical
 # values. Literal action values are checked when the catalogue loads: `view` geo|schematic, `zoom` in|out|fit (or a
 # number slot), `panel` one of the panels (close_panel also "all").
-# The Whisper prompt gets the first fitting example of every command except the controls and edit.undo (F1); an
-# example that names a feeder or has a run of 3+ digits never fits (C4), and the chat commands come first.
 # Bump `version` whenever commands change.
 
-version: "2026.12.3"
+version: "2026.12.4"
 
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
-             schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation, what if]
+             schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation]
+
+# Whisper goes on in the style of its prompt: after these it writes "TR 7" and "100 kVA". After a list of commands it wrote
+# "zoom in, zoom in, zoom in, ..." without an end, and "Now" for "no" (gridwright-voice/docs/models.md section 6).
+# Never here: words that act on their own, "yes", "confirm", "cancel", "stop", "undo" (F1), since the words of a prompt
+# turn up in the transcripts of short noises; names of feeders (C4), which it would then hear in others; and "kWh", which
+# it would then write for kilowatts.
+spoken:
+  - Validate the feeder.
+  - What if load grows 20 percent?
+  - Switch to the schematic.
+  - Zoom in.
+  - Zoom to TR 4.
+  - Close the chat.
+  - Open the breaker.
+  - Add a 160 kVA transformer to S2.
+  - Draw a horizontal busbar, then four lines of 300 metres.
+  - Change the rating of TR 4 to 630 kVA.
+  - Add two 15 kVA loads, one on each transformer.
+  - Put 30 kW of solar on S2.
 
 corrections:
   "bus bar": busbar
@@ -108,16 +125,25 @@ commands:
     actions: [{type: zoom, zoom: out}]
     say: Zooming out
 
+  # "Zoom to it": the one element selected, or drawn last by voice. With none or several, the words are for the agent.
+  - id: zoom.selected
+    kind: ui
+    patterns: ["(fit|zoom) to (the )?(selection|selected (one|element)|it|that|this)( one)?"]
+    slots: {selected: selected}
+    examples: ["zoom to it", "zoom to the selection", "zoom to this one", "fit to the selected element"]
+    actions: [{type: zoom_to_element, id: "{selected}"}]
+    say: Zoomed to {selected_name}
+
   - id: zoom.fit
     kind: ui
     patterns:
       - "zoom (to )?(fit|extents?)"
-      - "(fit|zoom) to (the )?(screen|feeder|selection|network|it|that|this)"
+      - "(fit|zoom) to (the )?(screen|feeder|network)"
       - "fit (the )?(view|map|feeder|network)"
       - "(show|see) (me )?the (whole|entire|full) (feeder|network|map)"
       - "zoom to (the )?(whole|entire|full) (feeder|network)"
       - "fit"
-    examples: ["zoom to fit", "fit to the feeder", "fit the view", "show the whole feeder", "zoom to selection",
+    examples: ["zoom to fit", "fit to the feeder", "fit the view", "show the whole feeder",
                "zoom to the entire network", "fit"]
     actions: [{type: zoom, zoom: fit}]
     say: Fit to view

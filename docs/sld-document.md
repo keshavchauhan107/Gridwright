@@ -304,6 +304,14 @@ device whose `state.open` is true, `BLOWN` for a fuse whose `state.blown` is tru
 parameters in label mode `all`). It is drawn on the canvas and in every export, so a printed or pasted drawing
 says which points are normally open, and `gridwright-vision` reads the mark back into `state`.
 
+### Vertical busbars (2026-12-26)
+
+A busbar with `layout.rot` 90 stands upright. Which busbars do is kept in the diagram only (the network has no such thing):
+`SldService.draw_bars(feeder, {node: "vertical" | "horizontal" | null})` turns them, and `bar_directions(diagram)` reads it
+back. The automatic layout draws a vertical bar with its branches to the right, below each other, and keeps the direction
+when the network changes, as long as the diagram is laid out automatically. In a diagram the user arranged, only the turned
+bar changes. Used by drawing by voice ([voice-agent.md](voice-agent.md) section 8).
+
 ### The diagram inside an exported PNG (2026-11-14)
 
 A PNG exported by the SLD editor (Export menu, `SldEditorApi.downloadPng` / `exportPng`) keeps the document it was

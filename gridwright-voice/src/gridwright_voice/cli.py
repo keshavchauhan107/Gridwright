@@ -49,6 +49,8 @@ def serve(
 
     import uvicorn
 
+    from gridwright_voice.stt import raise_priority
+
     # Into the settings, not only to uvicorn: the app's "ready" log line reports settings.port, and the factory
     # reads the settings in this same process.
     if port:
@@ -56,6 +58,8 @@ def serve(
     if host:
         os.environ["GRIDWRIGHT_VOICE_HOST"] = host
     s = get_settings()
+    if s.raise_priority:
+        raise_priority()
     uvicorn.run("gridwright_voice.api:create_app", factory=True, host=s.host, port=s.port)
 
 

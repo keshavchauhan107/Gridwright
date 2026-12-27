@@ -51,7 +51,7 @@ HYSTERESIS = 0.15  # inside speech, a frame is silence only below threshold - 0.
 class SegmenterConfig:
     partial_interval_ms: int = 600
     silence_ms: int = 500
-    min_speech_ms: int = 200
+    min_speech_ms: int = 120
     max_utterance_s: float = 15.0
     threshold: float = 0.5
     pre_roll_ms: int = 300  # audio kept from before the onset so the first consonant is not cut

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, InjectionToken, computed, effect, inject, signal, untracked } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { TimeoutError, firstValueFrom, timeout } from 'rxjs';
 
 import { API } from '../../core/api.service';
 import { ChatService } from '../../core/chat.service';
@@ -21,15 +21,23 @@ const CONTEXT_DEBOUNCE_MS = 400;
  * /voice/route call that was in flight at the send). Gridwright Voice finals are judged by their session instead.
  */
 export const STALE_AFTER_SEND_MS = 1500;
+/** How long POST /voice/route may take: the voice model, then storing the edit. The sentences after it wait. */
+const ROUTE_TIMEOUT_MS = 45_000;
 
 /** What the controller uses of a GridVoiceSession (tests pass a fake). */
 export type VoiceSession = Pick<GridVoiceSession, 'open' | 'stop' | 'close' | 'sendContext'>;
 
-/** How a decision is applied: the phrase as routed, its Gridwright Voice utterance, whether its session was stopped by a send. */
+/**
+ * How a decision is applied: the phrase as routed, its Gridwright Voice utterance, whether its session was stopped by a
+ * send, and the mode it was said in (default: the mode now).
+ */
 export interface ApplyOptions {
   said?: string;
   utterance?: string;
   stale?: boolean;
+  mode?: VoiceMode;
+  /** A Yes / No button, for the question shown: never the approval of something else. */
+  button?: boolean;
 }
 
 /** Makes the stream session; the default loads the capture and stream code lazily, tests provide a fake. */
@@ -86,6 +94,10 @@ export class VoiceController {
   private startTicket = 0;
   private contextTimer: ReturnType<typeof setTimeout> | null = null;
   private lastContext = '';
+  /** This browser tab, for the server: it keeps what was drawn and asked per tab ("then two lines", "yes"). */
+  private readonly sessionId = newSessionId();
+  /** The sentences being routed, one after the other: the next may build on what the one before put on screen. */
+  private routing: Promise<void> = Promise.resolve();
 
   constructor() {
     // While Gridwright Voice listens, send the screen context when it changes (debounced; the latest one routes).
@@ -149,36 +161,56 @@ export class VoiceController {
     if (this.voice.mode() !== 'dictate') this.live.interim('');
   }
 
-  /** Route a sentence (browser speech, or a Gridwright Voice final without a decision) and carry it out. */
-  async route(text: string, opts: ApplyOptions = {}): Promise<void> {
+  /**
+   * Route a sentence (browser speech, a Yes / No button, or a Gridwright Voice final without a decision) and carry it out
+   * in the mode it was said in, after the sentences before it.
+   */
+  route(text: string, opts: ApplyOptions = {}): Promise<void> {
     const said = text.trim();
-    if (!said) return;
-    let decision: VoiceDecision;
+    if (!said) return Promise.resolve();
+    const mode = opts.mode ?? this.voice.mode();
+    this.routing = this.routing
+      .catch(() => undefined) // what went wrong with the sentence before was reported there
+      .then(async () => this.apply(await this.decide(said, mode), { ...opts, said, mode }));
+    return this.routing;
+  }
+
+  /** The server's decision for a sentence on the screen as it is now. Dictated words never reach the voice agent there. */
+  private async decide(said: string, mode: VoiceMode): Promise<VoiceDecision> {
+    const context = buildScreenContext(this.store);
+    const body = { text: said, context, thread_id: this.chat.threadId(), session_id: this.sessionId, mode };
     try {
-      decision = await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/route`, {
-        text: said, context: buildScreenContext(this.store), thread_id: this.chat.threadId(),
-      }));
-    } catch {
-      decision = chatFallback(said); // no router (older server): the assistant reads it, dictation types it
+      return await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/route`, body).pipe(timeout(ROUTE_TIMEOUT_MS)));
+    } catch (err) {
+      if (err instanceof TimeoutError && mode === 'command') {
+        // the server may still carry it out, so the assistant is not asked to do the same
+        return { kind: 'none', text: said, say: 'No answer from the server in time. Check if it was done before you say it again', failed: true };
+      }
+      return chatFallback(said); // no router (older server): the assistant reads it, dictation types it
     }
-    this.apply(decision, { ...opts, said });
   }
 
   /**
-   * Carry out a decision in the current mode. `said` is the phrase as routed (in dictate mode its words are already
-   * in the composer): a decision that types replaces them, any other removes them. `stale`: the decision comes from
-   * a session stopped by a send.
+   * Carry out a decision. `said` is the phrase as routed (in dictate mode its words are already in the composer): a
+   * decision that types replaces them, any other removes them. `stale`: the decision comes from a session stopped by
+   * a send.
    */
   apply(decision: VoiceDecision, opts: ApplyOptions = {}): void {
     const phrase = (opts.said ?? decision.text ?? '').trim();
-    if (this.isStale(decision, !!opts.stale)) {
+    const mode = opts.mode ?? this.voice.mode();
+    if (mode === 'command') this.voice.asks(decision); // dictated words leave an open question as it is
+    if (opts.button && decision.kind === 'control') {
+      this.store.notify('That question is no longer open. Say again what you want', 'info');
+      return;
+    }
+    if (this.isStale(decision, mode, !!opts.stale)) {
       this.live.drop(phrase, opts.utterance);
       return;
     }
     const applying = { phrase, utterance: opts.utterance, typed: false };
     this.applying = applying;
     try {
-      const label = applyDecision(decision, this.voice.mode(), this.target);
+      const label = applyDecision(decision, mode, this.target);
       if (!applying.typed) this.live.drop(phrase, opts.utterance); // a control, noise: its words go
       if (label) this.voice.showRecognised(label);
     } finally {
@@ -187,8 +219,8 @@ export class VoiceController {
   }
 
   /** In dictate mode, words that were said before the composer sent its message must not be typed after it. */
-  private isStale(decision: VoiceDecision, fromStoppedSession: boolean): boolean {
-    if (this.voice.mode() !== 'dictate' || !typesIntoDraft(decision, 'dictate')) return false;
+  private isStale(decision: VoiceDecision, mode: VoiceMode, fromStoppedSession: boolean): boolean {
+    if (mode !== 'dictate' || !typesIntoDraft(decision, mode)) return false;
     return fromStoppedSession || Date.now() - this.sentAt < STALE_AFTER_SEND_MS;
   }
 
@@ -201,7 +233,10 @@ export class VoiceController {
     try {
       session = await this.createSession({
         url: streamUrl(),
-        start: { context, thread_id: this.chat.threadId(), mode: this.voice.mode(), ...(language ? { language } : {}) },
+        start: {
+          context, thread_id: this.chat.threadId(), session_id: this.sessionId, mode: this.voice.mode(),
+          ...(language ? { language } : {}),
+        },
         onEvent: (e) => this.onStreamEvent(session, e),
         onClosed: (info) => this.onStreamClosed(session, info),
       });
@@ -395,6 +430,11 @@ export class VoiceController {
       this.live.settle(text, applying?.phrase ?? text, applying?.utterance); // replaces the phrase's live words
     },
   };
+}
+
+/** `crypto.randomUUID` needs https or localhost. */
+function newSessionId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 /** Same origin: ws:// on http, wss:// on https. */

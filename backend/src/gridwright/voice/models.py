@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from gridwright.voice.context import ScreenContext
 
 DecisionKind = Literal["ui", "chat", "control", "dictate", "none"]
+Asks = Literal["confirm", "answer"]
+VoiceMode = Literal["command", "dictate"]
 ControlName = Literal["stop", "cancel", "confirm", "reject", "dictate_on", "dictate_off", "new_chat", "help"]
 CONTROLS: tuple[str, ...] = (
     "stop",
@@ -27,9 +29,13 @@ class VoiceDecision(BaseModel):
 
     ``tier``: 1 = matched by the catalogue, 2 = a small LLM picked a catalogue command (V2), 3 = forwarded unmatched
     to the chat, 4 = decided by the voice agent (V4, docs/voice-agent.md): its checked tool calls became ``actions``
-    (UI), ``chat_text`` (planning work for the chat turn, after the actions) or a ``say`` (an answer or a question). ``kind: "none"`` is empty or noise-only text, or a ``control`` / ``chat`` decision the confidence
-    gate downgraded (``low_confidence``; ``say`` asks "Did you say ...?", and ``command_id``, ``control`` and
-    ``chat_text`` stay filled so a client could offer a retry).
+    (UI), ``chat_text`` (planning work for the chat turn, after the actions) or a ``say`` (an answer or a question).
+    An edit of the network is done already when the decision arrives; its ``network_changed`` action makes the browser
+    load the feeder again.
+
+    ``kind: "none"`` is empty or noise-only text, or a ``control`` / ``chat`` decision the confidence gate downgraded
+    (``low_confidence``; ``say`` asks "Did you say ...?", and ``command_id``, ``control`` and ``chat_text`` stay filled
+    so a client could offer a retry).
     """
 
     kind: DecisionKind
@@ -42,6 +48,12 @@ class VoiceDecision(BaseModel):
     model: str | None = None
     control: ControlName | None = None
     say: str | None = None
+    # The app's open question, and what it wants: "confirm" is answered by a yes or no (said, or a button that sends the
+    # word), "answer" by anything else. It stays open over a look around, so it may be an earlier decision's question.
+    ask: Asks | None = None
+    question: str | None = None
+    # The edit could not be stored; ``say`` tells why, and the actions show the feeder as it is.
+    failed: bool = False
     slots: dict[str, Any] = Field(default_factory=dict)
     low_confidence: bool = False
     # Already carried out: the stream sent this decision in an ``agent`` event before the transcript was there (view
@@ -58,7 +70,12 @@ class RouteRequest(BaseModel):
 
     text: str = Field(default="", max_length=2000)
     context: ScreenContext | None = None
-    # The chat thread: the voice agent keeps its recent turns per thread ("the second one" after its question).
+    # The chat thread, for the edit history.
     thread_id: str | None = Field(default=None, max_length=64)
+    # The browser tab: the voice agent keeps its recent turns and what was drawn per tab ("then two lines"). Without
+    # one the chat thread stands in for it.
+    session_id: str | None = Field(default=None, max_length=64)
+    # "dictate": the browser types what is said, so nothing goes to the voice agent.
+    mode: VoiceMode = "command"
     no_speech_prob: float | None = None
     avg_logprob: float | None = None

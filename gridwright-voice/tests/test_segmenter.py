@@ -58,7 +58,13 @@ def test_two_utterances_get_increasing_ids() -> None:
 
 
 def test_a_blip_shorter_than_min_speech_is_ignored() -> None:
-    assert run(clip(silence(200), tone(96), silence(800))) == []
+    assert run(clip(silence(200), tone(64), silence(800))) == []  # in three frames: 96 ms
+
+
+def test_a_quick_no_is_an_utterance() -> None:
+    """What a browser's noise suppression leaves of it: 190 ms of speech."""
+    events = run(clip(silence(200), tone(190), silence(800)), partial_interval_ms=0)
+    assert [type(e) for e in events] == [SpeechStarted, UtteranceEnded]
 
 
 def test_a_pause_shorter_than_silence_ms_does_not_split() -> None:

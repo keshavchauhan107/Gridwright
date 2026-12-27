@@ -40,7 +40,7 @@ missing or wrong). `inference_ms` is the moving average of one engine call (seed
 | `language` | `auto` or a Whisper language code (`en`, `hi`, ...); default `GRIDWRIGHT_VOICE_LANGUAGE`. Unknown → 422. |
 | `prompt` | Initial prompt (vocabulary, spelling, style); first 1000 characters used. |
 | `response_format` | `json` (default), `text` or `verbose_json`. `srt`/`vtt` → 422. |
-| `temperature` | Accepted and ignored: decoding is greedy at 0 (bounded latency; see `models.md`). |
+| `temperature` | Accepted and ignored: decoding is at 0 (bounded latency; see `models.md`). |
 | `hotwords` | Gridwright Voice extension: comma-separated words to bias towards (first 64 used). |
 
 Errors: 400 `bad_audio` (not decodable), 401 `unauthorised`, 413 `too_large`, 422 `invalid_request` (missing or
@@ -102,8 +102,9 @@ main app's side.
 | `DEVICE` | `auto` | `auto`, `cpu`, `cuda` |
 | `COMPUTE_TYPE` | `auto` | `auto` = `float16` on CUDA, `int8` on CPU; any CTranslate2 type |
 | `LANGUAGE` | `en` | `en`, `hi`, `auto` (detect per utterance); a stream's `start` can override |
-| `BEAM_SIZE` | `1` | Beam for finals (partials are always greedy) |
-| `CPU_THREADS` | `0` | CTranslate2 threads; `0` = up to 8 |
+| `BEAM_SIZE` | `5` | Beam of the second pass, for finals the first, greedy one is unsure of (`models.md`, section 5); `1` = one pass |
+| `CPU_THREADS` | `0` | CTranslate2 threads; `0` = one per core, at most 8 |
+| `RAISE_PRIORITY` | `true` | `serve` runs at "above normal" priority on Windows, so that transcription stays fast on a busy machine (`models.md`, section 6) |
 | `STT_WORKERS` | `1` | Engine calls in parallel (thread pool size and CTranslate2 workers) |
 | `MODELS_DIR` | `~/.cache/gridvoice-models` | Where models are downloaded (outside OneDrive). A model that is there loads without contacting Hugging Face; a missing one is downloaded (`models.md`, section 4) |
 | `PRELOAD` | `true` | Load and warm up the model at startup |
@@ -112,7 +113,7 @@ main app's side.
 | `ENERGY_THRESHOLD_DB` | `-45` | Level for the energy detector |
 | `PARTIAL_INTERVAL_MS` | `600` | Partial every N ms of speech; `0` = off |
 | `SILENCE_MS` | `500` | Silence that ends an utterance |
-| `MIN_SPEECH_MS` | `200` | Speech needed before `speech_start` (shorter blips are ignored) |
+| `MIN_SPEECH_MS` | `120` | Speech needed before `speech_start` (shorter blips are ignored; `models.md`, section 5) |
 | `MAX_UTTERANCE_S` | `15` | Longest utterance before it is cut (the next one continues) |
 | `SAMPLE_RATE` | `16000` | Rate of stream audio when `start` gives no `sample_rate` (8000–48000; the engine always runs at 16 kHz and other rates are resampled) |
 | `MAX_SESSIONS` | `4` | Concurrent streams |
@@ -136,3 +137,4 @@ main app's side.
 | 2026-12-20 | First version, as implemented in V1 |
 | 2026-12-20 | Review fixes (F2, F10): `/health` takes an optional `X-API-Key` / `api_key` and answers `auth: not_required \| ok \| invalid` (never rejected; `loaded` documented); errors that close a stream are logged at warning (`stream_failed`: code, message, close code); models load from `GRIDWRIGHT_VOICE_MODELS_DIR` without a hub request and download only when missing; `check` reports whether the model files were found locally; `serve --port/--host` also apply to the settings, so the `ready` log line shows the real port |
 | 2026-12-25 | V4 (`../../docs/voice-agent.md` §12): new event `speech_end {utterance_id, start_ms, end_ms}`, sent when the end of an utterance is detected and before transcription; `final` gains `start_ms` / `end_ms`. Lets the main app send the utterance audio to its voice agent while Whisper transcribes. Still speech only: no model or grid knowledge here |
+| 2026-12-27 | New setting `RAISE_PRIORITY`; `CPU_THREADS` 0 is one per core; `BEAM_SIZE` 5, for the second pass only; `MIN_SPEECH_MS` 120 |

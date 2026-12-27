@@ -60,11 +60,7 @@ class VoiceRouter:
         self, decision: VoiceDecision, no_speech_prob: float | None = None, avg_logprob: float | None = None
     ) -> VoiceDecision:
         """The confidence gate, for a Tier 1 decision and for a Tier 2 one picked later (VoiceRuntime)."""
-        if decision.kind in _GATED_KINDS and self.unreliable(no_speech_prob, avg_logprob):
-            decision.kind = "none"
-            decision.low_confidence = True
-            decision.say = f'Did you say "{_TRAILING_PUNCT.sub("", decision.text)}"?'
-        return decision
+        return held_back(decision) if self.unreliable(no_speech_prob, avg_logprob) else decision
 
     def env(self, context: ScreenContext | dict[str, Any] | None) -> SlotEnv:
         """What the slot resolvers look at for this screen (shared with Tier 2)."""
@@ -97,6 +93,19 @@ class VoiceRouter:
                 # The words fit but a slot did not resolve ("open feeder xyz", "run a load flow" with no feeder
                 # open): try the other commands, then let the agent ask. Nothing is guessed.
         return VoiceDecision(kind="chat", tier=3, text=heard, normalised=normalised, chat_text=heard)
+
+
+def held_back(decision: VoiceDecision) -> VoiceDecision:
+    """What becomes of a decision on an unsure transcript: a control or chat decision is asked about first."""
+    if decision.kind in _GATED_KINDS:
+        decision.kind = "none"
+        decision.low_confidence = True
+        decision.say = did_you_say(decision.text)
+    return decision
+
+
+def did_you_say(text: str) -> str:
+    return f'Did you say "{_TRAILING_PUNCT.sub("", text.strip())}"?'
 
 
 def _resolve(

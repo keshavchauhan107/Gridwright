@@ -53,7 +53,7 @@ connector, and the chat command `/status` shows which connectors are connected.
 |---|---|---|---|
 | Study | `study_url`, `study_api_key`, `study_sync_wait`, `study_timeout_seconds` | `services/gridwright_study_client.py` | `agents/tools.py` (`run_study`, `what_if`, ...), study API routes |
 | Vision | `vision_url`, `vision_timeout_seconds` | `sketch/vision.py` | the drawing import (`sketch/`) |
-| Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language`; the voice agent (in the app, not the connector): `voice_agent`, `voice_agent_send_audio`, `voice_agent_timeout_seconds`, `voice_agent_recent_turns` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `voice/stream.py`, `voice/agent.py`, `/api/v1/voice/*` |
+| Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language`; the voice agent (in the app, not the connector): `voice_agent`, `voice_agent_send_audio`, `voice_agent_timeout_seconds`, `voice_agent_hedge_seconds`, `voice_agent_recent_turns`, `voice_agent_confirm_changes` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `voice/stream.py`, `voice/agent.py`, `/api/v1/voice/*` |
 
 ## Run a connector
 

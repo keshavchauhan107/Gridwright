@@ -3,6 +3,7 @@ import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { API } from '../../core/api.service';
+import type { VoiceDecision } from '../../core/models';
 import { WorkspaceStore } from '../../core/workspace.store';
 import type { VoiceController } from './voice-controller';
 import type { VoiceMode } from './voice-decision';
@@ -44,6 +45,12 @@ export function fallbackNotice(code?: string | null, message?: string | null): s
   return text ? `${text.replace(/[.;\s]+$/, '')}; using browser speech` : 'Gridwright Voice is not available; using browser speech';
 }
 
+/** What the app asked by voice and still wants to know. `confirm`: a yes or no answers it. */
+export interface VoiceQuestion {
+  text: string;
+  confirm: boolean;
+}
+
 /** The composer the voice writes into (dictation). */
 export interface VoiceComposer {
   draft(): string;
@@ -53,6 +60,8 @@ export interface VoiceComposer {
 const MODE_KEY = 'gridplan.voiceMode';
 /** How long the recognised command ("✓ Schematic view") stays in the composer. */
 const RECOGNISED_MS = 2600;
+/** How long a question stays open; the server forgets it after the same time (`ASK_TTL_S`). */
+export const QUESTION_MS = 90_000;
 
 /**
  * Gridwright Voice in the browser (docs/voice-control.md): what the composer shows and binds to (the mic, the mode, the
@@ -87,6 +96,8 @@ export class VoiceService {
   readonly partial = computed(() => this.controller()?.partial() ?? '');
   /** The command just carried out, e.g. "Schematic view", shown briefly. */
   readonly recognised = signal<string | null>(null);
+  /** The app's open question ("Remove TR 7 with load LD 1?"), answered by voice or with the buttons. */
+  readonly question = signal<VoiceQuestion | null>(null);
   readonly helpOpen = signal(false);
   /** The composer dictation types into (null while none is shown). */
   composer: VoiceComposer | null = null;
@@ -98,6 +109,7 @@ export class VoiceService {
   /** The user still wants to listen (false after stop, while the voice code loads). */
   private wanted = false;
   private recognisedTimer: ReturnType<typeof setTimeout> | null = null;
+  private questionTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.statusReady = this.loadStatus();
@@ -171,6 +183,23 @@ export class VoiceService {
     this.recognised.set(label);
     if (this.recognisedTimer) clearTimeout(this.recognisedTimer);
     this.recognisedTimer = setTimeout(() => this.recognised.set(null), RECOGNISED_MS);
+  }
+
+  /** Every decision says which question is open now, if any; one that did not come from the server says nothing. */
+  asks(decision: Pick<VoiceDecision, 'ask' | 'question'>): void {
+    if (decision.question === undefined) return;
+    const open = this.question();
+    const text = decision.question?.trim() || null;
+    if (text && text === open?.text) return; // the same one, whose time runs on
+    if (this.questionTimer) clearTimeout(this.questionTimer);
+    this.questionTimer = text ? setTimeout(() => this.question.set(null), QUESTION_MS) : null;
+    this.question.set(text ? { text, confirm: decision.ask === 'confirm' } : null);
+  }
+
+  /** The Yes / No buttons: the word goes the way of a spoken one, in either mode and with the microphone off. */
+  async answer(word: 'yes' | 'no'): Promise<void> {
+    this.asks({ question: null }); // one click answers it; the server's decision says what is open then
+    await (await this.load()).route(word, { mode: 'command', button: true });
   }
 
   /** Ask the main app which engine to use (again after Gridwright Voice was down). */

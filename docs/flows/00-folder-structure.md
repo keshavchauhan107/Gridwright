@@ -247,22 +247,32 @@ backend/src/gridwright/
 │   └── skills/<name>/SKILL.md   loadable instructions: create-feeder, extend-feeder, reuse-design, tie-feeders,
 │                                size-protection, explain-validation (load_skill tool, knowledge chunks)          [14] [17]
 │
-├── voice/                       voice control (ADR 0014, docs/voice-control.md); Gridwright Voice only transcribes
+├── voice/                       voice control (ADR 0014, docs/voice-control.md) and the voice agent (ADR 0016,
+│   │                            docs/voice-agent.md); Gridwright Voice only transcribes
 │   ├── context.py               ScreenContext (what is on screen; replaces the chat's UiContext), summary() → the
 │   │                            agents' "Screen: {...}" line (≤ 600 chars), parse_context()                    [28] [12]
-│   ├── catalogue.yaml           spoken commands: vocabulary, corrections, fillers, noise, commands (patterns, slots,
-│   │                            examples, actions / chat / control, say)                                             [28]
-│   ├── catalogue.py             Command, Catalogue (validated, patterns compiled), hotwords(), prompt(),
+│   ├── catalogue.yaml           spoken commands: vocabulary, spoken (the hint's sentences), corrections, fillers, noise,
+│   │                            commands (patterns, slots, examples, actions / chat / control, say)                  [28]
+│   ├── catalogue.py             Command, Catalogue (validated, patterns compiled), prompt() (the hint for Whisper),
 │   │                            builtin_catalogue()                                                                  [28]
-│   ├── normalise.py             Normaliser: case, punctuation, corrections, noise, edge fillers                       [28]
+│   ├── normalise.py             Normaliser: case, punctuation, corrections, noise, edge fillers; units_written()      [28]
 │   ├── slots.py                 slot resolvers (feeder, feeder_or_active, overlay, number, view, panel, text, study),
 │   │                            FeederIndex (in-memory inverted indexes over codes, names, aliases), parse_number()  [28]
 │   ├── router.py                VoiceRouter.route(text, context) → VoiceDecision (Tier 1 catalogue, Tier 3 chat)      [28]
 │   ├── models.py                VoiceDecision, RouteRequest, CONTROLS                                                 [28]
 │   ├── actions.py               UI_ACTION_TYPES (the frontend's UiAction types; drift-tested)                         [28]
 │   ├── runtime.py               VoiceRuntime (per app in services.extras["voice"]): feeder index refresh, Gridwright Voice
-│   │                            status cache, route()                                                                [28]
-│   └── stream.py                VoiceStreamProxy: browser WS ↔ Gridwright Voice WS, decision on each final                  [28]
+│   │                            status cache, route(), decide() (one utterance: open question, catalogue, agent)     [28]
+│   ├── stream.py                VoiceStreamProxy: browser WS ↔ Gridwright Voice WS, early answer at speech_end, decision
+│   │                            on each final                                                                        [28]
+│   ├── media.py                 PcmRing (the last 30 s of audio) and the utterance's WAV clip                         [28]
+│   ├── agent.py                 VoiceAgent: an LLM's tool calls for one utterance → VoiceDecision (tier 4)             [28]
+│   ├── tools.py, toolbox.py     the agent's tool schemas; ToolBox carries calls out: view actions, edits on a draft    [28]
+│   ├── early.py                 the answer on the audio held against the transcript, both ways                         [28]
+│   ├── selectors.py             "the 630 kVA transformer" → an element of the feeder on screen                        [28]
+│   ├── intent.py                Tier 2: the fast model picks a catalogue command (agent off only)                      [28]
+│   └── drawing/                 drawing by voice: draft (edits on a copy), picker (equipment), topology, amounts,
+│                                wording (the words check the calls), state, answers, edits (apply, undo), errors       [28]
 │
 ├── sketch/                      hand-drawn SLD import (ADR 0010, docs/sld-sketch-import.md); an implicit
 │   │                            namespace package (no __init__.py)
@@ -509,7 +519,9 @@ backend/tests/
 │   ├── test_voice_catalogue.py  every catalogue example routes to its command; UiAction types match models.ts      [28]
 │   ├── test_voice_router.py     normalisation, slot resolvers, fallbacks to the chat, route speed                     [28]
 │   ├── test_voice_context.py    ScreenContext validation and summary; the agent sees the Screen: line            [28] [12]
-│   └── test_voice_api.py        /voice/status, /commands, /route, chat context, WS stream proxy with a fake Gridwright Voice [28]
+│   ├── test_voice_api.py        /voice/status, /commands, /route, chat context, WS stream proxy with a fake Gridwright Voice [28]
+│   ├── test_voice_agent.py, test_voice_early.py, test_voice_intent.py  the voice agent on recorded answers            [28]
+│   └── test_voice_drawing.py, test_voice_drawing_session.py  drafts and equipment; questions, yes / no, undo          [28]
 ├── integration/                 need external resources; skipped when absent
 │   ├── test_postgres.py         marker `postgres`: everything in a disposable schema (GRIDWRIGHT_TEST_DATABASE_URL,
 │   │                            GRIDWRIGHT_TEST_DATABASE_SCHEMA); migrations match models                         [03]

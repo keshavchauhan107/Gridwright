@@ -1,8 +1,8 @@
 """The voice stream proxy: browser ``WS /api/v1/voice/stream`` ↔ Gridwright Voice ``WS /v1/stream``.
 
 Protocol (docs/voice-control.md section 7.1). The browser sends ``start`` first (language, screen context,
-thread id), then binary PCM16LE mono 16 kHz frames, ``context`` whenever the screen changes and ``stop`` at the end.
-This side opens the Gridwright Voice stream with the catalogue's ``prompt`` and ``hotwords``, pumps the audio up and relays
+thread id, session id), then binary PCM16LE mono 16 kHz frames, ``context`` whenever the screen changes and ``stop`` at the end.
+This side opens the Gridwright Voice stream with the catalogue's ``prompt``, pumps the audio up and relays
 every event down unchanged, except ``final``, which gets the router's ``decision`` for the latest screen context
 (routed with the final's ``avg_logprob`` / ``no_speech_prob`` for the confidence gate). On the browser's ``stop``
 the proxy forwards ``stop`` and keeps relaying until Gridwright Voice has flushed and closed (at most ``STOP_FLUSH_S``),
@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
+from dataclasses import dataclass
 from typing import Any
 
 from starlette.websockets import WebSocket, WebSocketState
@@ -24,11 +26,13 @@ from starlette.websockets import WebSocket, WebSocketState
 from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.services.gridwright_voice_client import GridVoiceClient, GridVoiceStream, GridVoiceStreamError
-from gridwright.voice.agent import Outcome, TurnMemory
+from gridwright.voice.agent import Outcome
 from gridwright.voice.context import ScreenContext, parse_context
+from gridwright.voice.early import view_only
 from gridwright.voice.media import PcmRing, wav
 from gridwright.voice.models import VoiceDecision
-from gridwright.voice.runtime import VoiceRuntime, view_only
+from gridwright.voice.normalise import units_written
+from gridwright.voice.runtime import VoiceRuntime
 
 log = get_logger(__name__)
 SAMPLE_RATE = 16000
@@ -40,25 +44,39 @@ CLOSE_POLICY = 1008  # protocol violation (no start message)
 CLOSE_TRY_AGAIN = 1013  # Gridwright Voice unavailable: the browser falls back to Web Speech
 MAX_TEXT_MESSAGE = 64 * 1024
 CLIP_PAD_MS = 100  # audio kept around the utterance's span when it goes to the voice agent
+OPENING_S = 5.0  # how long the browser may take to open a feeder
 MODES = ("command", "dictate")
+
+
+@dataclass(frozen=True)
+class Opening:
+    """A feeder the browser was told to open and has not reported yet."""
+
+    feeder: str
+    passing: frozenset[str | None]  # what it may still report until then: the feeders it is leaving
+    until: float
 
 
 class VoiceStreamProxy:
     def __init__(self, websocket: WebSocket, runtime: VoiceRuntime) -> None:
         self.ws = websocket
         self.runtime = runtime
-        self.context = ScreenContext()
+        self.context = ScreenContext()  # as the browser last reported it; see ``screen``
+        self._opening: Opening | None = None
         self.thread_id: str | None = None
+        self.session = (
+            runtime.session()
+        )  # the tab's recent turns and drawing, once the browser says which tab it is
         # "dictate": the browser types what is said, so nothing goes to the voice agent (start / context "mode")
         self.mode = "command"
         self.ring = PcmRing()  # the audio sent, for the voice agent's clip of each utterance
-        self.memory = TurnMemory(runtime.services.settings.voice_agent_recent_turns)
         self._send_lock = asyncio.Lock()
         self._upstream_ready = False
         self._refused: str | None = None  # the code of Gridwright Voice's error event before ready
         self._early: dict[str, asyncio.Task[Outcome]] = {}  # utterance id -> agent call started at speech_end
         self._watchers: set[asyncio.Task[None]] = set()  # each sends its early call's view change
-        self._applied: dict[str, VoiceDecision] = {}  # utterance id -> view change sent before its final
+        # utterance id -> the view change sent before its final, and the screen it was said on
+        self._applied: dict[str, tuple[VoiceDecision, ScreenContext]] = {}
         self._finals: asyncio.Task[None] | None = None  # the last final's decision; finals go out in order
 
     async def run(self) -> None:
@@ -67,7 +85,9 @@ class VoiceStreamProxy:
         if start is None:
             return
         self.context = parse_context(start.get("context"))
-        self.thread_id = start.get("thread_id") if isinstance(start.get("thread_id"), str) else None
+        self.thread_id = _id(start.get("thread_id"))
+        # "Then two lines" goes on from what was drawn before the microphone was switched off and on again.
+        self.session = self.runtime.session(_id(start.get("session_id")) or self.thread_id, self.thread_id)
         self.mode = _mode(start.get("mode"), self.mode)
         try:
             await self._serve(start)
@@ -98,15 +118,47 @@ class VoiceStreamProxy:
             await upstream.close()
             log.info("voice stream closed", thread=self.thread_id)
 
+    @property
+    def screen(self) -> ScreenContext:
+        """The screen the next words are about. Right after "open feeder X" the browser still reports the feeder it is
+        leaving, and "add a line" must not land there."""
+        there = self._opening
+        if there is None or time.monotonic() > there.until:
+            return self.context
+        return self.context.model_copy(
+            update={
+                "active_feeder": there.feeder,
+                "active_feeder_name": None,
+                "selected": None,
+                "selection": [],
+            }
+        )
+
+    def _reported(self, context: ScreenContext) -> None:
+        """The browser's screen, as it says."""
+        there, now = self._opening, context.active_feeder
+        if there is not None and (now == there.feeder or now not in there.passing):
+            self._opening = None  # it is there, or the user went elsewhere
+        self.context = context
+
+    def _opens(self, decision: VoiceDecision) -> None:
+        for action in decision.actions:
+            feeder, before = action.get("feeder"), self._opening
+            if action.get("type") != "focus_feeder" or not feeder:
+                continue
+            if before is not None or feeder != self.context.active_feeder:
+                leaving = {self.context.active_feeder} | (
+                    {before.feeder, *before.passing} if before else set()
+                )
+                self._opening = Opening(feeder, frozenset(leaving), time.monotonic() + OPENING_S)
+
     def _upstream_start(self, start: dict[str, Any]) -> dict[str, Any]:
-        """Gridwright Voice's start message: sample rate, language, and the vocabulary to bias recognition with."""
-        catalogue = self.runtime.catalogue
-        extra = [t for t in (self.context.active_feeder_name, self.context.active_feeder) if t]
+        """Gridwright Voice's start message: sample rate, language, and what recognition may expect to hear."""
+        here = [t for t in (self.context.active_feeder_name, self.context.active_feeder) if t]
         return {
             "sample_rate": SAMPLE_RATE,
             "language": self.runtime.language(start.get("language")),
-            "prompt": catalogue.prompt(extra),
-            "hotwords": catalogue.hotwords(),
+            "prompt": self.runtime.catalogue.prompt(here),
         }
 
     async def _relay(self, upstream: GridVoiceStream) -> None:
@@ -144,7 +196,7 @@ class VoiceStreamProxy:
             parsed = _json(message.get("text"))
             kind = parsed.get("type") if parsed else None
             if kind == "context":
-                self.context = parse_context(parsed.get("context") if parsed else None)
+                self._reported(parse_context(parsed.get("context") if parsed else None))
                 self.mode = _mode(parsed.get("mode") if parsed else None, self.mode)
             elif kind in ("stop", "reset"):
                 await upstream.send_json({"type": kind})
@@ -166,7 +218,7 @@ class VoiceStreamProxy:
                         return "disconnected"
                     parsed = _json(message.get("text"))
                     if parsed and parsed.get("type") == "context":
-                        self.context = parse_context(parsed.get("context"))
+                        self._reported(parse_context(parsed.get("context")))
                         self.mode = _mode(parsed.get("mode"), self.mode)
         except TimeoutError:
             log.warning("voice stream flush cap reached", seconds=STOP_FLUSH_S, thread=self.thread_id)
@@ -201,16 +253,21 @@ class VoiceStreamProxy:
     def _start_agent(self, event: dict[str, Any]) -> None:
         if self.mode != "command":
             return
+        if self._finals is not None and not self._finals.done():
+            return  # what was said before is still being carried out: these words may build on it
         audio = self._clip(event.get("start_ms"), event.get("end_ms"))
-        task = self.runtime.start_agent(audio, self.context, self.memory) if audio else None
+        screen = self.screen
+        task = self.runtime.start_agent(audio, screen, self.session) if audio else None
         if task is not None:
             utterance_id = str(event.get("utterance_id") or "")
             self._early[utterance_id] = task
-            watcher = asyncio.create_task(self._apply_early(utterance_id, task))
+            watcher = asyncio.create_task(self._apply_early(utterance_id, task, screen))
             self._watchers.add(watcher)
             watcher.add_done_callback(self._watchers.discard)
 
-    async def _apply_early(self, utterance_id: str, task: asyncio.Task[Outcome]) -> None:
+    async def _apply_early(
+        self, utterance_id: str, task: asyncio.Task[Outcome], screen: ScreenContext
+    ) -> None:
         """Send the agent's answer at once when it only changes the view and nothing said before is still open."""
         await asyncio.wait({task})
         if task.cancelled() or task.exception() is not None:
@@ -219,19 +276,20 @@ class VoiceStreamProxy:
         first = (
             next(iter(self._early), None) == utterance_id
         )  # else its final came first, or an earlier one is open
-        if decision is None or not view_only(decision, self.context) or not first or self.mode != "command":
+        if decision is None or not view_only(decision, screen) or not first or self.mode != "command":
             return
         if self._finals is not None and not self._finals.done():
             return
-        self._applied[utterance_id] = decision
+        self._applied[utterance_id] = (decision, screen)
+        self._opens(decision)
         await self._send(
             {"type": "agent", "utterance_id": utterance_id, "decision": decision.model_dump(mode="json")}
         )
 
     async def _final(self, event: dict[str, Any], previous: asyncio.Task[None] | None) -> None:
         early = self._early.pop(str(event.get("utterance_id") or ""), None)
-        applied = self._applied.pop(str(event.get("utterance_id") or ""), None)
-        text = str(event.get("text") or "")
+        applied, said_on = self._applied.pop(str(event.get("utterance_id") or ""), (None, None))
+        text = units_written(str(event.get("text") or ""))
         confidence = {
             "avg_logprob": _number(event.get("avg_logprob")),
             "no_speech_prob": _number(event.get("no_speech_prob")),
@@ -240,16 +298,19 @@ class VoiceStreamProxy:
             if self.mode == "dictate":  # the browser types the words; only the dictation and stop words act
                 if early is not None:
                     early.cancel()
-                decision = (await self.runtime.ready()).route(text, self.context, **confidence)
+                decision = await self.runtime.dictated(text, self.screen, **confidence)
             else:
+                if previous is not None:  # utterances are carried out one after the other, as they were said
+                    await asyncio.wait({previous})
                 decision = await self.runtime.decide(
                     text,
-                    self.context,
+                    said_on or self.screen,
                     early=early,
-                    memory=self.memory,
+                    session=self.session,
                     applied=applied,
                     **confidence,
                 )
+                self._opens(decision)
         except Exception:
             log.exception("voice decision failed", thread=self.thread_id)
             decision = (
@@ -260,7 +321,7 @@ class VoiceStreamProxy:
         if previous is not None:
             with contextlib.suppress(Exception):
                 await previous  # finals leave in utterance order
-        await self._send({**event, "decision": decision.model_dump(mode="json")})
+        await self._send({**event, "text": text, "decision": decision.model_dump(mode="json")})
 
     def _log_refusal(self, code: str, message: str) -> None:
         log.warning("grid voice refused the stream", code=code, message=message, thread=self.thread_id)
@@ -313,6 +374,11 @@ class VoiceStreamProxy:
 def _mode(value: Any, current: str) -> str:
     """The voice mode the browser says it is in (``start`` / ``context`` messages); anything else keeps the mode."""
     return value if isinstance(value, str) and value in MODES else current
+
+
+def _id(value: Any) -> str | None:
+    """A thread or session id of the ``start`` message."""
+    return value[:64] if isinstance(value, str) and value else None
 
 
 def _number(value: Any) -> float | None:

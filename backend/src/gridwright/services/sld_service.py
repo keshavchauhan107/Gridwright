@@ -17,7 +17,7 @@ sketch review only.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -27,7 +27,7 @@ from gridwright.core.logging import get_logger
 from gridwright.services.network_service import NetworkService
 from gridwright.sld.document import DiagramFile, SldSource
 from gridwright.sld.layout import auto_layout
-from gridwright.sld.render import relayout, render
+from gridwright.sld.render import bar_directions, relayout, render, turned
 from gridwright.sld.sync import annotate, plan
 from gridwright.store.base import Store
 
@@ -133,6 +133,22 @@ class SldService:
         diagram = relayout(net, stored, await self.store.library()).stamp(revision=revision)
         await self.store.save_diagram(diagram)
         return _view(diagram)
+
+    async def draw_bars(self, feeder_code: str, bars: Mapping[str, str | None]) -> dict[str, str | None]:
+        """Draw the busbars at these nodes "vertical" or "horizontal" (None: as the layout has them, but as busbars).
+        Returns how they were drawn before, None for a node that was no busbar: calling this with it takes it back."""
+        net = await self.store.get_network(feeder_code)
+        stored = await self.store.get_diagram(feeder_code)
+        revision = stored.revision + 1 if stored is not None else 0
+        if stored is not None and _over_drawing(stored):
+            stored = None
+        drawn = bar_directions(stored)
+        nodes = {n.id for n in net.nodes}
+        here = {node: how for node, how in bars.items() if node in nodes}
+        diagram = turned(net, stored, here, await self.store.library())
+        if stored is None or not diagram.stamp(revision=stored.revision).same_as(stored):
+            await self.store.save_diagram(diagram.stamp(revision=revision))
+        return {node: drawn.get(node) for node in bars}
 
 
 def _view(diagram: DiagramFile) -> SldView:

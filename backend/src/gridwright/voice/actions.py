@@ -35,12 +35,15 @@ AGENT_UI_ACTION_TYPES: tuple[str, ...] = (
     "zoom_to_element",  # {id: ref}: frame it
     "open_properties",  # {id: ref}: select it and open its properties
 )
+# Drawing by voice (V4.3): the network of a feeder changed on the server. {feeder, ids: [ref, ...]}: load it again, then
+# select and frame what was drawn or changed.
+DRAW_UI_ACTION_TYPES: tuple[str, ...] = ("network_changed",)
 UI_ACTION_TYPES: frozenset[str] = frozenset(
-    EXISTING_UI_ACTION_TYPES + VOICE_UI_ACTION_TYPES + AGENT_UI_ACTION_TYPES
+    EXISTING_UI_ACTION_TYPES + VOICE_UI_ACTION_TYPES + AGENT_UI_ACTION_TYPES + DRAW_UI_ACTION_TYPES
 )
 
 # What the agent may do before the transcript is there: actions that only change what is shown. Listed one by one, so
-# an action added later (drawing, V4.3) waits for the transcript unless it is put here on purpose.
+# an action added later waits for the transcript unless it is put here on purpose.
 VIEW_ONLY_ACTION_TYPES: frozenset[str] = frozenset(
     {
         "set_view",

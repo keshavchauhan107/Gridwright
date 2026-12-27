@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from gridwright.voice.context import ScreenContext
+from gridwright.voice.selectors import selected_refs, short
 
 # ------------------------------------------------------------------------------------------------ numbers
 _UNITS = {
@@ -589,6 +590,12 @@ def resolve_study_type(raw: str | None, env: SlotEnv) -> str | None:
     return STUDY_WORDS.get(text)
 
 
+def resolve_selected(raw: str | None, env: SlotEnv) -> str | None:
+    """The one selected element, as a ref ("zoom to it"; needs no words); ``None`` with none or several selected."""
+    refs = selected_refs(env.context)
+    return refs[0] if len(refs) == 1 else None
+
+
 RESOLVERS: dict[str, Resolver] = {
     "feeder": resolve_feeder,
     "feeder_or_active": resolve_feeder_or_active,
@@ -602,6 +609,7 @@ RESOLVERS: dict[str, Resolver] = {
     "text": resolve_text,
     "study": resolve_study,
     "study_type": resolve_study_type,
+    "selected": resolve_selected,
 }
 # Resolvers whose slot also gets a ``<slot>_name`` (the display name) for `say` ("Opening {feeder_name}").
 FEEDER_RESOLVERS = frozenset({"feeder", "feeder_or_active"})
@@ -612,6 +620,7 @@ SLOT_EXTRAS: dict[str, tuple[str, ...]] = {
     "feeder": ("name",),
     "feeder_or_active": ("name",),
     "study_type": ("name", "text", "model"),
+    "selected": ("name",),
 }
 
 
@@ -622,6 +631,9 @@ def slot_extras(resolver: str, value: Any, env: SlotEnv) -> dict[str, Any]:
     if resolver == "study_type":
         study = STUDY_TYPES[value]
         return {"name": study.name, "text": study.text, "model": PLANNER_MODEL if study.planner else None}
+    if resolver == "selected":
+        item = env.context.selected or env.context.selection[0]
+        return {"name": item.label or short(item.id)}
     return {}
 
 

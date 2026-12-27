@@ -152,7 +152,8 @@ export class App implements OnInit {
     });
     effect(() => {
       const selected = this.store.selected();
-      if (selected && untracked(() => this.store.view()) === 'geo') untracked(() => this.store.openDrawer('properties'));
+      if (!selected || selected === this.store.selectedQuietly) return;
+      if (untracked(() => this.store.view()) === 'geo') untracked(() => this.store.openDrawer('properties'));
     });
   }
 

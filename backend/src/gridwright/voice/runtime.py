@@ -1,8 +1,9 @@
 """Per-application voice state: the catalogue, the router with its feeder index, the voice agent (V4,
-docs/voice-agent.md) and the Gridwright Voice status.
+docs/voice-agent.md) with what was said and drawn per browser tab, and the Gridwright Voice status.
 
-:meth:`VoiceRuntime.decide` is the one place a final becomes a decision: the catalogue keeps noise and the control
-words, the voice agent decides the rest (``GRIDWRIGHT_VOICE_AGENT``), and the catalogue answers when it cannot.
+:meth:`VoiceRuntime.decide` is the one place a final becomes a decision. In this order: the answer to what the app asked
+(a "yes" is read here, by code); noise and the control words, which stay with the catalogue; then the voice agent
+(``GRIDWRIGHT_VOICE_AGENT``), whose edits are applied before the decision goes out; and the catalogue when it cannot.
 
 The database can be a remote cloud PostgreSQL (about 0.5 s per round trip), so routing never queries it: feeder
 names are loaded once into an in-memory index and refreshed in the background when older than
@@ -13,7 +14,9 @@ names are loaded once into an in-memory index and refreshed in the background wh
 from __future__ import annotations
 
 import asyncio
+import re
 import time
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -22,22 +25,29 @@ from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.services.container import Services
 from gridwright.services.gridwright_voice_client import GridVoiceClient, health_http_client
-from gridwright.voice.actions import VIEW_ONLY_ACTION_TYPES
-from gridwright.voice.agent import Outcome, TurnMemory, Utterance, VoiceAgent
+from gridwright.voice.agent import Desk, Outcome, TurnMemory, Utterance, VoiceAgent
 from gridwright.voice.catalogue import Catalogue, builtin_catalogue
 from gridwright.voice.context import ScreenContext, parse_context
+from gridwright.voice.drawing.answers import answer, said_no, said_yes, turned_down
+from gridwright.voice.drawing.draft import Draft
+from gridwright.voice.drawing.edits import Edits
+from gridwright.voice.drawing.errors import DrawError
+from gridwright.voice.drawing.state import Doubt, DrawState, Undone, Waiting
+from gridwright.voice.drawing.wording import steps_said
+from gridwright.voice.early import beyond, borne_out
 from gridwright.voice.intent import IntentModel
-from gridwright.voice.models import VoiceDecision
-from gridwright.voice.router import VoiceRouter
-from gridwright.voice.selectors import Element, elements
+from gridwright.voice.models import VoiceDecision, VoiceMode
+from gridwright.voice.normalise import units_written
+from gridwright.voice.router import VoiceRouter, did_you_say, held_back
+from gridwright.voice.selectors import Element, current, elements, with_selected
 from gridwright.voice.slots import FeederIndex, FeederName
 
 log = get_logger(__name__)
 FEEDER_TTL_S = 30.0
 ELEMENTS_TTL_S = (
-    15.0  # the active feeder's elements for the agent's targets (V4.2 only views: no edits to follow)
+    15.0  # the active feeder's elements for the agent's targets; an edit made here renews them at once
 )
-MEMORIES_MAX = 64  # threads whose recent voice turns are kept (POST /voice/route)
+SESSIONS_MAX = 64  # browser tabs whose recent turns and drawing are kept
 ALLOWANCE_NOTICE = "The voice model's free allowance is used up for now, so the command list answered"
 ALLOWANCE_NOTICE_EVERY_S = 60.0
 STATUS_TTL_S = 10.0
@@ -45,9 +55,45 @@ LOADING_TTL_S = (
     2.0  # while Gridwright Voice loads its model: look again soon, so the engine flips once it is in
 )
 LANGUAGES = ("en", "hi", "auto")
+DRAW_EXAMPLES = (  # for the help; anything of the kind works
+    "add a 250 kVA transformer",
+    "draw a vertical busbar",
+    "then two lines",
+    "make the second one 100 kVA",
+    "put a fuse before it",
+    "call it Market",
+    "remove the last line",
+    "undo",
+)
+# Words of a request the view change that was applied before the transcript does not cover.
+_MORE = re.compile(
+    r"\b(?:add|draw|put|place|insert|connect|join|change|set|make|rename|call|remove|delete|undo|extend|swap|replace|"
+    r"run|check|calculate|validate|what if)\b",
+    re.I,
+)
 # Upstream stream errors after which the status is cached as "browser" for STATUS_TTL_S instead of being forgotten
 # (each mic press would otherwise pay a failed stream).
 STICKY_STREAM_ERRORS = ("unauthorised", "busy")
+
+
+@dataclass
+class Session:
+    """What lasts between the utterances of one browser tab: the recent turns, and what was drawn and asked."""
+
+    memory: TurnMemory
+    drawing: DrawState = field(default_factory=DrawState)
+    thread_id: str | None = None  # the chat thread, for the edit history
+
+
+@dataclass(frozen=True)
+class Heard:
+    """One transcript on its way to a decision."""
+
+    text: str
+    screen: ScreenContext
+    tier1: VoiceDecision  # what the catalogue makes of it
+    unsure: bool  # the recogniser was not sure of the words: nothing is changed on them
+    listened: asyncio.Task[Outcome] | None = None  # the answer on the audio
 
 
 class VoiceRuntime:
@@ -70,8 +116,11 @@ class VoiceRuntime:
         self._retired: list[httpx.AsyncClient] = []
         self._intent: IntentModel | None = None
         self._agent: VoiceAgent | None = None
-        self._elements: dict[str, tuple[float, list[Element]]] = {}
-        self._memories: dict[str, TurnMemory] = {}
+        self.edits = Edits(services)
+        self._elements: dict[
+            str, tuple[float, int, list[Element]]
+        ] = {}  # feeder -> (loaded, its changes, them)
+        self._sessions: dict[str, Session] = {}
         self._allowance_noticed = 0.0
 
     # ------------------------------------------------------------------ feeder index
@@ -117,14 +166,35 @@ class VoiceRuntime:
         no_speech_prob: float | None = None,
         *,
         thread_id: str | None = None,
+        session_id: str | None = None,
+        mode: VoiceMode = "command",
     ) -> VoiceDecision:
-        """Route one final transcript (``POST /voice/route``, browser speech): text only, no audio.
+        """Route one final transcript (``POST /voice/route``: browser speech, or a Yes / No button): text only, no audio.
 
-        ``avg_logprob`` / ``no_speech_prob`` (Gridwright Voice's confidence) feed the gate; ``thread_id`` keeps the
-        voice agent's recent turns per chat thread."""
-        memory = self.memory(thread_id) if thread_id else None
+        ``avg_logprob`` / ``no_speech_prob`` (Gridwright Voice's confidence) feed the gate; ``session_id`` is the browser
+        tab the turns and the drawing belong to (without one: the chat thread); ``mode``: see :meth:`dictated`."""
+        if mode == "dictate":
+            return await self.dictated(text, context, avg_logprob, no_speech_prob)
+        session = self.session(session_id or thread_id, thread_id)
         return await self.decide(
-            text, context, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, memory=memory
+            text, context, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, session=session
+        )
+
+    async def dictated(
+        self,
+        text: str,
+        context: ScreenContext | dict[str, Any] | None,
+        avg_logprob: float | None = None,
+        no_speech_prob: float | None = None,
+    ) -> VoiceDecision:
+        """The decision for a sentence said in dictate mode. The browser types the words, and only "stop dictation" and
+        "stop listening" act: the catalogue knows these, and the agent, which would carry the words out, never sees them."""
+        router = await self.ready()
+        return router.route(
+            units_written(text),
+            parse_context(context),
+            no_speech_prob=no_speech_prob,
+            avg_logprob=avg_logprob,
         )
 
     async def decide(
@@ -135,66 +205,220 @@ class VoiceRuntime:
         avg_logprob: float | None = None,
         no_speech_prob: float | None = None,
         early: asyncio.Task[Outcome] | None = None,
-        memory: TurnMemory | None = None,
+        session: Session | None = None,
         applied: VoiceDecision | None = None,
     ) -> VoiceDecision:
-        """The decision for one final (docs/voice-agent.md section 4).
+        """The decision for one final (docs/voice-agent.md section 4), its edits applied.
 
-        The catalogue first decides what must never go to a model: noise, control words ("confirm", "stop
-        listening", dictation) and, in ``cost_saver`` mode, any exact match. Everything else goes to the voice
-        agent, which reads the transcript (role ``voice_text``). Without an agent, or when it fails, the catalogue's
-        decision stands (V1-V3: Tier 2 only when the agent is off).
+        Without an agent the catalogue decides (V1-V3, with Tier 2); see :meth:`_with_agent` for the rest.
 
-        ``early``: the agent's call on the audio, started at ``speech_end``; it only counts when its view change was
-        applied before the transcript came, and is cancelled otherwise.
+        ``session``: the browser tab's turns and drawing; one utterance at a time is decided in it.
+        ``early``: the agent's call on the audio, started at ``speech_end``: a second reading of what was said, dropped
+        when it is not there in time.
+        ``applied``: the agent's view change the browser already carried out for this utterance."""
+        try:
+            return await self._decide(text, context, avg_logprob, no_speech_prob, early, session, applied)
+        finally:
+            _cancel(early)
 
-        ``applied``: the agent's view change the browser already carried out for this utterance. The transcript then
-        only adds what the catalogue is sure of: a control word, or an exact command that says something else."""
+    async def _decide(
+        self,
+        text: str,
+        context: ScreenContext | dict[str, Any] | None,
+        avg_logprob: float | None,
+        no_speech_prob: float | None,
+        early: asyncio.Task[Outcome] | None,
+        session: Session | None,
+        applied: VoiceDecision | None,
+    ) -> VoiceDecision:
         router = await self.ready()
         started = time.perf_counter()
-        screen = parse_context(context)
-        tier1 = router.route(text, screen, no_speech_prob=no_speech_prob, avg_logprob=avg_logprob)
-        agent = self.agent()
-        reason = ""
-        if applied is not None:
-            exact = tier1.tier == 1 and tier1.kind in ("ui", "chat") and tier1.actions != applied.actions
-            if _catalogue_only(tier1) or exact:
-                decision = tier1
+        text, screen = units_written(text), parse_context(context)
+        session = session or self.session()
+        async with session.drawing.lock:
+            drawn = session.drawing.on(screen.active_feeder).refs()
+            tier1 = router.route(
+                text,
+                with_selected(screen, current(screen, drawn)),  # "zoom to it", right after it was drawn
+                no_speech_prob=no_speech_prob,
+                avg_logprob=avg_logprob,
+            )
+            agent = self.agent()
+            if agent is None:
+                decision = await self._catalogue(text, screen, tier1, router, no_speech_prob, avg_logprob)
             else:
-                heard = {"text": text.strip(), "normalised": tier1.normalised}
-                decision = applied.model_copy(update={"applied": True, **heard})
-        elif agent is None:
-            _cancel(early)
-            decision = await self._catalogue(text, screen, tier1, router, no_speech_prob, avg_logprob)
-        elif _catalogue_only(tier1) or (
-            self.services.settings.voice_agent == "cost_saver" and tier1.tier == 1
-        ):
-            _cancel(early)
-            decision = tier1
-        else:
-            _cancel(early)  # not a view change, or not there yet: the transcript is the better basis
-            outcome = await agent.decide(Utterance(screen, text), memory)
-            if outcome.decision is not None:
-                decision = outcome.decision
-                decision.text, decision.normalised = text.strip(), tier1.normalised
-                decision = router.gate(
-                    decision, no_speech_prob, avg_logprob
-                )  # an unsure transcript starts no chat
-            else:
-                reason = outcome.reason
-                decision = self._fallback(tier1, reason)
-        if memory is not None:
-            memory.add(text, decision)
+                heard = Heard(text, screen, tier1, router.unreliable(no_speech_prob, avg_logprob), early)
+                decision = await self._with_agent(agent, heard, session, applied)
+            session.memory.add(text, decision)
         log.info(
             "voice route",
             kind=decision.kind,
             command=decision.command_id,
             tier=decision.tier,
             low_confidence=decision.low_confidence,
-            fallback=reason or None,
+            asks=decision.ask,
             ms=round((time.perf_counter() - started) * 1000, 2),
         )
         return decision
+
+    async def _with_agent(
+        self, agent: VoiceAgent, heard: Heard, session: Session, applied: VoiceDecision | None
+    ) -> VoiceDecision:
+        """The answer to an open question; what must never go to a model (noise, control words such as "confirm" or "stop
+        listening", dictation) and, in ``cost_saver`` mode, any exact command; then the agent, which reads the transcript
+        (role ``voice_text``). When it fails the catalogue's decision stands."""
+        state = session.drawing.on(heard.screen.active_feeder)
+        decision = await self._answered(agent, heard, session)
+        if decision is None:
+            decision = await self._decided(agent, heard, session, applied)
+        if decision.low_confidence:  # "Did you say ...?": a yes says so
+            state.doubt = state.doubt or Doubt(heard.text, decision.say or "")
+        elsewhere = decision.kind == "control" and decision.control in ("stop", "new_chat")
+        if elsewhere or (decision.kind == "chat" and decision.ask is None):
+            state.asks(None)  # the conversation goes on elsewhere: a later "yes" is not about the feeder
+        decision.ask, decision.question = state.asking or (None, None)
+        if (refs := _about(decision)) is not None:
+            state.points_at(refs, heard.screen)
+        decision.text, decision.normalised = heard.text.strip(), heard.tier1.normalised
+        return decision
+
+    async def _decided(
+        self, agent: VoiceAgent, heard: Heard, session: Session, applied: VoiceDecision | None
+    ) -> VoiceDecision:
+        tier1, state = heard.tier1, session.drawing
+        exact = tier1.tier == 1
+        if _catalogue_only(tier1):
+            return tier1
+        if tier1.command_id == "edit.undo" and not heard.unsure:
+            undone = await self.edits.undo(state, heard.screen, thread_id=session.thread_id)
+            return self._undone(undone, state)
+        if applied is not None:
+            # The words confirm it, correct it, or add the rest of a sentence of which only the view change was heard.
+            put_right = beyond(tier1, applied, heard.screen) if exact else None
+            if put_right is not None and not put_right.applied:
+                return put_right
+            if put_right is not None or _covered(heard, applied):
+                return applied.model_copy(update={"applied": True})
+        if exact and self.services.settings.voice_agent == "cost_saver":
+            return tier1
+        desk = self._desk(heard, session)
+        if (asked := state.waiting) is not None and not heard.unsure:
+            found = await self.elements(heard.screen.active_feeder)
+            args = answer(asked, heard.text, found, heard.screen, state.refs())
+            if args is not None:
+                calls = [replace(asked.call, arguments=args), *asked.rest]
+                outcome = await agent.carry_out(calls, heard.screen, asked.heard, desk)
+                state.asks(None)
+                if (decision := await self._settled(outcome, heard, session)) is not None:
+                    return decision
+        pending = state.pending
+        said = Utterance(heard.screen, heard.text, listened=heard.listened)
+        outcome = await agent.decide(said, session.memory, desk)
+        if outcome.waits:  # nothing is changed on words the recogniser was not sure of
+            return VoiceDecision(kind="none", tier=4, say=did_you_say(heard.text), low_confidence=True)
+        if outcome.answered:
+            state.asks(None)
+        decision = await self._settled(outcome, heard, session)
+        if decision is None:
+            if applied is not None and not _MORE.search(heard.text):  # what was done stands
+                return self._fallback(applied.model_copy(update={"applied": True}), outcome.reason)
+            if (open_ := state.pending or state.waiting) is not None and not exact:
+                tier1 = _asking(open_.question, state)  # not for the chat: it does not know the question
+            return self._fallback(tier1, outcome.reason)
+        if pending is not None and state.pending is pending and turned_down(heard.text):
+            state.asks(None)  # "no, ...": whatever else that was, it was no yes
+        if applied is not None:
+            decision = beyond(decision, applied, heard.screen)
+        return held_back(decision) if heard.unsure else decision
+
+    # ------------------------------------------------------------------ drawing by voice (V4.3)
+    def _desk(self, heard: Heard, session: Session) -> Desk:
+        state = session.drawing
+        if heard.unsure:
+            return Desk(state)
+
+        async def new_draft(screen: ScreenContext) -> Draft:
+            return await self.edits.draft(state, screen)
+
+        async def undo(screen: ScreenContext, steps: int) -> Undone:
+            return await self.edits.undo(state, screen, steps, session.thread_id)
+
+        return Desk(state, new_draft, undo)
+
+    async def _answered(self, agent: VoiceAgent, heard: Heard, session: Session) -> VoiceDecision | None:
+        """What a yes, a no or an "undo" does to the app's open question; None when the words are none of these."""
+        state, control = session.drawing, heard.tier1.control
+        doubt, state.doubt = state.doubt, None  # "Did you say ...?" is about the next words only
+        if doubt is not None:
+            if control == "confirm" or said_yes(heard.text, doubt.text):
+                if heard.unsure:
+                    state.doubt = doubt
+                    return VoiceDecision(
+                        kind="none", tier=4, say=did_you_say(doubt.text), low_confidence=True
+                    )
+                sure = Heard(doubt.text, heard.screen, self.router.route(doubt.text, heard.screen), False)
+                answered = await self._answered(agent, sure, session)
+                return answered or await self._decided(agent, sure, session, None)
+            if control in ("cancel", "reject") or said_no(heard.text, doubt.text):
+                return _say("Okay. Say it again")
+        asked = state.pending or state.waiting
+        if asked is None:
+            return None
+        if control in ("cancel", "reject") or said_no(heard.text, asked.question):
+            state.asks(None)
+            return _say("Okay, left as it is")
+        if heard.tier1.command_id == "edit.undo":
+            state.asks(None)
+            return _say("Dropped. Say undo again to take back the last change")
+        if not (control == "confirm" or said_yes(heard.text, asked.question)):
+            return None
+        pending = state.pending
+        # a yes that does not answer the question ("How many kVA?"), or one that may have been a cough
+        if pending is None or heard.unsure:
+            return _asking(asked.question, state)
+        state.asks(None)
+        if pending.undo is not None:
+            return self._undone(
+                await self.edits.undo_record(pending.undo, state, heard.screen, session.thread_id), state
+            )
+        assert pending.draft is not None
+        assert pending.decision is not None
+        return await self._applied(pending.draft, pending.decision, pending.waiting, heard, session)
+
+    async def _settled(self, outcome: Outcome, heard: Heard, session: Session) -> VoiceDecision | None:
+        """The outcome's decision, with its edits applied and its question open; None when there is none."""
+        if outcome.decision is None:
+            return None
+        state = session.drawing.on(outcome.feeder)  # "open feeder X and delete the breaker" asks about X
+        if outcome.draft is not None:
+            return await self._applied(outcome.draft, outcome.decision, outcome.waiting, heard, session)
+        if (asked := outcome.pending or outcome.waiting) is not None:
+            state.asks(asked)
+        return outcome.decision
+
+    async def _applied(
+        self, draft: Draft, decision: VoiceDecision, waiting: Waiting | None, heard: Heard, session: Session
+    ) -> VoiceDecision:
+        """Apply the edits, then hand out the decision that shows them."""
+        state = session.drawing
+        state.asks(waiting)
+        try:
+            await self.edits.apply(draft, state, heard.screen, session.thread_id)
+        except DrawError as exc:
+            state.asks(None)
+            shown = {"type": "network_changed", "feeder": draft.feeder, "ids": []}  # as it is now
+            return VoiceDecision(kind="ui", tier=4, actions=[shown], say=exc.message, failed=True)
+        return decision
+
+    def _undone(self, undone: Undone, state: DrawState) -> VoiceDecision:
+        """What an "undo" that needed no model does in the browser."""
+        if undone.pending is not None:
+            state.asks(undone.pending)
+            return _asking(undone.say, state)
+        if not undone.changed:
+            return _say(undone.say)
+        shown = {"type": "network_changed", "feeder": state.feeder, "ids": list(undone.shown)}
+        return VoiceDecision(kind="ui", tier=4, actions=[shown], say=undone.say)
 
     async def _catalogue(
         self,
@@ -222,6 +446,15 @@ class VoiceRuntime:
                 decision.say = f"{ALLOWANCE_NOTICE}. {decision.say}" if decision.say else ALLOWANCE_NOTICE
         return decision
 
+    def help(self) -> list[dict[str, Any]]:
+        """The "What can I say?" list: how to draw, when there is an agent to understand it, and the catalogue."""
+        commands = [c.help() for c in self.catalogue.commands]
+        if self.agent() is not None:
+            commands.insert(
+                0, {"id": "draw.agent", "kind": "ui", "examples": list(DRAW_EXAMPLES), "say": None}
+            )
+        return commands
+
     # ------------------------------------------------------------------ voice agent (V4)
     def agent(self) -> VoiceAgent | None:
         """The voice agent, unless ``GRIDWRIGHT_VOICE_AGENT=off`` or no LLM is configured."""
@@ -247,21 +480,26 @@ class VoiceRuntime:
         return callable(accepts) and accepts("voice", "audio") is not False
 
     def start_agent(
-        self, audio: bytes, context: ScreenContext, memory: TurnMemory | None
+        self, audio: bytes, context: ScreenContext, session: Session
     ) -> asyncio.Task[Outcome] | None:
-        """Ask the agent at ``speech_end``, on the audio alone, while Whisper transcribes (``voice_agent_early``)."""
+        """Ask the agent at ``speech_end``, on the audio alone, while Whisper transcribes (``voice_agent_early``). Not when
+        the app has asked something: the words are most likely the answer, and that needs the transcript."""
         agent = self.agent()
         if agent is None or not self.services.settings.voice_agent_early or not audio or not self.hears():
             return None
-        return asyncio.create_task(agent.decide(Utterance(context, None, audio), memory))
+        state = session.drawing
+        if state.lock.locked() or state.on(context.active_feeder).asking:
+            return None
+        return asyncio.create_task(agent.decide(Utterance(context, None, audio), session.memory, Desk(state)))
 
     async def elements(self, feeder: str | None) -> list[Element]:
-        """The feeder's elements for the agent's targets, cached for ``ELEMENTS_TTL_S``."""
+        """The feeder's elements for the agent's targets, cached for ``ELEMENTS_TTL_S`` or until it is edited."""
         if not feeder:
             return []
+        changes = self.services.networks.changes[feeder]
         cached = self._elements.get(feeder)
-        if cached is not None and time.monotonic() - cached[0] < ELEMENTS_TTL_S:
-            return cached[1]
+        if cached and cached[1] == changes and time.monotonic() - cached[0] < ELEMENTS_TTL_S:
+            return cached[2]
         try:
             network = await self.services.networks.get(feeder)
             library = await self.services.store.library()
@@ -269,16 +507,21 @@ class VoiceRuntime:
             log.exception("voice agent: feeder elements not loaded", feeder=feeder)
             return []
         found = elements(network, library)
-        self._elements[feeder] = (time.monotonic(), found)
+        self._elements[feeder] = (time.monotonic(), changes, found)
         return found
 
-    def memory(self, key: str) -> TurnMemory:
-        """The recent voice turns of a chat thread (``POST /voice/route``); the oldest threads are forgotten."""
-        memory = self._memories.pop(key, None) or TurnMemory(self.services.settings.voice_agent_recent_turns)
-        self._memories[key] = memory  # most recent last
-        while len(self._memories) > MEMORIES_MAX:
-            self._memories.pop(next(iter(self._memories)))
-        return memory
+    def session(self, key: str | None = None, thread_id: str | None = None) -> Session:
+        """The turns and the drawing of a browser tab; the oldest tabs are forgotten. Without a key: a new one, which the
+        caller keeps."""
+        session = self._sessions.pop(key, None) if key else None
+        if session is None:
+            session = Session(TurnMemory(self.services.settings.voice_agent_recent_turns))
+        if key:
+            self._sessions[key] = session  # most recent last
+            while len(self._sessions) > SESSIONS_MAX:
+                self._sessions.pop(next(iter(self._sessions)))
+        session.thread_id = thread_id or session.thread_id
+        return session
 
     def intent(self) -> IntentModel | None:
         """Tier 2, when it is on and an LLM is configured (``services.extras["llm"]``, attached at startup)."""
@@ -368,6 +611,7 @@ class VoiceRuntime:
         return self._http
 
     async def aclose(self) -> None:
+        await self.edits.aclose()
         for client in (*self._retired, self._http):
             if client is not None:
                 await client.aclose()
@@ -382,17 +626,35 @@ def _catalogue_only(decision: VoiceDecision) -> bool:
     return decision.tier == 1 and (decision.kind in ("control", "dictate") or decision.control is not None)
 
 
-def view_only(decision: VoiceDecision, screen: ScreenContext) -> bool:
-    """A decision that only changes what is shown: the one kind that may be applied before the transcript.
-
-    Opening the feeder that is already on screen is not worth it: the listening model says so when it did not catch
-    what was asked ("show the entire feeder"), so that waits for the transcript."""
-    if any(
-        a.get("type") == "focus_feeder" and a.get("feeder") == screen.active_feeder for a in decision.actions
-    ):
+def _covered(heard: Heard, applied: VoiceDecision) -> bool:
+    """Whether the view change that was applied before the transcript is all the words ask for."""
+    if _MORE.search(heard.text) or steps_said(heard.text) > len(applied.actions):
         return False
-    types = [a.get("type") for a in decision.actions]
-    return decision.kind == "ui" and bool(types) and all(t in VIEW_ONLY_ACTION_TYPES for t in types)
+    return borne_out(applied, heard.tier1.normalised)
+
+
+def _about(decision: VoiceDecision) -> tuple[str, ...] | None:
+    """The elements the user is looking at after a decision; None when it does not say (an edit is remembered as one)."""
+    for action in reversed(decision.actions):
+        match action.get("type"):
+            case "select_elements":
+                return tuple(action.get("ids") or ())
+            case "zoom_to_element" | "open_properties":
+                return (str(action["id"]),)
+            case "clear_selection":
+                return ()
+            case "network_changed" | "focus_feeder":
+                return None
+    return None
+
+
+def _say(text: str) -> VoiceDecision:
+    return VoiceDecision(kind="none", tier=4, say=text)
+
+
+def _asking(question: str, state: DrawState) -> VoiceDecision:
+    """The app's open question, asked (again)."""
+    return VoiceDecision(kind="none", tier=4, say=question, ask="confirm" if state.pending else "answer")
 
 
 def _cancel(task: asyncio.Task[Any] | None) -> None:
