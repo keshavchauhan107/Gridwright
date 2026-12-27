@@ -25,28 +25,27 @@ from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.services.container import Services
 from gridwright.services.gridwright_voice_client import GridVoiceClient, health_http_client
-from gridwright.voice.agent import Desk, Outcome, TurnMemory, Utterance, VoiceAgent
+from gridwright.voice.agent import Desk, Looking, Outcome, TurnMemory, Utterance, VoiceAgent
 from gridwright.voice.catalogue import Catalogue, builtin_catalogue
 from gridwright.voice.context import ScreenContext, parse_context
 from gridwright.voice.drawing.answers import answer, said_no, said_yes, turned_down
 from gridwright.voice.drawing.draft import Draft
 from gridwright.voice.drawing.edits import Edits
 from gridwright.voice.drawing.errors import DrawError
-from gridwright.voice.drawing.state import Doubt, DrawState, Undone, Waiting
+from gridwright.voice.drawing.state import ANSWERED_S, Doubt, DrawState, Undone, Waiting
 from gridwright.voice.drawing.wording import steps_said
 from gridwright.voice.early import beyond, borne_out
+from gridwright.voice.facts import Facts, about_it, told
 from gridwright.voice.intent import IntentModel
 from gridwright.voice.models import VoiceDecision, VoiceMode
 from gridwright.voice.normalise import units_written
 from gridwright.voice.router import VoiceRouter, did_you_say, held_back
-from gridwright.voice.selectors import Element, current, elements, with_selected
+from gridwright.voice.selectors import Element, current, with_selected
 from gridwright.voice.slots import FeederIndex, FeederName
 
 log = get_logger(__name__)
 FEEDER_TTL_S = 30.0
-ELEMENTS_TTL_S = (
-    15.0  # the active feeder's elements for the agent's targets; an edit made here renews them at once
-)
+FACTS_TTL_S = 15.0  # what is known of the active feeder, for the agent; an edit made here renews it at once
 SESSIONS_MAX = 64  # browser tabs whose recent turns and drawing are kept
 ALLOWANCE_NOTICE = "The voice model's free allowance is used up for now, so the command list answered"
 ALLOWANCE_NOTICE_EVERY_S = 60.0
@@ -65,10 +64,20 @@ DRAW_EXAMPLES = (  # for the help; anything of the kind works
     "remove the last line",
     "undo",
 )
+ASK_EXAMPLES = (
+    "what is this",
+    "how many fuses are there",
+    "which is the longest line",
+    "zoom to the biggest transformer",
+    "what is the total load",
+)
+LOOK_EXAMPLES = ("what is around this feeder", "is the diagram too crowded")
+CANNOT_SEE = "I can't look at the screen right now"
+NOT_ON_SIGHT = "I change nothing on a picture alone. Say it with the name of the element"
 # Words of a request the view change that was applied before the transcript does not cover.
 _MORE = re.compile(
     r"\b(?:add|draw|put|place|insert|connect|join|change|set|make|rename|call|remove|delete|undo|extend|swap|replace|"
-    r"run|check|calculate|validate|what if)\b",
+    r"run|check|calculate|validate|what|which|how|where|why|who|tell)\b",
     re.I,
 )
 # Upstream stream errors after which the status is cached as "browser" for STATUS_TTL_S instead of being forgotten
@@ -83,6 +92,7 @@ class Session:
     memory: TurnMemory
     drawing: DrawState = field(default_factory=DrawState)
     thread_id: str | None = None  # the chat thread, for the edit history
+    looking: Looking | None = None  # the picture the browser was asked for, until something else is said
 
 
 @dataclass(frozen=True)
@@ -117,9 +127,9 @@ class VoiceRuntime:
         self._intent: IntentModel | None = None
         self._agent: VoiceAgent | None = None
         self.edits = Edits(services)
-        self._elements: dict[
-            str, tuple[float, int, list[Element]]
-        ] = {}  # feeder -> (loaded, its changes, them)
+        self._facts: dict[
+            str, tuple[float, int, Facts]
+        ] = {}  # feeder -> (loaded, its changes, what is known)
         self._sessions: dict[str, Session] = {}
         self._allowance_noticed = 0.0
 
@@ -247,9 +257,12 @@ class VoiceRuntime:
             if agent is None:
                 decision = await self._catalogue(text, screen, tier1, router, no_speech_prob, avg_logprob)
             else:
+                if tier1.kind != "none" or tier1.low_confidence:  # not for a cough
+                    session.looking = None
                 heard = Heard(text, screen, tier1, router.unreliable(no_speech_prob, avg_logprob), early)
                 decision = await self._with_agent(agent, heard, session, applied)
-            session.memory.add(text, decision)
+            if decision.look is None:  # else it is decided with the picture
+                session.memory.add(text, decision)
         log.info(
             "voice route",
             kind=decision.kind,
@@ -299,8 +312,11 @@ class VoiceRuntime:
                 return put_right
             if put_right is not None or _covered(heard, applied):
                 return applied.model_copy(update={"applied": True})
-        if exact and self.services.settings.voice_agent == "cost_saver":
-            return tier1
+        if self.services.settings.voice_agent == "cost_saver":
+            if exact:
+                return tier1
+            if (known := await self._about_it(heard, state)) is not None:
+                return known
         desk = self._desk(heard, session)
         if (asked := state.waiting) is not None and not heard.unsure:
             found = await self.elements(heard.screen.active_feeder)
@@ -324,12 +340,64 @@ class VoiceRuntime:
                 return self._fallback(applied.model_copy(update={"applied": True}), outcome.reason)
             if (open_ := state.pending or state.waiting) is not None and not exact:
                 tier1 = _asking(open_.question, state)  # not for the chat: it does not know the question
-            return self._fallback(tier1, outcome.reason)
+            return self._fallback(await self._about_it(heard, state) or tier1, outcome.reason)
         if pending is not None and state.pending is pending and turned_down(heard.text):
             state.asks(None)  # "no, ...": whatever else that was, it was no yes
         if applied is not None:
             decision = beyond(decision, applied, heard.screen)
         return held_back(decision) if heard.unsure else decision
+
+    # ------------------------------------------------------------------ questions and pictures (V4.4)
+    async def _about_it(self, heard: Heard, state: DrawState) -> VoiceDecision | None:
+        """ "What is this?" about a selected element, answered by code; None for anything else."""
+        refs = current(heard.screen, state.refs()) if about_it(heard.text) else []
+        facts = await self.facts(heard.screen.active_feeder) if refs else None
+        known = facts.about(refs) if facts else None
+        return _say(told(known)).model_copy(update={"is_answer": True}) if known else None
+
+    async def look(
+        self,
+        look: str,
+        image: str | None,
+        context: ScreenContext | dict[str, Any] | None,
+        *,
+        thread_id: str | None = None,
+        session_id: str | None = None,
+    ) -> VoiceDecision:
+        """The rest of a decision that needed a picture of the screen (``POST /voice/look``); nothing to do when something
+        else was said in the meantime. The model is asked outside the tab's lock, so that the next words need not wait."""
+        session, screen, agent = (
+            self.session(session_id or thread_id, thread_id),
+            parse_context(context),
+            self.agent(),
+        )
+        looking, state = session.looking, session.drawing
+        if agent is None or looking is None or looking.id != look:
+            return _nothing(state)
+        started = time.perf_counter()
+        outcome = await agent.seen(looking, image, screen, Desk(state))
+        async with state.lock:
+            if session.looking is not looking:
+                return _nothing(state)
+            session.looking = None
+            state.on(screen.active_feeder)
+            unsaid = _say(NOT_ON_SIGHT if outcome.waits else CANNOT_SEE)
+            decision = outcome.decision or self._fallback(unsaid, outcome.reason)
+            if (refs := _about(decision)) is not None:
+                state.points_at(refs, screen)
+            elif outcome.about:
+                state.points_at(outcome.about, screen, ANSWERED_S)
+            decision.ask, decision.question = state.asking or (None, None)
+            decision.text = decision.normalised = looking.heard
+            session.memory.add(looking.heard, decision)
+        log.info(
+            "voice look",
+            view=screen.view,
+            pictured=image is not None,
+            answered=outcome.decision is not None,
+            ms=round((time.perf_counter() - started) * 1000, 2),
+        )
+        return decision
 
     # ------------------------------------------------------------------ drawing by voice (V4.3)
     def _desk(self, heard: Heard, session: Session) -> Desk:
@@ -390,10 +458,14 @@ class VoiceRuntime:
         if outcome.decision is None:
             return None
         state = session.drawing.on(outcome.feeder)  # "open feeder X and delete the breaker" asks about X
+        if outcome.looking is not None:
+            session.looking, outcome.decision.look = outcome.looking, outcome.looking.id
         if outcome.draft is not None:
             return await self._applied(outcome.draft, outcome.decision, outcome.waiting, heard, session)
         if (asked := outcome.pending or outcome.waiting) is not None:
             state.asks(asked)
+        if outcome.about:
+            state.points_at(outcome.about, heard.screen, ANSWERED_S)
         return outcome.decision
 
     async def _applied(
@@ -447,13 +519,17 @@ class VoiceRuntime:
         return decision
 
     def help(self) -> list[dict[str, Any]]:
-        """The "What can I say?" list: how to draw, when there is an agent to understand it, and the catalogue."""
+        """The "What can I say?" list: how to draw and what to ask, when there is an agent to understand it, and the
+        catalogue."""
         commands = [c.help() for c in self.catalogue.commands]
-        if self.agent() is not None:
-            commands.insert(
-                0, {"id": "draw.agent", "kind": "ui", "examples": list(DRAW_EXAMPLES), "say": None}
-            )
-        return commands
+        if self.agent() is None:
+            return commands
+        asking = [*ASK_EXAMPLES, *(LOOK_EXAMPLES if self.looks() else ())]
+        return [
+            {"id": "draw.agent", "kind": "ui", "examples": list(DRAW_EXAMPLES), "say": None},
+            {"id": "ask.agent", "kind": "none", "examples": asking, "say": None},
+            *commands,
+        ]
 
     # ------------------------------------------------------------------ voice agent (V4)
     def agent(self) -> VoiceAgent | None:
@@ -467,17 +543,26 @@ class VoiceRuntime:
                 llm,
                 lambda: self.router.feeders,
                 self.elements,
+                facts=self.facts,
+                looks=self.looks,
                 timeout_s=settings.voice_agent_timeout_seconds,
                 hedge_s=settings.voice_agent_hedge_seconds,
+                max_steps=settings.voice_agent_max_steps,
+                look_timeout_s=settings.voice_agent_look_timeout_seconds,
             )
         return self._agent
 
     def hears(self) -> bool:
         """Whether the utterance audio goes to the agent: allowed, and the voice model is not known to be deaf."""
-        if not self.services.settings.voice_agent_send_audio:
-            return False
+        return self.services.settings.voice_agent_send_audio and self._accepts("voice", "audio")
+
+    def looks(self) -> bool:
+        """Whether the agent may ask for a picture of the screen: allowed, and there is a model for it."""
+        return self.services.settings.voice_agent_look and self._accepts("voice_look", "image")
+
+    def _accepts(self, role: str, kind: str) -> bool:
         accepts = getattr(self.services.extras.get("llm"), "accepts", None)
-        return callable(accepts) and accepts("voice", "audio") is not False
+        return callable(accepts) and accepts(role, kind) is not False
 
     def start_agent(
         self, audio: bytes, context: ScreenContext, session: Session
@@ -493,22 +578,30 @@ class VoiceRuntime:
         return asyncio.create_task(agent.decide(Utterance(context, None, audio), session.memory, Desk(state)))
 
     async def elements(self, feeder: str | None) -> list[Element]:
-        """The feeder's elements for the agent's targets, cached for ``ELEMENTS_TTL_S`` or until it is edited."""
+        """The feeder's elements for the agent's targets."""
+        facts = await self.facts(feeder)
+        return facts.elements if facts else []
+
+    async def facts(self, feeder: str | None) -> Facts | None:
+        """What is known of the feeder, cached for ``FACTS_TTL_S`` or until it is edited."""
         if not feeder:
-            return []
+            return None
         changes = self.services.networks.changes[feeder]
-        cached = self._elements.get(feeder)
-        if cached and cached[1] == changes and time.monotonic() - cached[0] < ELEMENTS_TTL_S:
+        now = time.monotonic()
+        self._facts = {code: known for code, known in self._facts.items() if now - known[0] < FACTS_TTL_S}
+        cached = self._facts.get(feeder)
+        if cached and cached[1] == changes:
             return cached[2]
         try:
             network = await self.services.networks.get(feeder)
             library = await self.services.store.library()
+            nominal_kv = await self.edits.nominal_kv(feeder)
         except Exception:  # an unknown feeder or a database hiccup: targets then match nothing
-            log.exception("voice agent: feeder elements not loaded", feeder=feeder)
-            return []
-        found = elements(network, library)
-        self._elements[feeder] = (time.monotonic(), changes, found)
-        return found
+            log.exception("voice agent: feeder not loaded", feeder=feeder)
+            return None
+        facts = Facts(network, library, name=self.router.feeders.name_of(feeder), nominal_kv=nominal_kv)
+        self._facts[feeder] = (time.monotonic(), changes, facts)
+        return facts
 
     def session(self, key: str | None = None, thread_id: str | None = None) -> Session:
         """The turns and the drawing of a browser tab; the oldest tabs are forgotten. Without a key: a new one, which the
@@ -650,6 +743,12 @@ def _about(decision: VoiceDecision) -> tuple[str, ...] | None:
 
 def _say(text: str) -> VoiceDecision:
     return VoiceDecision(kind="none", tier=4, say=text)
+
+
+def _nothing(state: DrawState) -> VoiceDecision:
+    """Nothing to do: only what the app still asks."""
+    ask, question = state.asking or (None, None)
+    return VoiceDecision(kind="none", tier=4, ask=ask, question=question)
 
 
 def _asking(question: str, state: DrawState) -> VoiceDecision:

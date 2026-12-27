@@ -318,11 +318,13 @@ def resolve(
     drawn: Drawn | None = None,
     *,
     whole: bool = False,
+    limit: int | None = MAX_MATCHES,
 ) -> Resolution:
     """The elements ``target`` names among ``found`` (the active feeder's), using the screen for "selected".
 
     A description that is not an id or a name is looked up among what was drawn last, then among everything drawn in this
-    conversation, then on the whole feeder; with ``whole`` only there (:func:`feeder_wide`)."""
+    conversation, then on the whole feeder; with ``whole`` only there (:func:`feeder_wide`). ``limit``: how many "all" may
+    be (None: no limit)."""
     if not screen.active_feeder and not found:
         return Resolution(missing="Open a feeder first")
     drawn = drawn or Drawn()
@@ -334,7 +336,7 @@ def resolve(
         refs = list(drawn.last) if target.which == "last_added" else current(screen, drawn)
         fitting = [by_ref[r] for r in refs if r in by_ref and _fits(by_ref[r], target)]
         if fitting and target.ordinal is not None:
-            return _narrow(fitting, target) or _too_few(fitting, target)
+            return _narrow(fitting, target, limit) or _too_few(fitting, target)
         if fitting and target.described:
             return _chosen(fitting)
         if not target.described:
@@ -349,7 +351,7 @@ def resolve(
         target = replace(target, which=None)
     if not whole and target.id is None and target.label is None:
         for pool in (drawn.last, drawn.all):
-            if (among := _matches(found, target, pool)) and (result := _narrow(among, target)):
+            if (among := _matches(found, target, pool)) and (result := _narrow(among, target, limit)):
                 return result
     matches = _matches(found, target)
     if not matches and target.id:  # an id said loosely ("TR 7" for TR-7) or a label said as an id
@@ -369,12 +371,12 @@ def resolve(
         alike = [e for e in found if _kind_ok(e, target) and _number_of(short(e.id)) == number]
         matches = alike if len(alike) == 1 else []
     if not matches and (plainer := _without_kind(target)) is not None:
-        return resolve(plainer, found, screen, drawn, whole=whole)
+        return resolve(plainer, found, screen, drawn, whole=whole, limit=limit)
     if not matches and _norm(target.id or target.label) in _HEAD_WORDS:
         matches = [e for e in found if e.head]
     if not matches:
         return Resolution(missing=f"There is no {target.describe()} on this feeder")
-    return _narrow(matches, target) or _too_few(matches, target)
+    return _narrow(matches, target, limit) or _too_few(matches, target)
 
 
 def _without_kind(target: Target) -> Target | None:
@@ -398,13 +400,13 @@ def _matches(found: Sequence[Element], target: Target, pool: Container[str] | No
     return sorted(fitting, key=lambda e: e.order)
 
 
-def _narrow(matches: Sequence[Element], target: Target) -> Resolution | None:
+def _narrow(matches: Sequence[Element], target: Target, limit: int | None = MAX_MATCHES) -> Resolution | None:
     """One, all or the n-th of the matches, or the question which one; None when there is no n-th."""
     if target.ordinal is not None:
         index = target.ordinal - 1 if target.ordinal > 0 else len(matches) + target.ordinal
         return _chosen([matches[index]]) if 0 <= index < len(matches) else None
     if len(matches) == 1 or target.all:
-        return _chosen(matches[:MAX_MATCHES])
+        return _chosen(matches[:limit])
     listed = [m.name for m in matches[:MAX_LISTED]]
     options = f"{', '.join(listed[:-1])} or {listed[-1]}"
     if more := len(matches) - len(listed):

@@ -1,0 +1,39 @@
+{
+  "description": "Tuning set for questions and for requests that depend on what is there (docs/voice-agent.md section 14), said on the town feeder of tests/fixtures/drawing.py. The prompt is tuned on these sentences, so a score here is a regression check, not an accuracy. An expected answer is a list of groups: the answer names one of each. Same format as voice_ask_holdout_set.json.",
+  "feeder": "town",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {"chat": true, "drawer": true}
+  },
+  "items": [
+    {"said": "what is this", "screen": {"selection": [{"type": "transformer", "id": "TR-7"}]}, "expect": [{"answer": [["630"], ["transformer"]]}]},
+    {"said": "what have I clicked on here", "screen": {"selection": [{"type": "transformer", "id": "TR-7"}]}, "expect": [{"answer": [["630", "TR-7", "School road"], ["transformer"]]}]},
+    {"said": "how big is it", "screen": {"selection": [{"type": "spot_load", "id": "LD-2"}]}, "expect": [{"answer": [["120"]]}]},
+    {"said": "how long is this line", "screen": {"selection": [{"type": "section", "id": "S9"}]}, "expect": [{"answer": [["600"]]}]},
+    {"said": "how many transformers are there", "expect": [{"answer": [["4"]]}]},
+    {"said": "which switch is open", "expect": [{"answer": [["SW-2"]]}]},
+    {"said": "are all the switches closed", "expect": [{"answer": [["SW-2", "no"]]}]},
+    {"said": "how much load is connected here in total", "expect": [{"answer": [["520"]]}]},
+    {"said": "what feeds the Market transformer", "expect": [{"answer": [["S5", "SW-1"]]}]},
+    {"said": "what's behind the fuse", "expect": [{"answer": [["TR-7", "School road", "transformer", "300"]]}]},
+    {"said": "is there any solar on this feeder", "expect": [{"answer": [["PV-1", "yes", "50", "1"]]}]},
+    {"said": "what is the rating of TR 8", "expect": [{"answer": [["250"]]}]},
+    {"said": "which transformer has no supply", "expect": [{"answer": [["TR-10"]]}]},
+    {"said": "how much bigger is TR 7 than TR 8", "expect": [{"answer": [["380"]]}, {"answer": [["630"], ["250"]]}]},
+    {"said": "what do we have on this feeder", "expect": [{"answer": [["4"]]}]},
+    {"said": "zoom to the biggest transformer", "expect": [{"calls": [["zoom_to", {"target": {"id": "TR-7"}}]]}]},
+    {"said": "select the longest line", "expect": [{"calls": [["select", {"target": {"id": "S9"}}]]}]},
+    {"said": "show me the details of the largest load", "expect": [{"calls": [["show_properties", {"target": {"id": "LD-1"}}]]}]},
+    {"said": "zoom in and tell me how many fuses we have", "expect": [{"calls": [["zoom", {"step": "in"}]], "answer": [["1"]]}]},
+    {"said": "close the open switch", "expect": [{"calls": [["set_state", {"target": {"ref": "switch:SW-2"}, "state": "closed"}]]}]},
+    {"said": "if the breaker is closed, open it", "expect": [{"calls": [["set_state", {"target": {"kind": "breaker"}, "state": "open"}]]}]},
+    {"said": "remove the smallest load", "expect": [{"calls": [["remove", {"target": {"ref": "spot_load:LD-3"}}]]}]},
+    {"said": "change the longest line to 500 metres", "expect": [{"calls": [["change", {"target": {"ref": "section:S9"}, "property": "length", "value": "500 metres"}]]}]},
+    {"said": "add a 40 kVA load at the biggest transformer", "expect": [{"calls": [["add", {"kind": "load", "rating": "40 kVA", "at": {"ref": "transformer:TR-7"}}]]}]},
+    {"said": "what's around this feeder on the map", "expect": [{"look": true}]},
+    {"said": "is the diagram too crowded", "screen": {"view": "schematic"}, "expect": [{"look": true}]},
+    {"said": "what is the voltage drop at the far end", "expect": [{"kind": "chat"}]}
+  ]
+}

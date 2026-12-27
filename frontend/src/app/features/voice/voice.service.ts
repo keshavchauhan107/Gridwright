@@ -51,6 +51,12 @@ export interface VoiceQuestion {
   confirm: boolean;
 }
 
+/** The answer to a question asked by voice, with the question as it was heard. */
+export interface VoiceReply {
+  asked: string;
+  text: string;
+}
+
 /** The composer the voice writes into (dictation). */
 export interface VoiceComposer {
   draft(): string;
@@ -62,6 +68,8 @@ const MODE_KEY = 'gridplan.voiceMode';
 const RECOGNISED_MS = 2600;
 /** How long a question stays open; the server forgets it after the same time (`ASK_TTL_S`). */
 export const QUESTION_MS = 90_000;
+/** How long an answer stays when nothing else is said. */
+export const REPLY_MS = 60_000;
 
 /**
  * Gridwright Voice in the browser (docs/voice-control.md): what the composer shows and binds to (the mic, the mode, the
@@ -98,6 +106,10 @@ export class VoiceService {
   readonly recognised = signal<string | null>(null);
   /** The app's open question ("Remove TR 7 with load LD 1?"), answered by voice or with the buttons. */
   readonly question = signal<VoiceQuestion | null>(null);
+  /** The answer to what was asked by voice, until something else is said. */
+  readonly reply = signal<VoiceReply | null>(null);
+  /** The voice agent looks at a picture of the map or the diagram, to answer from it. */
+  readonly looking = computed(() => !!this.controller()?.looking());
   readonly helpOpen = signal(false);
   /** The composer dictation types into (null while none is shown). */
   composer: VoiceComposer | null = null;
@@ -110,6 +122,7 @@ export class VoiceService {
   private wanted = false;
   private recognisedTimer: ReturnType<typeof setTimeout> | null = null;
   private questionTimer: ReturnType<typeof setTimeout> | null = null;
+  private replyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.statusReady = this.loadStatus();
@@ -194,6 +207,13 @@ export class VoiceService {
     if (this.questionTimer) clearTimeout(this.questionTimer);
     this.questionTimer = text ? setTimeout(() => this.question.set(null), QUESTION_MS) : null;
     this.question.set(text ? { text, confirm: decision.ask === 'confirm' } : null);
+  }
+
+  /** Show an answer, or (null) take the one on screen away. */
+  showReply(reply: VoiceReply | null): void {
+    if (this.replyTimer) clearTimeout(this.replyTimer);
+    this.replyTimer = reply ? setTimeout(() => this.reply.set(null), REPLY_MS) : null;
+    this.reply.set(reply);
   }
 
   /** The Yes / No buttons: the word goes the way of a spoken one, in either mode and with the microphone off. */

@@ -788,6 +788,35 @@ export async function exportPng(
   }
 }
 
+/**
+ * The part of the diagram inside `opts.region` on a canvas whose longer side is `px` pixels: a picture to look at, not
+ * a file (ngx-sldeditor addition).
+ */
+export async function drawRegion(
+  model: InternalModel,
+  opts: ExportOptions & { region: ExportRegion },
+  px: number,
+): Promise<HTMLCanvasElement> {
+  const xml = buildExportSvg(model, opts);
+  const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+  try {
+    const img = await loadImage(url);
+    const { w, h } = opts.region;
+    const scale = px / Math.max(w, h);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas 2d context unavailable');
+    ctx.fillStyle = opts.background ?? '#FFFFFF'; // no see-through edge where the size was rounded
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function downloadPng(
   model: InternalModel,
   filename = 'diagram.png',

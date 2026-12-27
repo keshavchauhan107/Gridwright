@@ -62,6 +62,12 @@ _VERBS = {
 # With one of these, or with a word for the other state, it takes more than a verb to say what is wanted.
 _NOT_SO = re.compile(r"\b(?:not|never|no longer|instead|from)\b|n't\b", re.I)
 _OTHER_STATE = {"open": re.compile(r"\b(?:clos|shut)", re.I), "closed": re.compile(r"\bopen", re.I)}
+# "Close the open switch": which one it is, not another thing to do.
+_WHICH_STATE = re.compile(
+    rf"\b(?:the|that|this|all|every|both|any|an?)\s+(?:open|closed)\s+"
+    rf"(?=(?:{called('breaker')}|{called('isolator')}|switch|fuse|recloser|{called('sectionalizer')}|one)(?:e?s)?\b)",
+    re.I,
+)
 _REMOVES = re.compile(
     r"\b(?:remov\w*|delet\w*|eras\w*|drop|scrap|discard|ditch|dismantle|eliminate|clear|cut|lose|rid|undo|"
     r"(?:take|taking|throw|pull)\b.*\b(?:away|out|off|down))\b",
@@ -80,8 +86,8 @@ _LEADS_IN = re.compile(
     "let|me|us|after|that"
 )
 _TOKEN = re.compile(r"[a-z0-9]+(?:['.-][a-z0-9]+)*|[,;:.!?]", re.I)
-# One of these answers a whole sentence, however many steps it has.
-_FOR_ALL = frozenset({"plan_network", "ask_user", "answer", "nothing"})
+# One of these answers a whole sentence, however many steps it has, or comes before the steps ("find").
+_FOR_ALL = frozenset({"plan_network", "ask_user", "answer", "nothing", "find", "look"})
 
 
 def as_said(calls: Sequence[ToolCall], heard: str) -> list[ToolCall]:
@@ -116,6 +122,7 @@ def steps_said(heard: str) -> int:
 
 def _verb_said(calls: Sequence[ToolCall], heard: str) -> list[ToolCall]:
     """ "Open the breaker" opens it: it does not close it, and "close the fuse" does not remove it."""
+    heard = _WHICH_STATE.sub("the ", heard)
     said = [s for s, verb in _VERBS.items() if verb.search(heard) and not _OTHER_STATE[s].search(heard)]
     if len(said) != 1 or _NOT_SO.search(heard) or any(c.name in _ALSO_OPEN for c in calls):
         return list(calls)

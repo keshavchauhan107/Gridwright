@@ -40,7 +40,7 @@
     {"said": "turn the busbar, make it vertical", "before": [["add", {"kind": "busbar", "at": {"id": "S3"}}]], "expect": [{"calls": [["change", {"target": {"kind": "busbar"}, "property": "orientation", "value": "vertical"}]]}]},
     {"said": "run a short circuit study", "expect": [{"kind": "chat"}]},
     {"said": "what if I add a 500 kW solar plant at S3", "expect": [{"kind": "chat"}]},
-    {"said": "how long is this feeder", "expect": [{"kind": "chat"}]},
+    {"said": "how long is this feeder", "expect": [{"answer": [["810", "0.81"]]}, {"kind": "chat"}]},
     {"said": "add a 30 kVA load at S3 and run a load flow", "expect": [{"kind": "chat", "calls": [["add", {"kind": "load", "rating": "30 kVA", "at": {"id": "S3"}}]]}]},
     {"said": "delete both lines", "before": [["add", {"kind": "line", "count": 2, "at": {"id": "S3"}}]], "expect": [{"calls": [["remove", {"target": {"kind": "line", "all": true}}]]}]},
     {"said": "increase the load LD 1 to 350 kVA", "expect": [{"calls": [["change", {"target": {"id": "LD-1"}, "property": "rating", "value": "350 kVA"}]]}]},

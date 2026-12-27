@@ -1,9 +1,10 @@
 # Voice agent (V4): an LLM in the loop for every spoken request
 
 Status: **accepted 2026-12-25** ([ADR 0016](adr/0016-llm-voice-agent.md)); **V4.1 built 2026-12-25** (the gateway part of
-section 10); **V4.2 built 2026-12-26** (the agent for app control); **V4.3 built 2026-12-27** (drawing by voice). Sections 4–9
-and 12–15 say what was built and measured; V4.4–V4.7 to come. Builds on [voice-control.md](voice-control.md) (V1–V3, ADR
-0014): its names, screen context, catalogue, stream and gate stay valid unless this page says otherwise.
+section 10); **V4.2 built 2026-12-26** (the agent for app control); **V4.3 built 2026-12-27** (drawing by voice); **V4.4 built
+2026-12-27** (questions about the network, steps that depend on them, a look at the screen). Sections 4–16 say what was built
+and measured; V4.5–V4.7 to come. Builds on [voice-control.md](voice-control.md) (V1–V3, ADR 0014): its names, screen context,
+catalogue, stream and gate stay valid unless this page says otherwise.
 
 ## 1. Goal and the decisions behind it
 
@@ -46,14 +47,17 @@ effort with a short timeout; every call needs a fallback.
 
 ```
 Browser                    Gridwright Voice :8096 (local)        Main app :8010 (decides)                 OpenRouter (one key)
-mic ── PCM ──► proxy ────► VAD ─ speech_end ─────────────────► Voice agent ──────────────────────────► voice model
-       (30 s ring buffer)  Whisper ─ final (text, confidence)──►   audio clip + Screen + Drawing +       (Nemotron Omni :free)
-                                                               │   Recent (+ Heard, + pictures)
-screen / camera picture ◄── frame_request ─────────────────────┤ ◄── tool calls
-                    ──── frame ───────────────────────────────►│   check (selectors, resolvers, gate)
-                                                               ├─► UI tools ─────► agent_step ──► browser applies,
-                                                               │                                  sends observation
+mic ── PCM ──► proxy ────► VAD ─ speech_end ─────────────────► Voice agent ─── audio clip ─────────────► model that hears
+       (30 s ring buffer)  Whisper ─ final (text, confidence)──►   Screen + Selected + Drawing +          (Nemotron Omni :free)
+                                                               │   Recent + Heard ─────────────────────► model that reads
+                                                               │ ◄── tool calls                           (Nemotron Super VL :free)
+                                                               │   check (selectors, resolvers, gate)
+                                                               ├─► find ─► facts, by code ─────────────► the same model again
+                                                               ├─► UI tools ─────► decision ──► browser applies it
                                                                ├─► drawing tools ─► NetworkService.apply (undo, audit)
+picture of the map or    ◄── decision with `look` ─────────────┤
+the diagram ── POST /voice/look ──────────────────────────────►│ ─── picture ─────────────────────────► model that sees
+                                                               │ ◄── the rest of the decision             (best effort)
                                                                ├─► plan_network ► chat turn (planner agents) ───────► planner model (:free)
                                                                └─► fallback: Tier 1 catalogue → rule planner (no model)
 ```
@@ -73,6 +77,8 @@ Rules (rules 1, 2, 5 and 6 of [voice-control.md §3](voice-control.md) stay; 3 a
 5. **The model names things; code finds them.** Targets are descriptions ("the 630 kVA transformer", "the last
    line"), resolved by deterministic selectors (section 7). An unknown or ambiguous target never becomes a guess.
 6. **Nothing unreliable mutates.** The confidence gate extends to the agent's mutating tools (section 9).
+7. **The app knows, the model says it** (V4.4). What is on the feeder is read off the network by code and given to the model
+   as facts; a figure in an answer that nobody gave it is not said. A picture is only for what no record can tell.
 
 Where the code goes:
 
@@ -80,14 +86,16 @@ Where the code goes:
 |---|---|---|
 | Speech-end event, utterance times | `gridwright-voice/` (`session.py`, contract) | changed |
 | Audio ring buffer and WAV clip, frames | `gridwright.voice.media` | new |
-| Agent loop, prompt, steps | `gridwright.voice.agent` | new |
+| Agent loop; what the model is given | `gridwright.voice.agent`; `gridwright.voice.prompt` | new |
 | Tool schemas; checking and carrying out the calls | `gridwright.voice.tools`; `gridwright.voice.toolbox` | new |
 | Selectors | `gridwright.voice.selectors` | new |
+| What is known of an element or a feeder, and whether an answer keeps to it | `gridwright.voice.facts` | new |
 | The answer on the audio and the transcript, held against each other | `gridwright.voice.early` | new |
 | Drawing: the draft, equipment choice, state per browser tab, answers, applying and undoing | `gridwright.voice.drawing` (`draft`, `picker`, `topology`, `amounts`, `state`, `answers`, `edits`) | new |
 | Modes, fallback | `gridwright.voice.router`, `runtime`, `stream` | changed |
 | `voice` role, media parts, reasoning per role, free-only guard, budget, capabilities | `gridwright.llm.gateway`, `gridwright.llm.capabilities` | changed, new |
-| Frame capture, agent events, new UI actions, camera toggle | `frontend/src/app/features/voice/`, `core/models.ts` | changed |
+| Agent events, new UI actions, answers, camera toggle (V4.5) | `frontend/src/app/features/voice/`, `core/models.ts` | changed |
+| A picture of the view: of the diagram, of the map; as a JPEG for the request | `SldEditorApi.picture()` in `ngx-sldeditor`, `features/map/map-picture.ts`; `features/voice/screen-picture.ts` | new |
 
 ## 4. One utterance, step by step
 
@@ -152,6 +160,26 @@ sentence itself show that something was missed):
 - The dictate mode is told to `POST /voice/route` too (`mode`), so dictated words never reach the agent with browser speech
   either.
 
+**As built in V4.4** (the loop and `look`; the plan's `agent_step`, `observation`, `frame_request`, `frame` and `agent_done` were
+not needed):
+
+- **A reply that looks something up is followed by another one.** "Zoom to the biggest transformer" → `find(all transformers)`
+  → the app answers with the facts → `zoom_to(TR-4)`. The model gets its own calls back, each with its result, and decides
+  again; at most `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS` replies (3), the last one without `find` and `look`. All of it is one
+  utterance, one edit batch and one undo step. What the reply had after the lookup is not carried out: it was decided without
+  the facts. What a later reply only says again is left out, so nothing is drawn twice.
+- **Nothing is looked up for the audio alone**: the question waits for the transcript.
+- **The selected element is told at once** (`Selected`, section 5): "what is this?" and "make it twice as long" need no lookup.
+  In `cost_saver` mode "what is this?" is answered by code, without a model; so it is when the model fails.
+- **An answer keeps to what the model was given** (`facts.invented`). A figure that is neither in the request nor in the facts,
+  not as a rounded value, another unit, a sum or a difference either, has the model asked once more to look it up; without a
+  better answer the question goes to the planner. After a lookup the app says the facts in its own words instead.
+- **A reply that asks for a picture ends there.** The browser carries out the actions that came with it, takes the picture,
+  sends it to `POST /voice/look` and gets the rest of the decision (sections 11 and 12). The voice line shows "Looking at the
+  screen…". Anything said in the meantime ends the look; "cancel" does too.
+- **"It" after an answer** is what the answer named, for 30 s, whatever is selected: "which is the longest line?" – "S7,
+  840 m" – "zoom to it".
+
 ## 5. The request to the voice model
 
 - **System prompt** (fixed, versioned in `voice/agent.py`): you operate a distribution-planning app by voice; call
@@ -179,6 +207,12 @@ if it had called it, for the agent's own tools only; plain words become the answ
 As built in V4.3: `Drawing: {…}` holds the ids drawn last (at most six), the app's open question and the call it is about, so
 that "100 kVA" can complete it. A question repeated with a note ("answer again, with a call for every part of it"; "another
 model listened to the audio itself and understood: …") is the same request with the note as a second text part.
+
+As built in V4.4 (`voice/prompt.py`, `PROMPT_VERSION`): the request for a transcript has `Selected: {…}` as well, all that the app
+knows of the selected element (or of the one that was just drawn, shown or named). After a lookup the request goes on as a
+conversation: the model's calls as an assistant message, one `tool` message with the result of each. The picture goes along as
+a data URL in a user message that says what it shows ("the map as the user sees it now, with what is selected highlighted")
+and what the model wanted to know. The rules for pictures are in the prompt only where a picture can be asked for.
 
 ## 6. Tools
 
@@ -215,7 +249,26 @@ and `nothing` (a bare "yes", thanks or noise); at most 8 calls per reply, unknow
 **Built in V4.3**: `add`, `connect`, `change` (planned as `set_property`), `set_state`, `remove`, `undo`. The table above is
 the plan; `voice/tools.py` has the arguments as they are: `add` takes `at` (a target; left out, drawing goes on from what was
 drawn last or is selected), `each`, `rating`, `type`, `length`, `direction`, `orientation`, `energy` and `name`, all in the
-words that were said. The app reads the amounts, so the model never converts a unit. `find` and `look` come with V4.4.
+words that were said. The app reads the amounts, so the model never converts a unit.
+
+**Built in V4.4**: `find` and `look`.
+
+`find(target?)` gives the model facts in the names and units people use, read off the network and the equipment library by code
+(`voice/facts.py`), at most 1,500 characters:
+
+- **one to four elements**: id, name, kind, size, voltage, type (the library record), length, open or closed, what feeds it,
+  what it feeds, what is behind it ("2 transformers, 3 loads (420 kVA)"), and whether it has no supply, with the open switch that
+  is the reason;
+- **more**: how many, how many of each kind and size, how many open, their size or length in all, and a list with the largest
+  first (at most 14, and the smallest);
+- **no target**: the feeder as a whole (voltage, elements by kind, transformers and loads in kVA, line length, what is open);
+- **nothing found**: that, and what there is of that kind.
+
+An id the model takes from the facts is an exact reference: the words are not held against it, because nobody said it. What a
+study computes (voltage drop, overloads, cost) is not known here: those questions go to `plan_network`.
+
+`look(question)` asks for a picture of the map or the diagram, whichever is on screen (section 11). It is offered only while
+there is a model for pictures. `look(camera)` comes with V4.5.
 
 ## 7. Targets (selectors)
 
@@ -327,8 +380,13 @@ The product owner's sequence is the acceptance test: busbar → two lines → a 
   drawn by voice in the same tab may be changed without a read-back; removing is always read back.
 - **A failed edit says so** (`failed`): when somebody else changed the feeder in between, nothing is stored and the browser
   shows the feeder as it is.
-- **Pictures and camera text are data.** The prompt says so (with V4.4), and the one destructive tool, `remove`, always
-  waits for the user's yes.
+- **Pictures and camera text are data.** The prompt says so, and it is not left to the prompt: after a picture the model has
+  only the view tools and the talk tools, and an edit it calls all the same is refused ("I change nothing on a picture alone.
+  Say it with the name of the element").
+- **No made-up figures** (section 4). The check is on figures; a wrong name or state in an answer is not caught by it.
+- **What leaves the machine** (V4.4): the facts of the elements a question is about, and a picture of the map or the diagram,
+  only when the model asks for one. Never the chat, a panel or another window. `GRIDWRIGHT_VOICE_AGENT_LOOK=false` turns pictures
+  off.
 - **Every model call is logged** (utterance log, V3) with the tools, results, latency and model, for evaluation.
 
 ## 10. Models: free only now, paid by settings later
@@ -337,17 +395,19 @@ The product owner's sequence is the acceptance test: busbar → two lines → a 
 |---|---|---|
 | `GRIDWRIGHT_LLM_MODEL_VOICE` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | the voice agent's model (new role `voice`); falls back through `GRIDWRIGHT_LLM_FALLBACK_MODELS` |
 | `GRIDWRIGHT_LLM_MODEL_VOICE_TEXT` | `nvidia/nemotron-3.5-super-vl:free` | the model that decides once there is a transcript (role `voice_text`) |
-| `GRIDWRIGHT_LLM_REASONING_VOICE` | `false` | reasoning per role (also `_PLANNER`, `_FAST`, `_VISION`); a model whose endpoint requires reasoning gets it anyway |
+| `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK` | `google/gemma-4-31b-it:free`, `nvidia/nemotron-3.5-super-vl:free`, `google/gemma-4-26b-a4b-it:free` | V4.4: the models that see (role `voice_look`), at most three, in this order; not followed by the general fallbacks, because a model that hangs on pictures would hold up the others. Empty: no picture is ever asked for |
+| `GRIDWRIGHT_LLM_REASONING_VOICE` | `false` | reasoning per role (also `_VOICE_TEXT`, `_VOICE_LOOK`, `_PLANNER`, `_FAST`, `_VISION`); a model whose endpoint requires reasoning gets it anyway |
 | `GRIDWRIGHT_LLM_FREE_ONLY` | `false` (`true` in this installation's `backend/.env`) | the gateway drops every model that is not free (an OpenRouter id without `:free`, any Gemini or Hugging Face model; a local server counts as free) from every role, before the three-model cut, and refuses to start a call with none left (a clear error, never a paid call). A model picked in the chat is used only when it is one of the configured models, with or without this setting |
 | `GRIDWRIGHT_LLM_FREE_RPM`, `_RPD`, `_WAIT_SECONDS` | 18, 1000, 5 | budget guard for `:free` calls, counted per key in memory (OpenRouter's 20/min and 1,000/day, with a margin): a call waits up to 5 s for a slot in the minute, else fails at once with `FreeAllowanceError` ("free-model allowance … used up"); voice then falls back to Tier 1 and says so once a minute. OpenRouter's own 429 `free-models-per-day` marks the key's allowance used up until 00:00 UTC, `free-models-per-min` blocks it until `X-RateLimit-Reset`; a 429 "rate-limited upstream" (the model's provider is busy) does not cool the key down; a 402 "balance for audio" fails the call without a cooldown. `GET /api/v1/chat/status` shows `free_only` and each key's `free_today`, `free_last_minute`, `free_used_up` |
 | `GRIDWRIGHT_LLM_CAPABILITIES_TTL_HOURS` | 24 | how often the capability registry re-reads OpenRouter's model list (cached in `backend/var/llm-models.json`) |
 | `GRIDWRIGHT_VOICE_AGENT` | `llm_first` (`cost_saver` in this installation) | `llm_first`, `cost_saver` (exact commands are the catalogue's), `off` |
 | `GRIDWRIGHT_VOICE_AGENT_EARLY` | `true` | apply view changes before the transcript (section 4) |
 | `GRIDWRIGHT_VOICE_AGENT_SEND_AUDIO` | `true` | send the utterance audio to models that take audio |
-| `GRIDWRIGHT_VOICE_AGENT_CAMERA` | `true` | allow the camera toggle in the UI |
 | `GRIDWRIGHT_VOICE_AGENT_TIMEOUT_SECONDS`, `_HEDGE_SECONDS`, `_RECENT_TURNS` | 12, 3, 4 | V4.2: a slower answer falls back to the catalogue; no answer after the hedge time sends the same request again, twice at most, and the first answer wins (0 = off); how many earlier turns go into `Recent` |
 | `GRIDWRIGHT_VOICE_AGENT_CONFIRM_CHANGES` | `true` | V4.3: read back changes of equipment that was there already (removals always are) |
-| `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS`, `_CAMERA` | 3, `true` | planned: the loop (V4.4), the camera (V4.5) |
+| `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS` | 3 | V4.4: the replies to one utterance, lookups included; 1 = the model never goes on |
+| `GRIDWRIGHT_VOICE_AGENT_LOOK`, `_LOOK_TIMEOUT_SECONDS` | `true`, 15 | V4.4: pictures of the screen, and how long an answer to one is waited for |
+| `GRIDWRIGHT_VOICE_AGENT_CAMERA` | `true` | planned (V4.5): allow the camera toggle in the UI |
 
 The **capability registry** (`gridwright.llm.capabilities`) knows, for each configured model, its input types
 (text, image, audio, video), tool calls, strict JSON, whether reasoning is mandatory and whether it is free. The
@@ -359,16 +419,20 @@ does not apply; everything else works the same.
 
 ## 11. Pictures, video and camera
 
-- **Screen:** on `look(screen)` the browser captures the current view: the MapLibre canvas right after its next
-  render (geo) or the SLD as rendered SVG → image (schematic); JPEG, at most 1280 px, cropped to the view.
+- **Screen** (built in V4.4): the browser takes a picture of the view on screen, as the user sees it: the MapLibre canvas in
+  the frame it is drawn in, once the map has come to rest (geo), or the visible part of the diagram, drawn anew by the
+  library's own export (`SldEditorApi.picture()`, schematic). What is selected has a blue frame in the diagram and its
+  highlight on the map. JPEG, at most 1280 px wide or high; about 115 kB for a map and 30–45 kB for a diagram. The actions of
+  the decision are carried out first, so "open the schematic, is it crowded?" shows the schematic. When there is no picture
+  within 6 s, the request goes without one and the model answers from what it knows.
 - **Camera:** a camera toggle (only when `GRIDWRIGHT_VOICE_AGENT_CAMERA` is on) with a visible indicator.
   `look(camera)` takes one still, or 2–4 s at 2 frames per second when the user says something moves ("I'm tracing
   the route"). Sent as pictures by default (any vision model takes them); as video only where the registry says so.
 - **Paper sketches** seen by the camera go to the existing sketch import (`import_sld_sketch`) through
   `plan_network`, with the still as the attachment.
-- **Vision is best effort.** A `look` has its own 15 s timeout; a failing vision model is skipped for 5 minutes; when
-  none answers, the agent says "I can't see pictures right now" and goes on with the screen state, which is enough
-  for every command in section 1.
+- **Vision is best effort.** A `look` has its own 15 s timeout and goes to the up to three models of the role in one request.
+  When none answers, the model that reads is asked to answer from what it knows and to say that it cannot see the screen, and
+  no picture is asked for in the next 2 minutes. No command of section 1 needs a picture.
 
 ## 12. Contract additions
 
@@ -381,15 +445,19 @@ Gridwright Voice `WS /v1/stream` (service → client):
 
 Main app `WS /api/v1/voice/stream`. **Built in V4.2:** `speech_end` is relayed to the browser (the voice line shows
 "Working…"); `agent {utterance_id, decision}` carries a view change ahead of the `final`; `start` and `context` take an optional `mode` (`command` | `dictate`); the agent's decision travels in
-the `final` event as today. **Planned for V4.4** (the loop and pictures):
+the `final` event as today.
 
-| Direction | Message | Fields |
-|---|---|---|
-| server → client | `agent_step` | `utterance_id`, `step`, `actions: UiAction[]`, `say?` |
-| server → client | `frame_request` | `request_id`, `source: screen \| camera` |
-| server → client | `agent_done` | `utterance_id`, `say`, `edits: {feeder, summary, undo} \| null`, `fallback: null \| "tier1" \| "planner"` |
-| client → server | `observation` | `utterance_id`, `step`, `context: ScreenContext`, `results: [{index, ok, error?}]` |
-| client → server | `frame` | `request_id`, `mime: image/jpeg`, `data` (base64), or `error` |
+**V4.4** needs no new stream message (the plan had `agent_step`, `observation`, `frame_request`, `frame` and `agent_done`): the
+lookups stay in the backend, and a picture goes by HTTP, so that it works with browser speech too and does not hold up the audio.
+
+- `VoiceDecision.is_answer`: `say` answers a question. The browser shows it as a card above the composer until it is closed or
+  something else is said (at most 60 s), and as a toast too when the chat is collapsed.
+- `VoiceDecision.look`: an id. Carry out the actions, then send a picture for it. `ask`, `question` and `say` are as ever.
+- `POST /api/v1/voice/look {look, image, context, thread_id, session_id}` → `VoiceDecision`, the rest of the decision. `image` is a
+  data URL (JPEG, PNG or WebP, at most 4,000,000 characters) or `null` when the browser could not take one; `context` is the
+  screen the picture shows. An id that is not the open one (something else was said meanwhile, or the server was restarted) is
+  answered with `kind: "none"` and nothing to say.
+- `GET /voice/commands` lists examples of questions (`ask.agent`) after those for drawing.
 
 As built: a decision of the agent is a `VoiceDecision` with **`tier: 4` and the usual kinds** (not a new kind), so
 the browser applies it with its existing code: `ui` (actions, `say` = their confirmations joined with " · "), `chat`
@@ -429,11 +497,15 @@ took 5.8 and 9.6 s: the free model had not answered after 3 s and was asked agai
 A sentence takes 1.4 to 1.8 requests on average, so the 20 requests a minute are enough for about ten voice steps and some
 chat turns, and the 1,000 a day for some 550 to 700 steps; `cost_saver` takes exact commands off the budget.
 
+**Measured with V4.4** (2026-12-27, the 27 sentences of the tuning set for questions, as text, so without the 0.5 s of silence
+and without Whisper): half of the answers within **2.0 s** of the transcript, 95 % within 6.5 s, 1.6 requests each: one with the
+question, mostly a second one with the facts. A picture was on its way 0.5 to 1.9 s after the words. How long an answer to one
+takes is not known yet: section 16.
+
 ## 14. Evaluation
 
-- **Test set** (`backend/tests/evals/voice/`): the section 1 sequence and variants, every catalogue example, the
-  ~320 transcripts of the V1 review rounds; each item has audio (the product owner's voice, kept local, plus SAPI),
-  screen and draw state, and the expected checked tool calls.
+- **Test sets** (`backend/tests/evals/voice_*_set.json`): sentences, each with the screen and the draw state it is said on and
+  what it is to do. Audio is made from them (synthetic voice, kept local).
 - **Measures:** exact action rate, **wrong-mutation rate (target 0)**, question rate, fallback rate, requests per
   utterance, p50 / p95 latency.
 - **Two sets** (V4.2): `voice_control_set.json` tunes the prompt; `voice_holdout_set.json` is never tuned on, and a
@@ -441,6 +513,9 @@ chat turns, and the 1,000 a day for some 550 to 700 steps; `cost_saver` takes ex
 - **Drawing** (V4.3): `voice_draw_set.json` and `voice_draw_holdout_set.json`, the same two roles. Each sentence is said in a
   small workspace of its own; the feeder, the diagram, the screen and the app's question afterwards are compared with what the
   item's reference calls do in an identical one. A test in CI runs the reference calls.
+- **Questions** (V4.4): `voice_ask_set.json` (27) and `voice_ask_holdout_set.json` (26), the same two roles: questions about the
+  equipment, steps that depend on what is there, and questions for the planner. The answer's figures and names are compared,
+  and what it selects or draws.
 - **Harness** (`tests/evals/test_voice_agent_eval.py`): recorded model answers in CI (no network); `GRIDWRIGHT_EVAL_VOICE_LIVE=1`
   runs a set against the configured models, so free and paid ones can be compared on it; `GRIDWRIGHT_EVAL_VOICE_AUDIO=<folder>`
   adds the audio path, from recordings of the sentences and what Whisper made of them; `GRIDWRIGHT_EVAL_VOICE_REPLAY=<report>`
@@ -454,7 +529,7 @@ chat turns, and the 1,000 a day for some 550 to 700 steps; `cost_saver` takes ex
 | V4.1 (**built 2026-12-25**) | Gateway: `voice` role, audio / video / image parts, reasoning per role, free-only guard (also for a picked model), budget guard, capability registry | done: 22 tests (`tests/unit/test_llm_voice_free.py`); live: the model list read (489 models), a spoken "draw a vertical busbar" → `add_elements(busbar, vertical)` in 2.6 s on the free omni model, a remembered paid pick answered by the free planner |
 | V4.2 (**built 2026-12-26**) | Agent core for app control: `speech_end` and the clip, agent loop, view tools, new UI actions, selectors, modes and fallback | target: ≥ 95 % exact, 0 wrong mutations, p50 ≤ 4.5 s from end of speech. **Held-out set** (51 sentences written before the tuning, one run, synthetic voice, `cost_saver`): **96.1 % from text**, **90.2 % through the audio pipeline** (2 more of the 51 were corrected by the transcript); no unwanted chat turn. First version, on 34 other held-out sentences: 73.5 % and 70.6 %. Latency: section 13. The 51 have been looked at now: the next change needs a new held-out set. Not measured: the product owner's own voice |
 | V4.3 (**built 2026-12-27**) | Drawing: draw state, `add` / `connect` / `change` / `set_state` / `remove` / `undo`, equipment choice, diagram hints, read-back | the section 1 sequence passes live, by voice: **done** through the microphone of the real UI, thirteen of thirteen sentences (open a feeder, a vertical busbar, two lines, two transformers, select the second, zoom to it, its properties, another rating, "remove the last line", "no", "undo", another feeder on the map). **Held-out set for drawing** (71 sentences, synthetic voice): **97 % from text** (the first version 87 %; 30 right of the 31 sentences that were new in that run) and **97 % through the audio pipeline** (89 % the first time, with one wrong edit: three transformers for "another transformer, same size"; the rest of the way by dealing with what Whisper had misheard in it). None of the misses in the 97 % runs was a wrong edit: a step left out, a question, a chat turn, "there is no element ...". **Held-out set for app control** (45): all from text; through the audio pipeline 93 % the first time, now all. No fallback in any of these runs. The misses have been looked at since: the next change of the prompt or the tools needs new sentences. Latency: section 13. Not measured: the product owner's own voice |
-| V4.4 | The loop and `look(screen)` | multi-step commands and "what is this?" pass (vision permitting) |
+| V4.4 (**built 2026-12-27**) | The loop (`find`, facts, answers without made-up figures) and `look(screen)` | multi-step commands and "what is this?" pass (vision permitting). **Tuning set** (27 questions and dependent steps, text, live): **25 right** the first time, the other two as well once the app's mistakes behind them were mended. In the real browser with the free models the model asked for a picture where it should, and the picture was sent; **no free model has read one in the app yet** (section 16). **Not measured yet**, for want of free requests that day: the held-out set, the questions by voice, and the four older sets with the new prompt and tools (their accuracy above is that of V4.3) |
 | V4.5 | Camera, short clips, sketch hand-off, privacy indicator | a paper sketch reaches the import |
 | V4.6 | Conversation mode: Smart Turn end-of-turn detection, Kokoro spoken replies, interrupting by speaking | a planning session by voice |
 | V4.7 | Paid switch check; docs, flow 28, architecture | same test set on one paid model |
@@ -462,7 +537,11 @@ chat turns, and the 1,000 a day for some 550 to 700 steps; `cost_saver` takes ex
 ## 16. Open issues
 
 - An answer takes 6 to 10 s when the free endpoint is slow (2 of 26); a paid model would settle that, not the app.
-- Free vision failed everywhere on 2026-12-25; re-test at V4.4.
+- **Pictures on free models are a matter of luck.** On 2026-12-25 every one failed. On 2026-12-27 one request in twelve was
+  answered (`google/gemma-4-31b-it:free`, 4.6 s, correctly); the others were refused as busy (429, 503 "content safety screening
+  is temporarily unavailable") or hung, and so were the three from the real browser. The app then says that it cannot look at the
+  screen now. A paid model in `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK` settles this, with `GRIDWRIGHT_LLM_FREE_ONLY=false`.
+- V4.4 changed the prompt and the tools, so the accuracy of V4.3 has to be measured again (section 15).
 - Free models come and go (Nemotron 3 Ultra 404, GLM rate-limited on the same day); the registry and fallbacks
   must keep up.
 - NVIDIA logs free-endpoint inputs and asks for no voices, faces or confidential data; the product owner accepted
@@ -477,3 +556,4 @@ chat turns, and the 1,000 a day for some 550 to 700 steps; `cost_saver` takes ex
 | 2026-12-25 | Accepted. **V4.1 built**: `llm.capabilities` (OpenRouter model list, cached in `var/llm-models.json`, refreshed in the start-up warm-up), `llm.allowance` (free-model budget per key, `FreeAllowanceError`), gateway role `voice`, reasoning per role (a 400 "reasoning is mandatory" is retried without it and remembered), request shaping (media only to models that take it, else left out; strict JSON only where supported), free-only guard applied before the three-model cut, a picked chat model only when configured, 429 / 402 handling as in section 10. Changed while building: `GRIDWRIGHT_LLM_FREE_ONLY` defaults to `false` in code, because the code's default models are paid; this installation sets it in `backend/.env`. Tests now pin the LLM model settings to the code defaults (`tests/conftest.py`), so a developer's `.env` does not change them. |
 | 2026-12-26 | **V4.2 built**: `gridwright-voice` sends `speech_end` and the final's `start_ms` / `end_ms`; the main app has `voice/media.py` (audio ring, WAV clip), `voice/selectors.py`, `voice/tools.py` (view tools, talk, hand-off), `voice/agent.py` (one hedged call to the `voice` role; checked tool calls → a tier-4 `VoiceDecision`), `VoiceRuntime.decide` and the proxy's early agent call at `speech_end`; the browser sends its `mode`, applies `select_elements` / `zoom_to_element` / `open_properties` and a `chat` decision's actions first, and shows "Working…". Settings `GRIDWRIGHT_VOICE_AGENT`, `_SEND_AUDIO`, `_TIMEOUT_SECONDS`, `_HEDGE_SECONDS`, `_RECENT_TURNS`. Changed from the plan: the decision keeps the usual kinds with `tier: 4` (no `kind: agent`), it travels in `final` (no `agent_step` / `agent_done` until V4.4), `open_properties {id}` takes a ref. Measured live (sections 13, 15): the control set passes, held-out phrasings do not reach the target. Then, on the product owner's decisions of the same day (`cost_saver`, no waiting for Whisper, accuracy first): view changes applied before the transcript (`agent` event, `applied`), role `voice_text` (Nemotron 3.5 Super VL reads better than the omni model: 92 % against 86 % on the tuning set with the same prompt), tools and prompt redesigned around the misses (`plan_network` first and named for what it does, `show_properties`, `nothing`, real overlay names), Whisper `base`. |
 | 2026-12-27 | **V4.3 built** (sections 4–9, 12–15 brought in line with it): `voice/drawing/` (a draft of the feeder, equipment choice, state per browser tab, answers to the app's questions, applying and undoing), `voice/toolbox.py` (carrying out the calls, taken out of `tools.py`), `voice/early.py` (the answer on the audio against the transcript), `SldService.draw_bars` for vertical busbars; in the browser the action `network_changed` and the open question with Yes / No buttons. Changed from the plan: `change` for `set_property`; no cursor, no `near`; a question stays open for 90 s, also while the user looks around. What brought the accuracy from 87 to 97 % on sentences the prompt does not know: the words check the calls (section 8), a missing step is asked for, both readings are given to the model where they differ (section 4), and the speech service: a hint in sentences, and a second look at what it was unsure of ([its measurements](../gridwright-voice/docs/models.md)). Found in the last run by microphone and dealt with: "open feeder one" (the model leaves out "feeder"), "remove the last line" (it left out "line"), a quick "no" lost or misheard, and "undo" written "and do" or "on you". |
+| 2026-12-27 | **V4.4 built** (sections 3–6, 9–16 brought in line with it): `voice/prompt.py` (taken out of `agent.py`) and `voice/facts.py`, the tools `find` and `look`, up to three replies per utterance, `Selected` in the request, answers held against what the model was given; role `voice_look`, `POST /voice/look`, `VoiceDecision.is_answer` and `.look`; settings `GRIDWRIGHT_LLM_MODELS_VOICE_LOOK`, `GRIDWRIGHT_LLM_REASONING_VOICE_LOOK`, `GRIDWRIGHT_VOICE_AGENT_MAX_STEPS`, `_LOOK`, `_LOOK_TIMEOUT_SECONDS`. In the browser: a picture of the diagram (`SldEditorApi.picture()` in `ngx-sldeditor`) or of the map, the answer card, "Looking at the screen…". Changed from the plan: facts first, pictures second, because the free models that see hardly ever answer; no new stream messages, the picture goes by HTTP; nothing is changed on what a picture shows. Found by using it in a real browser: coordinates in the screen context read as one broken number (every question on the map failed), the mic button's tooltip covering the answer, and advice to "open the map view" when only the picture model was busy. |

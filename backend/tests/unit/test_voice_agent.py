@@ -63,13 +63,13 @@ def calls(*pairs: tuple[str, dict[str, Any]]) -> LLMResponse:
 
 
 class FakeLLM:
-    """The voice model: each step is a reply, an exception to raise, or ``(delay_s, reply)``. ``hears``: what
-    ``accepts("voice", "audio")`` answers (as the gateway's capability registry would)."""
+    """The voice model: each step is a reply, an exception to raise, or ``(delay_s, reply)``. ``hears`` and ``sees``: what
+    ``accepts`` answers for the audio and for pictures (as the gateway's capability registry would)."""
 
-    def __init__(self, *steps: Any, hears: bool | None = True) -> None:
+    def __init__(self, *steps: Any, hears: bool | None = True, sees: bool | None = False) -> None:
         self.steps = list(steps)
         self.calls: list[dict[str, Any]] = []
-        self.hears = hears
+        self.hears, self.sees = hears, sees
 
     async def chat(
         self, messages: Any, *, tools: Any = None, role: Any = "planner", **kw: Any
@@ -84,7 +84,7 @@ class FakeLLM:
         return cast(LLMResponse, step)
 
     def accepts(self, role: str, kind: str) -> bool | None:
-        return self.hears if kind == "audio" else None
+        return self.hears if kind == "audio" else self.sees
 
     def user_text(self, call: int = -1) -> str:
         return str(self.calls[call]["messages"][1]["content"][0]["text"])
@@ -289,7 +289,7 @@ class TestDecisions:
             {"type": "close_panel", "panel": "map_toolbar"},
             {"type": "open_panel", "panel": "drawer"},
         ]
-        assert d.say == "Closed map toolbar · Opened side panel"
+        assert d.say == "Closed toolbar · Opened side panel"
         assert (await rt.decide("open the cupboard", SCREEN)).say == "I don't know that panel"
 
     async def test_feeders_are_resolved_strictly_and_the_map_is_the_geo_view(
@@ -442,12 +442,12 @@ class TestDecisions:
 
     async def test_answers_in_words_and_unusable_replies(self, services: Services) -> None:
         llm = FakeLLM(
-            LLMResponse(content="The selected transformer is 630 kVA."),
+            LLMResponse(content="Nothing is selected on FEEDER ONE."),
             calls(("delete_feeder", {"feeder": "F1"})),  # not one of its tools: ignored
         )
         rt = runtime_for(services, llm)
         answered = await rt.decide("how big is it", SCREEN)
-        assert (answered.kind, answered.say) == ("none", "The selected transformer is 630 kVA.")
+        assert (answered.kind, answered.say) == ("none", "Nothing is selected on FEEDER ONE.")
         ignored = await rt.decide("delete this feeder", SCREEN)
         assert (ignored.kind, ignored.tier, ignored.chat_text) == (
             "chat",

@@ -10,6 +10,7 @@ import { VoiceInput } from '../chat/composer/voice-input';
 import type { ClosedInfo, EngineUnavailable, GridVoiceSession, SessionOptions, StreamEvent } from './gridwright-voice-session';
 import { LiveDraft } from './live-draft';
 import { buildScreenContext } from './screen-context';
+import { screenPicture } from './screen-picture';
 import { VoiceMode, VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
 import { VoiceService, fallbackNotice, hasBrowserSpeech } from './voice.service';
 
@@ -21,7 +22,10 @@ const CONTEXT_DEBOUNCE_MS = 400;
  * /voice/route call that was in flight at the send). Gridwright Voice finals are judged by their session instead.
  */
 export const STALE_AFTER_SEND_MS = 1500;
-/** How long POST /voice/route may take: the voice model, then storing the edit. The sentences after it wait. */
+/**
+ * How long POST /voice/route may take: the voice model, then storing the edit. The sentences after it wait. The same
+ * for POST /voice/look: the model that reads pictures, then one that answers without.
+ */
 const ROUTE_TIMEOUT_MS = 45_000;
 
 /** What the controller uses of a GridVoiceSession (tests pass a fake). */
@@ -59,6 +63,10 @@ export const GRID_VOICE_SESSION = new InjectionToken<(opts: SessionOptions) => P
  * In dictate mode the words appear in the composer as they are spoken (LiveDraft: in-progress words after what was
  * typed, replaced by the settled phrase; a control's or a stale final's words are removed). A send stops listening;
  * finals of words said before the send are discarded, not typed.
+ *
+ * A decision with `look` is not complete: the voice agent wants to see the screen. Once its actions are on screen a
+ * picture of the map or the diagram goes to POST /voice/look, and the answer is carried out like any decision, unless
+ * something else was said in the meantime.
  */
 @Injectable({ providedIn: 'root' })
 export class VoiceController {
@@ -78,6 +86,9 @@ export class VoiceController {
     return browser ? browser.interim() : this.streamPartial();
   });
 
+  /** The picture the voice agent looks at (`VoiceDecision.look`), until it has answered or something else is said. */
+  readonly looking = signal<string | null>(null);
+
   private readonly streaming = signal(false);
   private readonly streamPartial = signal('');
   private readonly browser = signal<VoiceInput | null>(null);
@@ -85,7 +96,9 @@ export class VoiceController {
   /** Dictation into the composer, live. */
   private readonly live = new LiveDraft(() => this.voice.composer);
   /** The decision being applied right now (its phrase's live words are replaced by what it types, or removed). */
-  private applying: { phrase: string; utterance?: string; typed: boolean } | null = null;
+  private applying: { phrase: string; utterance?: string; typed: boolean; looked: boolean } | null = null;
+  /** The actions carried out last; done when they are on screen. */
+  private shown: Promise<unknown> = Promise.resolve();
   /** Sessions stopped by a send in dictate mode: their remaining finals were said before the send and are dropped. */
   private readonly stoppedBySend = new WeakSet<VoiceSession>();
   /** When the composer last sent a message in dictate mode (0 = never). */
@@ -207,7 +220,11 @@ export class VoiceController {
       this.live.drop(phrase, opts.utterance);
       return;
     }
-    const applying = { phrase, utterance: opts.utterance, typed: false };
+    const applying = { phrase, utterance: opts.utterance, typed: false, looked: this.looking() !== null };
+    if (mode === 'command' && (decision.kind !== 'none' || decision.say || decision.look)) {
+      this.looking.set(null); // something was said, not only a cough: what was asked before is over
+      this.voice.showReply(null);
+    }
     this.applying = applying;
     try {
       const label = applyDecision(decision, mode, this.target);
@@ -216,6 +233,26 @@ export class VoiceController {
     } finally {
       this.applying = null;
     }
+    if (decision.look) void this.look(decision.look);
+  }
+
+  /** Send the picture a decision asked for, once its actions are on screen, and carry out what is made of it. */
+  private async look(id: string): Promise<void> {
+    this.looking.set(id);
+    await this.shown.catch(() => undefined);
+    const image = await screenPicture(this.store);
+    if (this.looking() !== id) return;
+    const context = buildScreenContext(this.store);
+    const body = { look: id, image, context, thread_id: this.chat.threadId(), session_id: this.sessionId };
+    let decision: VoiceDecision;
+    try {
+      decision = await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/look`, body).pipe(timeout(ROUTE_TIMEOUT_MS)));
+    } catch {
+      decision = { kind: 'none', text: '', say: 'The screen could not be looked at. Ask again', failed: true };
+    }
+    if (this.looking() !== id) return;
+    this.looking.set(null);
+    this.apply(decision, { mode: 'command' });
   }
 
   /** In dictate mode, words that were said before the composer sent its message must not be typed after it. */
@@ -405,13 +442,17 @@ export class VoiceController {
 
   // ------------------------------------------------------------------ what decisions act on
   private readonly target: VoiceTarget = {
-    applyActions: (actions) => this.store.applyActions(actions),
+    applyActions: (actions) => (this.shown = this.store.applyActions(actions)),
     notify: (text, tone) => this.store.notify(text, tone),
+    answer: (text, asked) => {
+      this.voice.showReply({ asked, text });
+      if (this.store.chatCollapsed()) this.store.notify(text, 'info'); // the composer, which shows it, is hidden
+    },
     chatBusy: () => this.chat.streaming(),
     sendChat: (text, model) => void this.chat.send(text, [], { model }).then(() => void this.chat.loadThreads()),
     stopListening: () => this.voice.stop(),
     cancelTurn: () => {
-      if (!this.chat.streaming()) return false;
+      if (!this.chat.streaming()) return !!this.applying?.looked; // a look at the screen ends when anything is said
       this.chat.stop();
       return true;
     },

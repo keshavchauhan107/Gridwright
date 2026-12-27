@@ -90,10 +90,22 @@ export interface ComposerSubmit {
           }
         </div>
       }
-      @if (voice.connecting() || voice.listening() || voice.finishing() || voice.recognised()) {
+      @if (voice.reply(); as r) {
+        <!-- the answer to a question asked by voice, until something else is said -->
+        <div class="voice-reply" role="group" aria-label="Answer from the voice agent" data-testid="voice-reply">
+          <div class="text" aria-live="polite">
+            @if (r.asked) { <q>{{ r.asked }}</q> }
+            <p>{{ r.text }}</p>
+          </div>
+          <button type="button" title="Close" aria-label="Close the answer" (click)="voice.showReply(null)"><app-icon name="x" /></button>
+        </div>
+      }
+      @if (voice.connecting() || voice.listening() || voice.finishing() || voice.looking() || voice.recognised()) {
         <!-- what the voice hears (live), then the command it carried out -->
         <div class="voice-line" aria-live="polite" data-testid="voice-line">
-          @if (voice.recognised(); as said) {
+          @if (voice.looking() && !voice.partial()) {
+            <span class="pulse wait"></span><span class="heard" title="An AI model is looking at a picture of the map or the diagram">Looking at the screen…</span>
+          } @else if (voice.recognised(); as said) {
             <span class="heard ok"><app-icon name="check" />{{ said }}</span>
           } @else if (voice.connecting()) {
             <span class="pulse wait"></span><span class="heard">Starting {{ voice.engine() === 'gridwright-voice' ? 'Gridwright Voice' : 'voice input' }}…</span>

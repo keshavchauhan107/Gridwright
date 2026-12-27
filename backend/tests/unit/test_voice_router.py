@@ -246,9 +246,24 @@ class TestSayAndZoom:
     def test_say_uses_display_names(self, router: VoiceRouter) -> None:
         """F6: the feeder's name, the panel and overlay names as the UI shows them; actions keep the ids."""
         toolbar = router.route("show the map toolbar", SCREEN)
-        assert toolbar.say == "Opened map toolbar"
+        assert toolbar.say == "Opened toolbar"
         assert toolbar.actions == [{"type": "open_panel", "panel": "map_toolbar"}]
-        assert router.route("close the toolbar", SCREEN).say == "Closed map toolbar"
+        assert router.route("close the toolbar", SCREEN).say == "Closed toolbar"
+        for said in (
+            "Open tools.",
+            "Open tool.",
+            "Show me the tools",
+            "Open the tools tab",
+            "Open the toolbox",
+        ):
+            assert router.route(said, {**SCREEN, "view": "schematic"}).actions == toolbar.actions
+        for heard in (
+            "Close to als.",
+            "Close to all bar.",
+            "Close dual bar.",
+            "High tools.",
+        ):  # as Whisper writes it
+            assert router.route(heard, SCREEN).say == "Closed toolbar"
         assert router.route("open the layers", SCREEN).say == "Opened layers"
         hosting = router.route("show hosting capacity", {**SCREEN, "last_study_id": "st_1"})
         assert hosting.say == "Showing hosting capacity"
@@ -378,7 +393,7 @@ class TestDecisions:
         body = router.route("switch to schematic", SCREEN).model_dump(mode="json")
         assert set(body) == {"kind", "command_id", "tier", "text", "normalised", "actions", "chat_text", "model",
                              "control", "say", "ask", "question", "failed", "slots", "low_confidence",
-                             "applied"}  # fmt: skip
+                             "applied", "is_answer", "look"}  # fmt: skip
         assert body["low_confidence"] is False
         assert body["say"] == "Schematic view"
 

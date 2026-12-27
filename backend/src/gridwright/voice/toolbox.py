@@ -1,12 +1,13 @@
 """Carrying out the voice agent's tool calls (docs/voice-agent.md sections 6 to 8): the calls of one reply become a
-:class:`Plan`.
+:class:`Plan`, and those of the replies after a lookup are added to it.
 
 Every argument is checked before anything happens, with the same resolvers as the catalogue (feeders strictly, panels,
 overlays, zoom ranges) and with :mod:`gridwright.voice.selectors` for elements: an unknown or ambiguous name never becomes
 an action. What cannot be carried out leaves a short ``problem`` (said to the user); what lacks one thing leaves a
 ``question`` and the call that waits for its answer.
 
-View tools become UI actions. Drawing tools are tried out on a copy of the feeder (:mod:`gridwright.voice.drawing.draft`);
+View tools become UI actions. ``find`` gives the model facts (:mod:`gridwright.voice.facts`), ``look`` asks for a picture of
+the screen. Drawing tools are tried out on a copy of the feeder (:mod:`gridwright.voice.drawing.draft`);
 nothing is stored here, the runtime applies the draft. ``plan_network`` hands over to the chat turn.
 """
 
@@ -25,8 +26,10 @@ from gridwright.voice.drawing.draft import Draft
 from gridwright.voice.drawing.errors import DrawError, QuestionError
 from gridwright.voice.drawing.state import Pending, Undone, Waiting
 from gridwright.voice.drawing.wording import as_said
+from gridwright.voice.facts import Fact, Facts
 from gridwright.voice.models import Asks
 from gridwright.voice.selectors import (
+    KIND_WORDS,
     KINDS,
     Drawn,
     Element,
@@ -36,6 +39,7 @@ from gridwright.voice.selectors import (
     feeder_wide,
     parse_target,
     resolve,
+    short,
     with_selected,
 )
 from gridwright.voice.slots import (
@@ -45,6 +49,7 @@ from gridwright.voice.slots import (
     ZOOM_LEVEL_RANGE,
     ZOOM_PERCENT_RANGE,
     SlotEnv,
+    letters,
     parse_number,
 )
 from gridwright.voice.tools import DRAW_TOOL_NAMES, TOOL_NAMES
@@ -55,8 +60,14 @@ VIEWS = {"map": "geo", "geo": "geo", "schematic": "schematic", "sld": "schematic
 VIEW_NAMES = {"geo": "Map view", "schematic": "Schematic view"}
 ZOOM_SAY = {"in": "Zoomed in", "out": "Zoomed out", "fit": "Zoomed to fit"}
 TEXT_MAX = 600
+LOOK_MAX = 200
+NO_PICTURE: Fact = {
+    "problem": "The model that reads pictures does not answer now. Nothing is wrong with the screen",
+    "do": "Answer what you know without it. For the rest say that you cannot look at the screen now, without advice",
+}
 
 Elements = Callable[[str | None], Awaitable[list[Element]]]  # a feeder's elements
+FactsOf = Callable[[str | None], Awaitable[Facts | None]]  # what is known of a feeder
 NewDraft = Callable[[ScreenContext], Awaitable[Draft]]  # a draft of the feeder on that screen
 Undo = Callable[
     [ScreenContext, int], Awaitable[Undone]
@@ -76,7 +87,7 @@ _NEXT = re.compile(r"[,;.]|\b(?:and|then|after that|followed by|plus)\b", re.I)
 
 @dataclass
 class Plan:
-    """What the checked tool calls of one reply amount to."""
+    """What the checked tool calls of an utterance amount to."""
 
     actions: list[dict[str, Any]] = field(default_factory=list)
     says: list[str] = field(default_factory=list)  # one confirmation per action ("Zoomed in")
@@ -92,10 +103,17 @@ class Plan:
     edits_from: tuple[int, int] = (0, 0)  # where the edits begin in ``actions`` and ``says``
     waits: bool = False  # an edit, but nothing may be changed on what was heard: wait for the transcript
     tools: list[str] = field(default_factory=list)  # the tools called, in order (log, recent turns)
+    #: the calls of the last reply, each with what the model is told of it
+    results: list[tuple[ToolCall, Fact]] = field(default_factory=list)
+    facts: list[Fact] = field(default_factory=list)  # everything looked up so far
+    goes_on: bool = False  # the last reply looked something up: the model decides again, with the facts
+    look: str | None = None  # what the model wants to see on the screen; it decides again with the picture
 
     @property
     def empty(self) -> bool:
-        return not (self.actions or self.chat_text or self.answer or self.question or self.problems)
+        return not (
+            self.actions or self.chat_text or self.answer or self.question or self.problems or self.look
+        )
 
 
 def _unquoted(value: Any) -> Any:
@@ -115,8 +133,11 @@ class ToolBox:
     is looked up on X. A feeder that is not found ends the reply (what follows was meant for that feeder), and so does a
     question or an edit that cannot be made (the next step would build on it).
 
-    ``heard``: the transcript, None while only the audio has been heard. ``new_draft`` and ``undo``: how the network is
-    changed; without them an edit waits (:attr:`Plan.waits`)."""
+    What a reply looks up the model gets back (:attr:`Plan.results`), and it decides again: :meth:`run` with the plan so far.
+
+    ``heard``: the transcript, None while only the audio has been heard: then nothing is looked up. ``new_draft`` and
+    ``undo``: how the network is changed; without them an edit waits (:attr:`Plan.waits`). ``facts``: what is known of a
+    feeder. ``sees``: whether a picture can be read now."""
 
     def __init__(
         self,
@@ -127,6 +148,8 @@ class ToolBox:
         drawn: Drawn | None = None,
         new_draft: NewDraft | None = None,
         undo: Undo | None = None,
+        facts: FactsOf | None = None,
+        sees: bool = False,
     ) -> None:
         self.env = env
         self.heard = heard
@@ -136,6 +159,11 @@ class ToolBox:
         self._elements = elements
         self._new_draft = new_draft
         self._undo = undo
+        self._facts = facts
+        self._sees = sees
+        self.found: list[Element] = []  # what the lookups found
+        self._given: dict[str, str | None] = {}  # their ids and names -> ref; None: several are called that
+        self._ran: list[ToolCall] = []  # the calls of the replies so far
         self._loaded: list[Element] | None = None
         self._stopped = False  # the rest of the reply is not carried out
         self._lost = False  # an element was not found: an edit after it would go to the wrong place
@@ -144,14 +172,27 @@ class ToolBox:
         self._rest: tuple[ToolCall, ...] = ()
         self._edits = 0  # drawing calls in the reply
 
-    async def run(self, calls: Sequence[ToolCall]) -> Plan:
-        plan = Plan()
+    async def run(self, calls: Sequence[ToolCall], plan: Plan | None = None) -> Plan:
+        """Carry out one reply; with the ``plan`` of the replies before it, what the model does now that it has the facts.
+
+        After a lookup only further ones are carried out: the rest of the reply was decided without the facts."""
         if len(calls) > MAX_CALLS:
             log.warning("voice agent called too many tools", calls=len(calls), kept=MAX_CALLS)
-        calls = as_said(calls[:MAX_CALLS], self.heard or "")
+        calls = calls[:MAX_CALLS]
+        if plan is None:
+            plan, calls = Plan(), as_said(calls, self.heard or "")
+        else:
+            calls = as_said([self._by_ref(c) for c in calls], self.heard or "")
+            calls = [c for c in calls if not self._repeated(c)]
+        self._stopped = self._lost = plan.goes_on = False
+        plan.results = []
         self._edits = sum(1 for c in calls if c.name in DRAW_TOOL_NAMES)
         for i, call in enumerate(calls):
+            if plan.goes_on and call.name != "find":
+                continue
             plan.tools.append(call.name)
+            self._ran.append(call)
+            says, problems, looked_up = len(plan.says), len(plan.problems), len(plan.facts)
             if call.name not in TOOL_NAMES:
                 log.warning("voice agent called an unknown tool", tool=call.name)
                 continue
@@ -164,9 +205,38 @@ class ToolBox:
                     await getattr(self, f"_t_{call.name}")(plan, args)
             except (TypeError, ValueError, KeyError) as exc:  # arguments of the wrong shape: skip this call
                 log.warning("voice agent tool arguments unusable", tool=call.name, error=str(exc)[:200])
+            if len(plan.facts) > looked_up:
+                result = plan.facts[-1]
+            elif len(plan.problems) > problems:
+                result = {"problem": plan.problems[-1]}
+            else:
+                result = {"done": plan.says[-1] if len(plan.says) > says else True}
+            plan.results.append((self._call, result))
             if self._stopped:
                 break
         return plan
+
+    # --- the replies after a lookup ---------------------------------------------------------------------------
+    def _repeated(self, call: ToolCall) -> bool:
+        """Whether a later reply only says again what is done: the same call, or another ``add`` of a kind. Doing less than
+        was meant can be said again; equipment drawn twice has to be found first."""
+        kind = call.arguments.get("kind")
+        return any(
+            self._by_ref(done).arguments == call.arguments
+            or (call.name == "add" and done.arguments.get("kind") == kind)
+            for done in self._ran
+            if done.name == call.name
+        )
+
+    def _by_ref(self, call: ToolCall) -> ToolCall:
+        """The elements a later reply names by an id from the facts, named by their ref: nobody said that id, so the words
+        have nothing to say about it."""
+        args = dict(call.arguments) if isinstance(call.arguments, dict) else {}
+        for key in ("target", "at", "from", "to"):
+            target = parse_target(args.get(key))
+            if target is not None and (ref := self._given.get(letters(target.id or target.label or ""))):
+                args[key] = {"ref": ref}
+        return replace(call, arguments=args)
 
     # --- shared -----------------------------------------------------------------------------------------------
     async def _found(self) -> list[Element]:
@@ -425,6 +495,57 @@ class ToolBox:
     async def _t_clear_overlay(self, plan: Plan, args: dict[str, Any]) -> None:
         plan.actions.append({"type": "clear_overlay"})
         plan.says.append("Overlay cleared")
+
+    # --- lookups ----------------------------------------------------------------------------------------------
+    async def _t_find(self, plan: Plan, args: dict[str, Any]) -> None:
+        if self.heard is None:
+            self._stopped = True  # what follows from the facts waits for the transcript, and so do they
+            return
+        plan.goes_on = True
+        facts = await self._facts_here()
+        if facts is None:
+            plan.facts.append({"found": 0, "note": "No feeder is open"})
+            return
+        target = parse_target(args.get("target"))
+        if target is None:
+            plan.facts.append(facts.feeder())
+            return
+        every = replace(target, all=target.ordinal is None)
+        resolution = resolve(every, facts.elements, self.screen, self.drawn, whole=True, limit=None)
+        refs = set(resolution.refs)
+        found = [e for e in facts.elements if e.ref in refs]
+        if found:
+            plan.facts.append(facts.of(found))
+        else:
+            fact: Fact = {
+                "found": 0,
+                "note": resolution.missing or "There is nothing like that on this feeder",
+            }
+            if target.kind and (alike := [e for e in facts.elements if e.kind in KIND_WORDS[target.kind]]):
+                fact["there_are"], found = facts.of(alike), alike
+            plan.facts.append(fact)
+        self.found += [e for e in found if e not in self.found]
+        for e in found:
+            for name in {letters(e.id), letters(short(e.id)), letters(e.label or "")} - {""}:
+                self._given[name] = e.ref if self._given.get(name, e.ref) == e.ref else None
+
+    async def _facts_here(self) -> Facts | None:
+        """What is known of the feeder on screen, with what this reply has drawn on it."""
+        draft = self.draft
+        if draft is not None and draft.changed:
+            name = self.env.feeder_name(draft.feeder)
+            return Facts(draft.editor.network(), draft.picker.library, name=name, nominal_kv=draft.nominal_kv)
+        return await self._facts(self.screen.active_feeder) if self._facts is not None else None
+
+    async def _t_look(self, plan: Plan, args: dict[str, Any]) -> None:
+        self._stopped = True  # what comes after it needs the picture
+        if self.heard is None:
+            return
+        if self._sees:
+            plan.look = str(args.get("question") or self.heard).strip()[:LOOK_MAX]
+        else:
+            plan.goes_on = True
+            plan.facts.append(NO_PICTURE)
 
     # --- talk and hand-off ------------------------------------------------------------------------------------
     async def _t_answer(self, plan: Plan, args: dict[str, Any]) -> None:

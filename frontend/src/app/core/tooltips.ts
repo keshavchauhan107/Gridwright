@@ -9,7 +9,8 @@ const MARGIN = 8;
  * App-wide styled tooltips. Every element with a `title` gets the app's tooltip (dark card, arrow, fade-in)
  * instead of the browser's plain one: on hover the title moves to `data-tip` (so the native one never shows) and a
  * single floating element shows it below the element, or above when there is no room, kept inside the window.
- * Text after a line break or " — " is shown as a second, lighter line. Started once by the app shell.
+ * Text after a line break or " — " is shown as a second, lighter line. A pressed control does not show it again until
+ * the pointer has left, so that it does not cover what the press has opened. Started once by the app shell.
  */
 @Injectable({ providedIn: 'root' })
 export class Tooltips {
@@ -17,6 +18,7 @@ export class Tooltips {
   private readonly zone = inject(NgZone);
   private tip: HTMLDivElement | null = null;
   private target: HTMLElement | null = null;
+  private pressed: HTMLElement | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   start(): void {
@@ -24,14 +26,16 @@ export class Tooltips {
       const d = this.doc;
       d.addEventListener('pointerover', (e) => this.over(e), true);
       d.addEventListener('pointerout', (e) => this.out(e), true);
-      for (const type of ['pointerdown', 'keydown', 'wheel', 'scroll'] as const) d.addEventListener(type, () => this.hide(), true);
-      d.addEventListener('focusin', (e) => this.over(e), true);
+      d.addEventListener('pointerdown', (e) => this.press(e), true);
+      for (const type of ['keydown', 'wheel', 'scroll'] as const) d.addEventListener(type, () => this.hide(), true);
+      // reached with the keyboard; a click focuses a button as well
+      d.addEventListener('focusin', (e) => (e.target as Element).matches(':focus-visible') && this.over(e), true);
       d.addEventListener('focusout', () => this.hide(), true);
     });
   }
 
   private over(e: Event): void {
-    const el = (e.target as Element | null)?.closest?.('[title], [data-tip]') as HTMLElement | null;
+    const el = titled(e);
     if (!el || el === this.target) return;
     // the native tooltip would show the title too: keep it as data-tip only
     const title = el.getAttribute('title');
@@ -41,13 +45,19 @@ export class Tooltips {
     }
     const text = el.getAttribute('data-tip');
     this.hide();
-    if (!text?.trim() || el.closest('[data-tip-off]')) return;
+    if (!text?.trim() || el === this.pressed || el.closest('[data-tip-off]')) return;
     this.target = el;
     this.timer = setTimeout(() => this.show(el, text), DELAY_MS);
   }
 
+  private press(e: Event): void {
+    this.pressed = titled(e);
+    this.hide();
+  }
+
   private out(e: Event): void {
     const to = (e as PointerEvent).relatedTarget as Node | null;
+    if (!to || !this.pressed?.contains(to)) this.pressed = null;
     if (this.target && to && this.target.contains(to)) return;
     this.hide();
   }
@@ -117,4 +127,9 @@ export class Tooltips {
     }
     return this.tip;
   }
+}
+
+/** The element with a tooltip an event happened in. */
+function titled(e: Event): HTMLElement | null {
+  return ((e.target as Element | null)?.closest?.('[title], [data-tip]') as HTMLElement | null | undefined) ?? null;
 }

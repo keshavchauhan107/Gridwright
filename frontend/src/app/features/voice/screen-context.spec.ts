@@ -22,7 +22,7 @@ describe('buildScreenContext', () => {
     const ctx = buildScreenContext(store);
     expect(ctx).toEqual({
       view: 'geo',
-      panels: { chat: true, drawer: true, drawer_tab: 'hierarchy', search: false, properties: false, findings: 0, map_toolbar: false },
+      panels: { chat: true, drawer: true, drawer_tab: 'hierarchy', search: false, properties: false, findings: 0, map_toolbar: true },
     });
     expect('active_feeder' in ctx).toBe(false);
     expect('selection' in ctx).toBe(false);
@@ -58,8 +58,18 @@ describe('buildScreenContext', () => {
     expect(new Set(ctx.selection!.map((s) => s.id)).size).toBe(SELECTION_CAP);
     expect(ctx.selection![0]).toEqual({ type: 'fuse', id: 'FU-0' });
     expect(ctx.map).toBeUndefined(); // the camera is the map's, not the diagram's
-    expect(ctx.panels?.map_toolbar).toBeUndefined();
     expect(ctx.panels?.sld_strip).toBe(false);
+  });
+
+  it('tells in both views whether the toolbar is folded into its "Tools" tab', () => {
+    const store = makeStore();
+    for (const view of ['geo', 'schematic'] as const) {
+      store.view.set(view);
+      store.toolbarCollapsed.set(true);
+      expect(buildScreenContext(store).panels?.map_toolbar).toBe(false);
+      store.toolbarCollapsed.set(false);
+      expect(buildScreenContext(store).panels?.map_toolbar).toBe(true);
+    }
   });
 
   it('reports the schematic editor state', () => {

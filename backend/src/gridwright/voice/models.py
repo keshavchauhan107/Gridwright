@@ -12,6 +12,7 @@ DecisionKind = Literal["ui", "chat", "control", "dictate", "none"]
 Asks = Literal["confirm", "answer"]
 VoiceMode = Literal["command", "dictate"]
 ControlName = Literal["stop", "cancel", "confirm", "reject", "dictate_on", "dictate_off", "new_chat", "help"]
+IMAGE_MAX_CHARS = 4_000_000  # about 3 MB; the browser sends some 200 kB
 CONTROLS: tuple[str, ...] = (
     "stop",
     "cancel",
@@ -59,6 +60,11 @@ class VoiceDecision(BaseModel):
     # Already carried out: the stream sent this decision in an ``agent`` event before the transcript was there (view
     # changes only). The browser shows it, and does not do it again.
     applied: bool = False
+    # ``say`` answers a question, so it stays on screen longer than a confirmation.
+    is_answer: bool = False
+    # The model wants to see the screen: carry out the actions, then send a picture with this id (``LookRequest``). The
+    # answer to that is the rest of the decision.
+    look: str | None = None
 
 
 class RouteRequest(BaseModel):
@@ -79,3 +85,18 @@ class RouteRequest(BaseModel):
     mode: VoiceMode = "command"
     no_speech_prob: float | None = None
     avg_logprob: float | None = None
+
+
+class LookRequest(BaseModel):
+    """``POST /api/v1/voice/look``: the picture a decision asked for (``VoiceDecision.look``), and the screen it shows."""
+
+    look: str = Field(max_length=64)
+    # A data URL. Without one the browser could not take a picture, and the model answers from what it knows.
+    image: str | None = Field(
+        default=None,
+        max_length=IMAGE_MAX_CHARS,
+        pattern=r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$",
+    )
+    context: ScreenContext | None = None
+    thread_id: str | None = Field(default=None, max_length=64)
+    session_id: str | None = Field(default=None, max_length=64)

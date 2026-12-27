@@ -6,6 +6,8 @@ export type VoiceMode = 'command' | 'dictate';
 export interface VoiceTarget {
   applyActions(actions: UiAction[]): unknown;
   notify(text: string, tone: 'info' | 'error' | 'success'): void;
+  /** Show the answer to a question; it stays longer than a notice. `asked`: the question as it was heard. */
+  answer(text: string, asked: string): void;
   /** A chat turn is running (a new message would be dropped). */
   chatBusy(): boolean;
   /** Send a chat message; `model` overrides the composer's choice for this message only. */
@@ -49,13 +51,15 @@ export function typesIntoDraft(decision: VoiceDecision, mode: VoiceMode): boolea
  * ("Schematic view"), or null when nothing was done. In dictate mode the transcript goes into the draft, except
  * "stop dictation" and "stop listening". A `none` decision with a `say` (an unreliable transcript: 'Did you say
  * "..."?') is only shown as an info toast, in either mode. An edit of the network is stored already when its decision
- * arrives, so it is shown in either mode too.
+ * arrives, so it is shown in either mode too, and so is the answer to a question.
  */
 export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: VoiceTarget): string | null {
   const heard = (decision.text ?? '').trim();
+  const say = decision.say?.trim() ?? '';
+  const answers = !!decision.is_answer && !!say;
+  if (answers) target.answer(say, heard);
   if (decision.kind === 'none') {
-    const say = decision.say?.trim();
-    if (say) target.notify(say, decision.failed ? 'error' : 'info');
+    if (say && !answers) target.notify(say, decision.failed ? 'error' : 'info');
     return null;
   }
   if (mode === 'dictate' && !isDictateControl(decision) && !isStored(decision)) {
@@ -67,12 +71,12 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
     case 'ui': {
       const actions = decision.actions ?? [];
       if (!actions.length) return null;
-      if (decision.applied) return decision.say?.trim() || heard || null; // done from the `agent` event already
-      const say = decision.say?.trim() || heard;
+      const done = answers ? '' : say || heard; // an answer is on screen already
+      if (decision.applied) return done || null; // done from the `agent` event already
       // before the actions: a notice they raise themselves wins
-      if (say) target.notify(say, decision.failed ? 'error' : 'success');
+      if (done) target.notify(done, decision.failed ? 'error' : 'success');
       void target.applyActions(actions);
-      return decision.failed ? null : say || null;
+      return decision.failed ? null : done || null;
     }
     case 'chat': {
       const text = (decision.chat_text ?? '').trim() || heard;
@@ -85,7 +89,7 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
         return null;
       }
       target.sendChat(text, decision.model || null);
-      return decision.say?.trim() || text;
+      return say || text;
     }
     case 'control':
       return control(decision, target);

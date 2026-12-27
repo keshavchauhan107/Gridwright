@@ -19,9 +19,9 @@ from typing import Any
 from gridwright.llm.gateway import ToolCall
 from gridwright.voice.actions import VIEW_ONLY_ACTION_TYPES, VIEWS
 from gridwright.voice.context import Panels, ScreenContext
-from gridwright.voice.drawing.amounts import UNIT_WORDS, quantity
+from gridwright.voice.drawing.amounts import numbers, sizes
 from gridwright.voice.models import VoiceDecision
-from gridwright.voice.slots import OVERLAY_WORDS, PANEL_WORDS, VIEW_WORDS, parse_number, words_to_digits
+from gridwright.voice.slots import OVERLAY_WORDS, PANEL_WORDS, VIEW_WORDS, letters, names_in
 
 
 def _any(*words: str) -> re.Pattern[str]:
@@ -57,11 +57,7 @@ _SAID = {
 }  # fmt: skip
 # These are shown in the side panel, which opens and closes with them.
 _DRAWER = {"hierarchy": "drawer", "layers": "drawer", "properties": "drawer"}
-_NUMBER = re.compile(r"(?<![a-z\d])\d+(?:[.,]\d+)*|[a-z]+", re.I)  # the 2 of "mm2" is none
-_LONGEST_NUMBER = 6  # words: "one hundred and twenty five"
-_LONGEST_NAME = 16  # words: a feeder's code, spelled out
 _TWO = re.compile(r"\b(?:both|pair|couple)\b", re.I)
-_SIZE = re.compile(rf"\d[\d,]*(?:\.\d+)?\s*(?:{UNIT_WORDS}|m)\b", re.I)
 # The arguments of a call that hold a size or a number that was said, and those that hold a name.
 _NUMBERS_IN = ("rating", "rating_kva", "rating_a", "energy", "length", "value", "percent", "level", "count")
 _NAMES_IN = ("id", "label", "name", "feeder")
@@ -98,22 +94,8 @@ def _said(action: dict[str, Any], heard: str) -> bool:
         words = _OVERLAY.get(str(action.get("overlay")))
         return bool(words and words.search(heard)) or bool(_SAID["clear_overlay"].search(heard))
     if kind == "zoom":
-        return bool(_ZOOM[zoom].search(heard)) if zoom in _ZOOM else zoom in _numbers(heard)
+        return bool(_ZOOM[zoom].search(heard)) if zoom in _ZOOM else zoom in numbers(heard)
     return kind not in _SAID or bool(_SAID[kind].search(heard))
-
-
-def _numbers(heard: str) -> set[float]:
-    """The numbers in the words, as digits or spelled out."""
-    words = _NUMBER.findall(heard.lower())
-    found: set[float] = set()
-    for i, word in enumerate(words):
-        if word[0].isdigit():
-            found.add(float(word.replace(",", "")))
-            continue
-        for j in range(i + 1, min(len(words), i + _LONGEST_NUMBER) + 1):
-            if (n := parse_number(" ".join(words[i:j]))) is not None:
-                found.add(float(n))
-    return found
 
 
 def ran_together(calls: Sequence[ToolCall], theirs: Sequence[ToolCall], heard: str) -> bool:
@@ -135,9 +117,9 @@ def _named(calls: Sequence[ToolCall]) -> list[str]:
     found: list[str] = []
     for name, value in _arguments(calls):
         if name in _NAMES_IN:
-            found.append(_letters(value))
+            found.append(letters(value))
         elif name in _NUMBERS_IN:
-            found += [f"{n:g}" for n in _numbers(value)]
+            found += [f"{n:g}" for n in numbers(value)]
     return found
 
 
@@ -145,22 +127,22 @@ def heard_otherwise(calls: Sequence[ToolCall], heard: str, shown: str = "") -> b
     """Whether the model that listened caught a number, a size or a name that is not in the words, so that one of the two
     misheard: "three 20 kVA loads" may be written "320 kVA loads". A name or a size in ``shown``, what the model was told
     of the screen, may come from there."""
-    numbers, sizes = _numbers(heard) | ({2.0} if _TWO.search(heard) else set()), _sizes(heard)
-    names, on_screen = _names_in(heard) | _names_in(shown), _sizes(shown)
+    said, spoken = numbers(heard) | ({2.0} if _TWO.search(heard) else set()), sizes(heard)
+    names, on_screen = names_in(heard) | names_in(shown), sizes(shown)
     stores = any(c.arguments.get("kind") == "battery" for c in calls)
     for name, value in _arguments(calls):
-        if name in _NAMES_IN and (key := _letters(value)) and not {key, f"{key}s"} & names:
+        if name in _NAMES_IN and (key := letters(value)) and not {key, f"{key}s"} & names:
             return True
-        theirs = _sizes(value)
+        theirs = sizes(value)
         if name not in _NUMBERS_IN or value == "1" or (theirs and theirs <= on_screen):
             continue
-        if _numbers(value) - numbers:
+        if numbers(value) - said:
             return True
         for amount, unit in theirs:
-            said = {u for a, u in sizes if a == amount}
-            if not said or unit in said or unit == "kVA":  # it says "kVA" of everything
+            units = {u for a, u in spoken if a == amount}
+            if not units or unit in units or unit == "kVA":  # it says "kVA" of everything
                 continue
-            if stores or not {unit, *said} <= {"kW", "kWh"}:  # which of these two only matters for a battery
+            if stores or not {unit, *units} <= {"kW", "kWh"}:  # which of these two only matters for a battery
                 return True
     return False
 
@@ -175,26 +157,6 @@ def _arguments(calls: Sequence[ToolCall]) -> Iterator[tuple[str, str]]:
                 yield "name", str(value)
             else:
                 yield name, str(value)
-
-
-def _sizes(text: str) -> set[tuple[float, str | None]]:
-    return {size for said in _SIZE.findall(text) if (size := quantity(said)) is not None}
-
-
-def _letters(text: str) -> str:
-    """A name as its letters and digits; "FEEDER ONE" is "feeder 1"."""
-    return "".join(_words(text))
-
-
-def _names_in(text: str) -> set[str]:
-    """Everything in the text that may be a name: "hill top 310" has Hilltop 310, but "as three" has no S3."""
-    words = _words(text)
-    ends = ((i, j) for i in range(len(words)) for j in range(i + 1, min(len(words), i + _LONGEST_NAME) + 1))
-    return {"".join(words[i:j]) for i, j in ends}
-
-
-def _words(text: str) -> list[str]:
-    return words_to_digits(re.findall(r"[a-z]+|\d+", text.lower()))
 
 
 def beyond(decision: VoiceDecision, applied: VoiceDecision, screen: ScreenContext) -> VoiceDecision:

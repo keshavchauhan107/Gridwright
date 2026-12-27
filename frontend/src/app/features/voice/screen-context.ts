@@ -53,7 +53,7 @@ export function buildScreenContext(store: WorkspaceStore): ScreenContext {
       properties: drawerOpen && tab === 'properties' && store.selectingNow(),
       findings: store.findings().length,
       sketch_job: fit(store.sketchJob(), MAX.id),
-      map_toolbar: view === 'geo' ? store.mapToolbarOpen() : undefined,
+      map_toolbar: !store.toolbarCollapsed(),
       sld_strip: view === 'schematic' ? store.sldStripOpen() : undefined,
     },
     map: camera

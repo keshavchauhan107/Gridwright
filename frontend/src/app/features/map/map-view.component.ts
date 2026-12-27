@@ -22,6 +22,7 @@ import { FeatureCollection, Place } from '../../core/models';
 import { DEVICE_ICONS, SYMBOLS, ToolDef } from '../../core/symbols';
 import { WorkspaceStore, findingRefs, flatten } from '../../core/workspace.store';
 import { FindingsPanelComponent } from './findings-panel.component';
+import { mapPicture } from './map-picture';
 import { MapToolbarComponent } from './map-toolbar.component';
 import { MapViewToolbarComponent } from './map-view-toolbar.component';
 import { DEFAULT_MAP_SETTINGS, MapSettings, SYMBOL_SCALES, loadMapSettings, saveMapSettings } from './map-settings';
@@ -398,6 +399,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
         const b = map.getBounds();
         return { center: [c.lng, c.lat], zoom: map.getZoom(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
       };
+      this.store.pictures.geo = (px) => mapPicture(map, px);
       map.on('mousemove', (e) => this.zone.run(() => this.onMove(e)));
       map.on('click', (e) => this.zone.run(() => this.onClick(e)));
       map.on('contextmenu', () => this.zone.run(() => this.cancelTool()));
@@ -413,6 +415,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     this.subscription.unsubscribe();
     window.removeEventListener('keydown', this.onKey);
     this.store.mapViewport = null;
+    delete this.store.pictures.geo;
     this.map?.remove();
   }
 

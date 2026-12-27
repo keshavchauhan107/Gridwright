@@ -409,6 +409,8 @@ export class SldViewComponent implements SldSession, OnDestroy {
       else if (cmd.kind === 'clear_selection') this.clearEditorSelection();
     });
     inject(DestroyRef).onDestroy(() => offFindings.unsubscribe());
+    this.store.pictures.schematic = async (px) => (this.current() ? ((await this.api?.picture(px)) ?? null) : null);
+    inject(DestroyRef).onDestroy(() => delete this.store.pictures.schematic);
     this.outlineLater = this.store.outlineWaiting; // named while this component was still being loaded
     this.store.outlineWaiting = null;
     // Information only (feeder, save state, revision) goes to the app's footer status line.

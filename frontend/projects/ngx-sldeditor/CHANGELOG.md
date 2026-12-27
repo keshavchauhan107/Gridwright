@@ -5,6 +5,8 @@
 - Host docking: `features.floatingPanels: false` keeps the properties panel and the library popover off the canvas;
   hosts render `SldRightPanel` / `SldLibraryPopover` with `[docked]="true"` using `SldEditorComponent.injector`.
   Also exported for host toolbars: `SldToolbarButton`, `SldUpwardPopover`, `popoverItemClass`.
+- `SldEditorApi.picture(px?)`: what the canvas shows now as an HTML canvas, without toolbars and with what is selected
+  in a box (for an AI model that is asked about the drawing).
 - `[sldToolbarEnd]` slot at the end of the bottom toolbar; `<sld-export-menu placement="above">`; the bottom-row fit
   honours the host insets.
 

@@ -42,6 +42,10 @@ _RATED_IN = {
 }
 _DIGITS = re.compile(r"^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(?:([a-z][a-z-]*)\b)?", re.I)
 _TWO_WORDS = re.compile(r"(?<=volt|watt)\s+(?=amp|hour)")  # "kilowatt hours"
+# Numbers and sizes inside a text. The 2 of "mm2" is no number, and "77.2,28.6" are two.
+_NUMBER = re.compile(r"(?<![a-z\d])(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|[a-z]+", re.I)
+_LONGEST_NUMBER = 6  # words: "one hundred and twenty five"
+SIZE = re.compile(rf"\d[\d,]*(?:\.\d+)?\s*(?:{UNIT_WORDS}|m)\b", re.I)
 _HALF = re.compile(r"^(?:(?P<whole>.+?) and )?(?:a )?half(?: an?)?$")
 
 
@@ -67,6 +71,25 @@ def after_size(text: str) -> str:
     plain = _plain(text)
     match = _DIGITS.match(plain)
     return plain[match.end() :] if match else ""
+
+
+def numbers(text: str) -> set[float]:
+    """The numbers in a text, as digits or spelled out."""
+    words = _NUMBER.findall(text.lower())
+    found: set[float] = set()
+    for i, word in enumerate(words):
+        if word[0].isdigit():
+            found.add(float(word.replace(",", "")))
+            continue
+        for j in range(i + 1, min(len(words), i + _LONGEST_NUMBER) + 1):
+            if (n := parse_number(" ".join(words[i:j]))) is not None:
+                found.add(float(n))
+    return found
+
+
+def sizes(text: str) -> set[tuple[float, str | None]]:
+    """The amounts with a unit in a text, as :func:`quantity` reads them."""
+    return {size for said in SIZE.findall(text) if (size := quantity(said)) is not None}
 
 
 def _plain(text: str) -> str:

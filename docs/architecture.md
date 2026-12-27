@@ -67,7 +67,9 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 2. The **voice agent** ([voice-agent.md](voice-agent.md)) answers every utterance: a model hears the audio at the end of
    speech, a second one reads the transcript, and both can only call checked tools, for the view (show, select, zoom,
    properties) and for drawing (add, connect, change, remove, undo). A drawing step is a batch of network commands and
-   one history record; a change to existing equipment is read back first.
+   one history record; a change to existing equipment is read back first. Questions about the feeder are answered from facts
+   that code reads off the network (`find`); only for what no record can tell does the model get a picture of the map or the
+   diagram (`look`, `POST /voice/look`).
    The **voice router** matches the text against the YAML command catalogue (32 commands, deterministic, about 0.1 ms).
    It decides alone when no model is configured, and before the model for exact commands in `cost_saver`. Requests for
    the planner go to the chat turn as typed text; an unreliable transcript may not confirm, cancel or chat.
@@ -112,7 +114,7 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | 8. Hardening | Partly done: API keys, rate limiting, security headers, request ids, structured logs, agent evals, browser e2e. Not done: RBAC/JWT, OpenTelemetry, chat threads and memories in PostgreSQL |
 | Gridwright Study | Done (2026-12-13, flow 27): OpenDSS studies and what-if scenarios through the engineer specialist and the built-in planner |
 | Voice control V1 | Done and verified (2026-12-20, ADR 0014, flow 28): Gridwright Voice service, `gridwright.voice`, screen context on every message, frontend voice feature; review fixes F1–F10 (confidence gate, status `error`, stop flush, strict feeder resolver). |
-| Voice agent V4 | V4.1 gateway, V4.2 app control and V4.3 drawing by voice done (2026-12-27, ADR 0016, [voice-agent.md](voice-agent.md) with the measured accuracy). Not started: multi-step loop and screen pictures, camera, spoken replies |
+| Voice agent V4 | V4.1 gateway, V4.2 app control, V4.3 drawing by voice and V4.4 questions, dependent steps and a look at the screen done (2026-12-27, ADR 0016, [voice-agent.md](voice-agent.md) with what was measured and what was not yet). Not started: camera, spoken replies |
 
 ## Known limitations
 

@@ -59,6 +59,14 @@ textarea { width: 100%; border: 0; outline: 0; resize: none; font: inherit; font
   font: inherit; font-weight: 600; cursor: pointer; }
 .voice-ask button:hover { background: var(--surface-2); }
 .voice-ask .yes, .voice-ask .yes:hover { border-color: transparent; background: var(--brand); color: #fff; }
+.voice-reply { display: flex; align-items: flex-start; gap: 6px; padding: 7px 6px 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); font-size: 13px; color: var(--text); }
+.voice-reply .text { flex: 1; min-width: 0; max-height: 9.5em; overflow-y: auto; overflow-wrap: anywhere; }
+.voice-reply q { display: block; margin-bottom: 2px; font-size: 11.5px; color: var(--muted); quotes: '“' '”'; }
+.voice-reply p { margin: 0; line-height: 1.45; }
+.voice-reply button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--muted); cursor: pointer; }
+.voice-reply button:hover { background: var(--surface-2); color: var(--text); }
 .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
 .pulse.wait { background: var(--muted); }
 @keyframes pulse { 50% { opacity: .3; transform: scale(.7); } }

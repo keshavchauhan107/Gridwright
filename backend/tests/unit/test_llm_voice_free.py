@@ -230,6 +230,28 @@ class TestVoiceRoleAndReasoning:
         assert "reasoning" not in planner  # None = the model's default
         await gw.close()
 
+    async def test_pictures_go_to_their_own_models_alone(self, test_settings: Settings) -> None:
+        """The general fallbacks are left out: one that hangs on a picture would hold up the others."""
+        rec = Recorder()
+        four = [VL, OMNI, PAID, LIGHT]
+        settings = _settings(test_settings, llm_models_voice_look=four, llm_fallback_models=[LIGHT])
+        gw = LLMGateway(settings, transport=httpx.MockTransport(rec))
+        await gw.chat([{"role": "user", "content": "x"}], role="voice_look")
+        assert rec.bodies[0]["models"] == [VL, OMNI, PAID]  # three at most
+        assert rec.bodies[0]["reasoning"] == {"enabled": False}
+        await gw.close()
+        free = LLMGateway(
+            settings.model_copy(update={"llm_free_only": True}), transport=httpx.MockTransport(rec)
+        )
+        await free.chat([{"role": "user", "content": "x"}], role="voice_look")
+        assert rec.bodies[1]["models"] == [VL, OMNI, LIGHT]
+        await free.close()
+        none = LLMGateway(
+            _settings(test_settings, llm_models_voice_look=[]), transport=httpx.MockTransport(rec)
+        )
+        assert none.accepts("voice_look", "image") is False  # then the agent asks for no picture
+        await none.close()
+
     async def test_a_picked_chat_model_does_not_change_the_voice_model(self, test_settings: Settings) -> None:
         rec = Recorder()
         gw = LLMGateway(_settings(test_settings), transport=httpx.MockTransport(rec))

@@ -8,7 +8,7 @@ the behaviour with those fixes.
 
 > **V4 accepted (2026-12-25):** an LLM voice agent in front of every spoken request, with this page's
 > catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway), V4.2 (the agent for app
-> control) and V4.3 (drawing by voice) are built.
+> control), V4.3 (drawing by voice) and V4.4 (questions about the network, a look at the screen) are built.
 
 You can drive Gridwright by speaking: navigate the app, draw the network, start studies and ask
 questions. This page is the single source of truth for the design. The contracts in sections 4–7 are binding for
@@ -143,7 +143,7 @@ in both views):
 | `selection` | a device is selected, or (Schematic view only) the SLD editor has a selection | the selected device plus the SLD selection, deduplicated by `type:id`, at most 50 |
 | `selected` | the properties panel's device | |
 | `panels.properties` | `true` only while the drawer shows the Properties tab for a selected device | |
-| `panels.map_toolbar` | geo view only | |
+| `panels.map_toolbar` | always | the toolbar at the bottom of the map and of the diagram; `false` while it is folded into its "Tools" tab |
 | `panels.sld_strip` | Schematic view only | |
 | `map` | geo view only | centre and bbox rounded to 5 decimals, zoom to 2; re-read on MapLibre `moveend` |
 | `sld` | Schematic view only | `open`, `has_selection`, `status` of the editor |
@@ -168,7 +168,7 @@ test cases (every `examples` entry must route to its own command, and every patt
 of its command's examples; tests enforce both, C11).
 
 ```yaml
-version: "2026.12.4"
+version: "2026.12.5"
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, load flow, hosting capacity, overlay]
 spoken: [Validate the feeder., Zoom in., Add a 160 kVA transformer to S2., ...]
@@ -218,7 +218,7 @@ pattern matches and whose slots all resolve wins. Slot resolvers:
 | `zoom_percent` | a `number` that is a zoom percentage: only in the Schematic view, 10–800 | view-aware `number` (C2) |
 | `study_type` | a spoken study name → its Gridwright Study id ("n minus one" → `contingency_n1`); unknown names unresolved; also offers `{study_name}`, `{study_text}` (the fixed chat phrase) and `{study_model}` | `STUDY_WORDS` and `STUDY_TYPES` in `slots.py` (C6, below) |
 | `view` | map/geo → geo; schematic/sld/single line → schematic | fixed map |
-| `panel` | hierarchy, layers, findings, search, chat, properties, drawer, map toolbar | fixed map; `say` uses the display name ("map toolbar", "side panel" for the drawer, as its own button says) |
+| `panel` | hierarchy, layers, findings, search, chat, properties, drawer, toolbar ("the tools") | fixed map; `say` uses the display name ("toolbar", "side panel" for the drawer, as their own buttons say) |
 | `text` | free text, unchanged | — |
 | `study` | the study whose results are on screen, else the last study (needs no words; used by `overlay.show`) | `context.overlay.study_id`, then `context.last_study_id` |
 
@@ -249,7 +249,7 @@ When a required slot can't be resolved, the next commands are tried; if none res
 
 `say` texts use display names (F6): the feeder's name rather than its code, as the hierarchy stores it (not
 re-cased: "Opening RIVERBEND WTP-I"), panel
-names as shown in the UI ("Opened map toolbar", "Opened side panel") and overlay names ("Showing hosting capacity").
+names as shown in the UI ("Opened toolbar", "Opened side panel") and overlay names ("Showing hosting capacity").
 
 **Zoom has a unit** (C2, review round 3). Two commands share the action `{type: zoom, zoom: N}`, which the browser
 reads as a map level in the geo view and a percentage in the Schematic view (6.1): `zoom.level` ("zoom to (level)
@@ -337,9 +337,10 @@ open/close each panel, the drawer tabs, clear selection, show/clear overlay (by 
 commands: run a load flow, validate the feeder, undo the last change, run a study of type X, what if load grows N
 percent; and as controls: new chat, stop listening, cancel, confirm/reject the pending approval, dictate mode
 on/off ("start dictation" / "stop dictation"), and "what can I say" (control `help`, which opens the help popover).
-32 commands in version 2026.12.4: 18 `ui`, 6 `chat`, 8 `control`. The newest, `zoom.selected` ("zoom to it", "fit the
+32 commands in version 2026.12.5: 18 `ui`, 6 `chat`, 8 `control`. The newest, `zoom.selected` ("zoom to it", "fit the
 selection"), goes to the one selected element through the resolver `selected`, which needs exactly one. With the voice agent
-on, `GET /voice/commands` starts with an entry on how to draw (`draw.agent`), which is no catalogue command.
+on, `GET /voice/commands` starts with entries on how to draw (`draw.agent`) and what to ask (`ask.agent`, V4.4), which are no
+catalogue commands.
 
 ## 6. Voice decision contract (`VoiceDecision`)
 
@@ -349,7 +350,7 @@ on, `GET /voice/commands` starts with an entry on how to draw (`draw.agent`), wh
 {
   "kind": "ui" | "chat" | "control" | "dictate" | "none",
   "command_id": "view.schematic" | null,
-  "tier": 1 | 2 | 3,                    // 1 catalogue, 2 small LLM (V2), 3 forwarded unmatched to chat
+  "tier": 1 | 2 | 3 | 4,                // 1 catalogue, 2 small LLM (V2), 3 forwarded unmatched to chat, 4 voice agent (V4)
   "text": "switch to schematic",        // the transcript as heard
   "normalised": "switch to schematic",
   "actions": [ /* UiAction[] for kind=ui */ ],
@@ -362,7 +363,9 @@ on, `GET /voice/commands` starts with an entry on how to draw (`draw.agent`), wh
   "applied": false,                     // V4: carried out already, from the stream's `agent` event
   "ask": "confirm" | "answer" | null,   // V4.3: the app's open question, and what it wants
   "question": "Remove DT3?" | null,
-  "failed": false                       // V4.3: an edit could not be stored; `say` tells why
+  "failed": false,                      // V4.3: an edit could not be stored; `say` tells why
+  "is_answer": false,                   // V4.4: `say` answers a question, so it stays on screen longer
+  "look": "5f0c..." | null              // V4.4: carry out the actions, then send a picture with this id (7.1)
 }
 ```
 
@@ -396,7 +399,7 @@ available to the chat agents and to director mode (`?uiHook=1`).
 |---|---|---|
 | `set_view` | `view: "geo" \| "schematic"` | Switch the main view (opens the active feeder's SLD for `schematic`) |
 | `zoom` | `zoom: "in" \| "out" \| "fit" \| number` | Map zoom one step, fit to the active feeder or selection, or an absolute level; in the Schematic view the diagram zooms instead (1.4× per step) and a number is a percentage, 100 = 1:1. Voice sends a number only in the matching unit (C2): `zoom.level` (0–22) in the geo view, `zoom.percent` (10–800) in the Schematic view; any other combination goes to the chat |
-| `open_panel` | `panel: "chat" \| "drawer" \| "hierarchy" \| "layers" \| "search" \| "findings" \| "properties" \| "map_toolbar"` | Open or show that panel (hierarchy and layers are both the drawer's Network tab) |
+| `open_panel` | `panel: "chat" \| "drawer" \| "hierarchy" \| "layers" \| "search" \| "findings" \| "properties" \| "map_toolbar"` | Open or show that panel (hierarchy and layers are both the drawer's Network tab; `map_toolbar` is the toolbar at the bottom of the map and of the diagram, closed: folded into its "Tools" tab) |
 | `close_panel` | `panel` as above, or `"all"` | Close it (`findings` clears the findings, as the panel's close button); `all` closes everything except the assistant, where the mic and its state are shown |
 | `clear_selection` | – | Empty the map and SLD selection, close the properties panel |
 | `clear_route` | – | Remove the drawn route |
@@ -473,6 +476,9 @@ connection refused) keep the generic "Gridwright Voice is not available; using b
 
 `GET /api/v1/voice/commands` returns `{version, commands: [{id, kind, examples, say}]}`.
 
+`POST /api/v1/voice/look {look, image, context, thread_id, session_id}` (V4.4) sends the picture a decision asked for and returns
+the rest of it as a `VoiceDecision`: see [voice-agent.md §12](voice-agent.md).
+
 ### 7.2 Main app ↔ Gridwright Voice: `WS /v1/stream` (contract `gridwright-voice/docs/contracts/stream-events.schema.json`)
 
 Client → service:
@@ -546,7 +552,7 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | **V1** (built and verified 2026-12-20) | Gridwright Voice service (STT + VAD, WS + OpenAI-compatible HTTP, CLI, tests, docs); `gridwright.voice` (catalogue, ScreenContext, Tier 1 router with the confidence gate, `/voice/route`, `/voice/stream` proxy, `/voice/status`, `/voice/commands`); screen context on every chat message; frontend voice feature (command and dictation modes, AudioWorklet capture, Web Speech fallback, new UI actions); `start.ps1` / `stop.ps1` integration |
 | V2 | Drawing by voice: the `draw_cursor` in the screen context, `draw.*` catalogue commands mapped to `edit_feeder` through the rule planner, and Tier 2 small-LLM matching against the catalogue |
 | V3 | Spoken replies (Kokoro `POST /v1/audio/speech`), a wake word, per-user vocabulary, an utterance log in the database with an evaluation set |
-| V4 (accepted 2026-12-25; V4.1 and V4.2 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
+| V4 (accepted 2026-12-25; V4.1 to V4.4 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
 
 ## Change history
 
@@ -565,3 +571,5 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | 2026-12-25 | V4.2 built ([voice-agent.md](voice-agent.md)): Gridwright Voice's `speech_end {utterance_id, start_ms, end_ms}` and the final's `start_ms` / `end_ms` (7.2); the browser's optional `mode` in `start` and `context`, `speech_end` relayed, tier-4 decisions from the voice agent (7.1). 2026-12-26: a new `agent {utterance_id, decision}` event may come before the `final` (a view change of the voice agent; the final's decision then says `applied`), and `VoiceDecision.applied`. |
 | 2026-12-26 | **V4.3** ([voice-agent.md](voice-agent.md)): catalogue 2026.12.4 with `zoom.selected`, 32 commands (5); `ask`, `question` and `failed` in the decision (6); the action `network_changed`, and `zoom_to_element` selects what it frames (6.1); `session_id` in `start` and in `POST /voice/route`, which also takes `mode`, so dictated words never reach the voice agent (7.1). |
 | 2026-12-27 | The hint for Whisper ends in plain sentences (catalogue key `spoken`) instead of the commands' examples in a list, and `start` carries no `hotwords` any more (5, 7.2): far fewer short commands misheard, and no repetition loops (measured in `gridwright-voice/docs/models.md`). `units_written` also reads the dash in "TR 7-1000 kVA" as "to", and a lone "and do." or "on you." as "Undo." (5). |
+| 2026-12-27 | **V4.4** ([voice-agent.md](voice-agent.md)): `is_answer` and `look` in the decision (6), `POST /voice/look`, `ask.agent` in `/voice/commands` (5, 7.1). |
+| 2026-12-27 | "Open the tools" opens the toolbar on screen: `map_toolbar` stood for a signal that no component showed; it is the toolbar behind the "Tools" tab now, in both views (4, 6.1). Catalogue 2026.12.5: the words "tool", "toolbox", "tools menu" and "tools bar", "toolbar" read back, and what Whisper `base` makes of "close tools" and "hide tools" ("close to als", "high tools") as corrections (5). |

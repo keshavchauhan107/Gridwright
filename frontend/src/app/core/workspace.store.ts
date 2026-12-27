@@ -81,8 +81,6 @@ export class WorkspaceStore {
   readonly sldHasSelection = signal(false);
   /** Properties tab shows the full device sheet (type swap, loads, remove) instead of the editor's panel. */
   readonly fullDeviceSheet = signal(false);
-  /** The map's network toolbar (bottom centre), opened from its "Tools" chip. */
-  readonly mapToolbarOpen = signal(readFlag(MAP_TOOLBAR_KEY));
   /** Map toolbar: Pan mode (clicks select nothing) and Place mode (the Library in the drawer picks the tool). */
   readonly mapPan = signal(false);
   readonly mapPlacing = signal(false);
@@ -111,6 +109,11 @@ export class WorkspaceStore {
   readonly mapMoves = signal(0);
   /** Reads the map camera; set by the map view while its MapLibre map exists. */
   mapViewport: (() => MapViewport | null) | null = null;
+  /**
+   * Draws what a view shows now, `px` pixels on its longer side (null: not ready yet), for the voice agent to look at.
+   * Set by the map and the diagram while they are there.
+   */
+  readonly pictures: Partial<Record<View, (px: number) => Promise<HTMLCanvasElement | null>>> = {};
   /** Gridwright Study overlay drawn over the active feeder, and the overlays its study offers. */
   readonly studyOverlay = signal<StudyOverlay | null>(null);
   readonly studyOverlayNames = signal<string[]>([]);
@@ -390,13 +393,6 @@ export class WorkspaceStore {
     this.toolbarCollapsed.set(!this.toolbarCollapsed());
     try {
       localStorage.setItem(TOOLBAR_KEY, this.toolbarCollapsed() ? '1' : '0');
-    } catch { /* storage unavailable */ }
-  }
-
-  toggleMapToolbar(): void {
-    this.mapToolbarOpen.set(!this.mapToolbarOpen());
-    try {
-      localStorage.setItem(MAP_TOOLBAR_KEY, this.mapToolbarOpen() ? '1' : '0');
     } catch { /* storage unavailable */ }
   }
 
@@ -702,7 +698,7 @@ export class WorkspaceStore {
         this.findingsMinimised.set(false);
         break;
       case 'map_toolbar':
-        if (!this.mapToolbarOpen()) this.toggleMapToolbar();
+        if (this.toolbarCollapsed()) this.toggleToolbar();
         break;
     }
   }
@@ -731,7 +727,7 @@ export class WorkspaceStore {
         this.findings.set([]); // as the panel's close button
         break;
       case 'map_toolbar':
-        if (this.mapToolbarOpen()) this.toggleMapToolbar();
+        if (!this.toolbarCollapsed()) this.toggleToolbar();
         break;
       case 'all':
         for (const p of ['drawer', 'search', 'findings', 'map_toolbar'] as const) this.closePanel(p);
@@ -870,7 +866,6 @@ const EQUIPMENT_KEY = 'gridplan.equipment';
 const SELECTION_KEY = 'gridplan.selection.v1';
 const CHAT_KEY = 'gridplan.chatCollapsed';
 const DRAWER_KEY = 'gridplan.drawerCollapsed';
-const MAP_TOOLBAR_KEY = 'gridplan.mapToolbarOpen';
 const TOOLBAR_KEY = 'gridplan.toolbarCollapsed';
 const DRAWER_WIDTH_KEY = 'gridplan.drawerWidth';
 const DRAWER_MIN_PX = 280;

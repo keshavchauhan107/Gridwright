@@ -24,7 +24,9 @@ Additions for the platform (documented in the library's `docs/` and CHANGELOG):
 - a two-pin symbol dropped onto a wire is inserted into it (`core/canvas/drop-on-wire.ts`);
 - minimum zoom 2 %; no auto-layout pass when everything is placed; spatial-hash wire-crossing gaps (3 000-element
   document: compile 21 ms, drag commit 27 ms);
-- `scripts/export-symbols.mjs` writes the shared catalogue `docs/nahb-schema/sld-symbols.json`.
+- `scripts/export-symbols.mjs` writes the shared catalogue `docs/nahb-schema/sld-symbols.json`;
+- `SldEditorApi.picture(px?)`: what the canvas shows now, drawn as an export is, with what is selected in a blue box
+  (`core/canvas/view-picture.ts`), for the voice agent's look at the diagram ([28](28-voice-control.md) step 26a).
 
 Library docs: `frontend/projects/ngx-sldeditor/README.md`, `docs/` (getting-started, configuration, api,
 data-model, architecture, porting-guide).
@@ -111,6 +113,7 @@ The demo app and its Playwright suite were dropped with the move; the app's brow
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | `SldEditorApi.picture(px?)` (`core/canvas/view-picture.ts`, `drawRegion` in `export-image.ts`) for the voice agent |
 | 2026-11-12 | Moved into `frontend/projects/ngx-sldeditor` (consumed from source), `sld-editor/` and the demo removed; platform additions listed in §1 (refs, inspector slot, underlay, drop-on-wire, 2 % zoom, performance, symbol export) |
 | 2026-11-12 | English-only UI by default; language picker hidden; demo samples translated to English; `panelboard.desc` English text added. |
 | 2026-11-10 | Created: Angular port of sldeditor 0.33.1 as `ngx-sldeditor` 0.1.0 (library, demo, docs, tests). |

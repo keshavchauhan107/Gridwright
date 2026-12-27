@@ -1,7 +1,7 @@
 # ADR 0016: An LLM voice agent in front of every spoken request, on free models
 
-Status: accepted (2026-12-25); the gateway part (V4.1) built the same day, app control (V4.2) on 2026-12-26 and drawing
-by voice (V4.3) on 2026-12-27. Design and contracts: [docs/voice-agent.md](../voice-agent.md). Changes two decisions
+Status: accepted (2026-12-25); the gateway part (V4.1) built the same day, app control (V4.2) on 2026-12-26, drawing by
+voice (V4.3) and questions with a look at the screen (V4.4) on 2026-12-27. Design and contracts: [docs/voice-agent.md](../voice-agent.md). Changes two decisions
 of [ADR 0014](0014-voice-control-gridwright-voice.md) ("deterministic first" and "mutations go through the chat
 turn"); its other decisions stay.
 

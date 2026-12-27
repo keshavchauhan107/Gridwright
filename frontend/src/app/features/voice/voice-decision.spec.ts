@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { UiAction, VoiceDecision } from '../../core/models';
 import { VoiceMode, VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
-import { parseCommands } from './voice-help.component';
+import { groupCommands, parseCommands } from './voice-help.component';
 
 /** A recording fake of everything a decision can act on. */
 class FakeTarget implements VoiceTarget {
   calls: string[] = [];
   actions: UiAction[][] = [];
   notices: { text: string; tone: string }[] = [];
+  answers: { text: string; asked: string }[] = [];
   sent: { text: string; model: string | null }[] = [];
   dictated: string[] = [];
   busy = false;
@@ -21,6 +22,9 @@ class FakeTarget implements VoiceTarget {
   }
   notify(text: string, tone: 'info' | 'error' | 'success'): void {
     this.notices.push({ text, tone });
+  }
+  answer(text: string, asked: string): void {
+    this.answers.push({ text, asked });
   }
   chatBusy(): boolean {
     return this.busy;
@@ -96,6 +100,21 @@ describe('applyDecision (docs/voice-control.md §6)', () => {
     const actions: UiAction[] = [{ type: 'zoom', zoom: 'in' }];
     expect(applyDecision(decision({ kind: 'ui', tier: 4, text: 'a bit closer', actions, say: 'Zoomed in', applied: true }), 'command', t)).toBe('Zoomed in');
     expect(t.actions).toEqual([]);
+    expect(t.notices).toEqual([]);
+  });
+
+  it('an answer is shown as one, not as a notice, whatever else is done and in either mode', () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'select_elements', ids: ['line:S3'] }];
+    const asked = decision({ kind: 'none', tier: 4, text: 'how many fuses are there', say: '3 fuses', is_answer: true });
+    expect(applyDecision(asked, 'command', t)).toBeNull();
+    expect(applyDecision(asked, 'dictate', t)).toBeNull();
+    expect(t.answers).toEqual([asked, asked].map((d) => ({ text: d.say, asked: d.text })));
+    const both = decision({ kind: 'ui', tier: 4, text: 'select the longest line, how long is it', actions, say: 'S3 is 290 m long', is_answer: true });
+    expect(applyDecision(both, 'command', t)).toBeNull(); // the label would only repeat it
+    expect(applyDecision({ ...both, applied: true }, 'command', t)).toBeNull();
+    expect(t.actions).toEqual([actions]);
+    expect(t.answers).toHaveLength(4);
     expect(t.notices).toEqual([]);
   });
 
@@ -211,6 +230,18 @@ describe('applyDecision (docs/voice-control.md §6)', () => {
   it('chatFallback forwards unrouted text to the assistant', () => {
     expect(chatFallback(' show feeders ')).toEqual({ kind: 'chat', tier: 3, text: 'show feeders', normalised: 'show feeders', chat_text: 'show feeders', model: null });
     expect(chatFallback('  ').kind).toBe('none');
+  });
+});
+
+describe('groupCommands', () => {
+  it('gives every command of a section its turn, at most eight examples', () => {
+    const many = (id: string, n: number) => ({ id, examples: Array.from({ length: n }, (_, i) => `${id} ${i}`) });
+    const groups = groupCommands([many('panel.open', 9), many('zoom.in', 1), many('panel.close', 2), many('selection.clear', 1)]);
+    expect(groups).toEqual([
+      { title: 'Panels', examples: ['panel.open 0', 'panel.close 0', 'panel.open 1', 'panel.close 1', 'panel.open 2', 'panel.open 3',
+        'panel.open 4', 'panel.open 5'] },
+      { title: 'Map', examples: ['zoom.in 0', 'selection.clear 0'] },
+    ]);
   });
 });
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, ClassVar, cast
 
 import pytest
@@ -56,10 +56,12 @@ class Talk:
         self.session = self.rt.session("tab-1", "thread-1")
         self.feeder: str | None = CODE
         self.selected: list[str] = []
+        self.camera: dict[str, Any] | None = None  # set: the map is on screen, not the diagram
 
     def screen(self) -> dict[str, Any]:
         items = [dict(zip(("type", "id"), ref.split(":", 1), strict=True)) for ref in self.selected]
-        return {"view": "schematic", "active_feeder": self.feeder, "selection": items}
+        shown = {"view": "geo", "map": self.camera} if self.camera else {"view": "schematic"}
+        return {**shown, "active_feeder": self.feeder, "selection": items}
 
     async def say(self, said: str, *wanted: Call, sure: bool = True) -> VoiceDecision:
         """One utterance; without calls the model must not be asked."""
@@ -96,10 +98,11 @@ class Talk:
         return [(r.actor, r.summary) for r in reversed(await self.services.networks.history(CODE))]
 
 
-async def drawn_on(store: Any) -> None:
-    """The seeded workspace with the small feeder of tests/fixtures/drawing.py, twice, and its equipment."""
+async def drawn_on(store: Any, feeder: Callable[[str], FeederNetwork] = fx.feeder) -> None:
+    """The seeded workspace with a feeder of tests/fixtures/drawing.py, twice (the small one the second time), and its
+    equipment."""
     await store.save_equipment(fx.library())
-    await store.save_network(fx.feeder(CODE))
+    await store.save_network(feeder(CODE))
     first = next(f for f in (await store.hierarchy()).feeders if f.code == CODE)
     await store.save_entity(first.model_copy(update={"code": OTHER, "name": "HILLTOP 310"}))
     await store.save_network(fx.feeder(OTHER))
@@ -668,14 +671,19 @@ def client(test_settings: Settings, seeded_store: MemoryStore) -> Iterator[TestC
         yield c
 
 
-def test_the_help_shows_how_to_draw_when_the_agent_is_on(client: TestClient) -> None:
-    def first() -> dict[str, Any]:
-        commands = client.get("/api/v1/voice/commands").json()["commands"]
-        return cast(dict[str, Any], commands[0])
+def test_the_help_shows_how_to_draw_and_ask_when_the_agent_is_on(client: TestClient) -> None:
+    def commands() -> dict[str, list[str]]:
+        listed = client.get("/api/v1/voice/commands").json()["commands"]
+        return {c["id"]: c["examples"] for c in listed}
 
-    assert first()["id"] == "view.schematic"  # no LLM is configured
-    cast(Any, client.app).state.services.extras["llm"] = FakeLLM()
-    assert first()["id"] == "draw.agent" and "then two lines" in first()["examples"]
+    assert next(iter(commands())) == "view.schematic"  # no LLM is configured
+    extras = cast(Any, client.app).state.services.extras
+    extras["llm"] = FakeLLM(sees=True)
+    first, second = list(commands().items())[:2]
+    assert first[0] == "draw.agent" and "then two lines" in first[1]
+    assert second[0] == "ask.agent" and "what is around this feeder" in second[1]
+    extras["llm"] = FakeLLM(sees=False)  # no model that reads pictures
+    assert "what is around this feeder" not in commands()["ask.agent"]
 
 
 def test_the_route_keeps_a_drawing_per_browser_tab(client: TestClient) -> None:

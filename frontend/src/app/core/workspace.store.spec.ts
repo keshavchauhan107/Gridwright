@@ -97,10 +97,14 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
     await close('search');
     expect(store.searchOpen()).toBe(false);
 
-    await open('map_toolbar');
-    expect(store.mapToolbarOpen()).toBe(true);
     await close('map_toolbar');
-    expect(store.mapToolbarOpen()).toBe(false);
+    expect(store.toolbarCollapsed()).toBe(true);
+    await close('map_toolbar'); // it stays folded
+    expect(store.toolbarCollapsed()).toBe(true);
+    await open('map_toolbar');
+    expect(store.toolbarCollapsed()).toBe(false);
+    await open('map_toolbar');
+    expect(store.toolbarCollapsed()).toBe(false);
 
     store.selected.set({ type: 'breaker', id: 'B1' });
     await open('properties');
@@ -123,12 +127,11 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
   it('close_panel all closes everything but the assistant', async () => {
     store.searchOpen.set(true);
     store.sldStripOpen.set(true);
-    store.mapToolbarOpen.set(true);
     await store.applyActions([{ type: 'close_panel', panel: 'all' }]);
     expect(store.drawerCollapsed()).toBe(true);
     expect(store.searchOpen()).toBe(false);
     expect(store.sldStripOpen()).toBe(false);
-    expect(store.mapToolbarOpen()).toBe(false);
+    expect(store.toolbarCollapsed()).toBe(true);
     expect(store.chatCollapsed()).toBe(false);
   });
 

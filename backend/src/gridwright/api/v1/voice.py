@@ -10,7 +10,7 @@ from fastapi import APIRouter, WebSocket
 
 from gridwright.api.deps import ServicesDep
 from gridwright.api.security import API_KEY_HEADER
-from gridwright.voice.models import RouteRequest, VoiceDecision
+from gridwright.voice.models import LookRequest, RouteRequest, VoiceDecision
 from gridwright.voice.runtime import voice_runtime
 from gridwright.voice.stream import CLOSE_POLICY, CLOSE_TRY_AGAIN, VoiceStreamProxy
 
@@ -50,6 +50,14 @@ async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
         thread_id=body.thread_id,
         session_id=body.session_id,
         mode=body.mode,
+    )
+
+
+@router.post("/look", response_model=VoiceDecision)
+async def look(services: ServicesDep, body: LookRequest) -> VoiceDecision:
+    """The rest of a decision that asked for a picture of the screen (``look``), now that there is one."""
+    return await voice_runtime(services).look(
+        body.look, body.image, body.context, thread_id=body.thread_id, session_id=body.session_id
     )
 
 

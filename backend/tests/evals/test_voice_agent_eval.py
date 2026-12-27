@@ -5,11 +5,15 @@ Live only: ``GRIDWRIGHT_EVAL_VOICE_LIVE=1`` runs every item of a set with the re
 ``GRIDWRIGHT_EVAL_VOICE_SET``:
 
 * ``control`` (default): the tuning set for the app's views and panels. The prompt is tuned on it and shows some of its sentences, so its score is a
-  regression check, not an accuracy. Asserted (also for ``draw``): exact >= 95 %.
+  regression check, not an accuracy. Asserted (also for ``draw`` and ``ask``): exact >= 95 %.
 * ``holdout``: phrasings the prompt never shows (a test checks it). Measured and reported, never tuned on.
 * ``draw`` and ``draw_holdout``: the same two kinds of set for drawing by voice. Each sentence is said in a small
   workspace of its own (tests/fixtures/drawing.py), and what it did to the feeder, the diagram and the screen, or what
   the app asks, is compared with what the item's reference calls do in an identical one (``Drawing``).
+* ``ask`` and ``ask_holdout``: questions, and requests that depend on what is there, on a larger feeder. An answer has to name
+  what the item lists; where only a picture can tell, the model has to ask for one.
+
+``GRIDWRIGHT_EVAL_VOICE_ONLY=<pattern>`` runs only the sentences that match it.
 
 Without audio, each sentence goes through ``VoiceRuntime.decide`` as a transcript. ``GRIDWRIGHT_EVAL_VOICE_AUDIO=<dir>``
 runs the stream's pipeline instead: ``item_NN.wav`` is heard at speech_end, a view change counts as applied at once, and
@@ -45,15 +49,17 @@ from gridwright.llm.gateway import LLMGateway, LLMResponse, ToolCall
 from gridwright.services.container import Services, build_services
 from gridwright.sld.render import bar_directions
 from gridwright.store.memory import MemoryStore
-from gridwright.voice.agent import SYSTEM_PROMPT
 from gridwright.voice.catalogue import builtin_catalogue
 from gridwright.voice.context import parse_context
 from gridwright.voice.drawing.draft import Draft
 from gridwright.voice.drawing.wording import as_said
 from gridwright.voice.early import beyond, view_only
 from gridwright.voice.models import VoiceDecision
+from gridwright.voice.prompt import LOOK_PROMPT, SYSTEM_PROMPT
 from gridwright.voice.runtime import Session, VoiceRuntime
-from gridwright.voice.tools import TOOLS
+from gridwright.voice.slots import letters, names_in
+from gridwright.voice.tools import LOOK, TOOLS
+from tests.fixtures import drawing as fx
 from tests.unit.test_voice_agent import calls, runtime_for
 from tests.unit.test_voice_drawing_session import CODE, OTHER, Talk, drawn_on
 
@@ -61,7 +67,12 @@ SET_NAME = os.environ.get("GRIDWRIGHT_EVAL_VOICE_SET", "control")
 LIVE = os.environ.get("GRIDWRIGHT_EVAL_VOICE_LIVE") == "1"
 AUDIO_DIR = os.environ.get("GRIDWRIGHT_EVAL_VOICE_AUDIO")
 REPLAY = os.environ.get("GRIDWRIGHT_EVAL_VOICE_REPLAY")
+ONLY = re.compile(os.environ.get("GRIDWRIGHT_EVAL_VOICE_ONLY", ""))
 PACE_S = 3.6  # per request: under OpenRouter's 20 a minute for free models
+FEEDERS = {
+    "drawing": fx.feeder,
+    "town": fx.town,
+}  # what a set's sentences are said on, where they change or ask about it
 
 
 def load(name: str) -> dict[str, Any]:
@@ -82,7 +93,7 @@ class Recording:
         return getattr(self.gateway, name)
 
     async def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
-        on_audio = any(p["type"] == "input_audio" for p in messages[-1]["content"])
+        on_audio = any(p["type"] == "input_audio" for p in messages[1]["content"])
         old = next((a for a in self.answered if a[0] == ("voice" if on_audio else "voice_text")), None)
         if old is not None:
             self.answered.remove(old)
@@ -125,6 +136,8 @@ def matches(
             return False
         if "actions" in expected and decision.actions != actions:
             return False
+        if expected.get("is_answer") and not decision.is_answer:
+            return False
         return not (expected.get("say_contains") and expected["say_contains"] not in (decision.say or ""))
 
     return decision is not None and any(one(e) for e in item["expect"])
@@ -147,15 +160,16 @@ class Case:
 
 
 class Drawing:
-    """Items of the drawing sets: a fresh workspace each, with the item's ``before`` calls carried out."""
+    """Items of the sets that are said on a feeder: a fresh workspace each, with the item's ``before`` calls carried out."""
 
-    def __init__(self, settings: Settings, hierarchy: Hierarchy, base: dict[str, Any]) -> None:
-        self.settings, self.hierarchy, self.base = settings, hierarchy, base
+    def __init__(self, settings: Settings, hierarchy: Hierarchy, data: dict[str, Any]) -> None:
+        self.settings, self.hierarchy, self.base = settings, hierarchy, data["screen"]
+        self.feeder = FEEDERS[data["feeder"]]
 
     async def _workspace(self, item: dict[str, Any]) -> tuple[Talk, dict[str, Any]]:
         document = NahbDocument(hierarchy=self.hierarchy.model_copy(deep=True))
         services = build_services(self.settings.model_copy(), MemoryStore(document=document))
-        await drawn_on(services.store)
+        await drawn_on(services.store, self.feeder)
         talk = Talk(
             services, mode="llm_first"
         )  # the calls below are carried out, whatever the catalogue knows
@@ -191,7 +205,10 @@ class Drawing:
         return effect
 
     async def case(self, item: dict[str, Any], llm: Any, mode: str) -> Case:
-        accepted = [await self.reference(item, e) for e in item["expect"]]
+        accepted = [
+            (e, await self.reference(item, e) if "calls" in e or "kind" in e else None)
+            for e in item["expect"]
+        ]
         talk, screen = await self._workspace(item)
         talk.services.extras["llm"], talk.services.settings.voice_agent = llm, mode  # type: ignore[assignment]
 
@@ -200,7 +217,13 @@ class Drawing:
                 return False
             got = await self._effect(talk, decision)
 
-            def same(one: dict[str, Any]) -> bool:
+            def same(expected: dict[str, Any], one: dict[str, Any] | None) -> bool:
+                if "look" in expected and decision.look is None:
+                    return False
+                if "answer" in expected and not (decision.is_answer and says(decision, expected["answer"])):
+                    return False
+                if one is None:  # nothing else may have happened
+                    return decision.kind == "none" and not decision.actions and decision.ask is None
                 # a problem is told as well when all that is left to do is to take back what went before
                 told = (
                     {"asked": decision.say or ""} if applied and one["asked"] and not one["actions"] else {}
@@ -208,7 +231,7 @@ class Drawing:
                 wanted = {**one, "actions": after(one["actions"], applied, screen)}
                 return _comparable({**got, **told}) == _comparable(wanted)
 
-            return any(same(one) for one in accepted)
+            return any(same(expected, one) for expected, one in accepted)
 
         return Case(talk.rt, screen, talk.session, judge)
 
@@ -220,16 +243,22 @@ def _comparable(effect: dict[str, Any]) -> dict[str, Any]:
     return {**effect, "kind": kind, "asked": sorted(re.findall(r"[\w.]+", asked))}
 
 
+def says(decision: VoiceDecision, groups: list[list[str]]) -> bool:
+    """Whether the answer names one of each group."""
+    said = names_in(decision.say or "")
+    return all(any(letters(name) in said for name in group) for group in groups)
+
+
 def plain(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", text.lower())
 
 
-@pytest.mark.parametrize("name", ["draw", "draw_holdout"])
-async def test_the_reference_calls_of_the_drawing_sets_do_something(
+@pytest.mark.parametrize("name", ["draw", "draw_holdout", "ask", "ask_holdout"])
+async def test_the_reference_calls_of_the_sets_do_something(
     name: str, test_settings: Settings, cyme_result: CymeImportResult, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data = load(name)
-    drawing = Drawing(test_settings, cyme_result.hierarchy, data["screen"])
+    drawing = Drawing(test_settings, cyme_result.hierarchy, data)
     # they are right as they are: the checks of a call against the words must find nothing to put right
     place_said = Draft._place_said
 
@@ -247,6 +276,8 @@ async def test_the_reference_calls_of_the_drawing_sets_do_something(
     idling = []  # only allowed where the item says so ("nothing": what the app then says)
     for item in data["items"]:
         for expected in item["expect"]:
+            if not {"calls", "kind"} & set(expected):
+                continue
             effect = await drawing.reference(item, expected)
             assert effect["kind"] == expected.get("kind", effect["kind"]), item["said"]
             if "calls" in expected:
@@ -258,10 +289,10 @@ async def test_the_reference_calls_of_the_drawing_sets_do_something(
     assert idling == []
 
 
-@pytest.mark.parametrize("name", ["holdout", "draw_holdout"])
+@pytest.mark.parametrize("name", ["holdout", "draw_holdout", "ask_holdout"])
 def test_the_held_out_sets_are_not_in_the_prompts(name: str) -> None:
     held_out = [i["said"] for i in load(name)["items"]]
-    shown = plain(SYSTEM_PROMPT + json.dumps(TOOLS))
+    shown = plain(SYSTEM_PROMPT + LOOK_PROMPT + json.dumps([*TOOLS, LOOK]))
     assert [said for said in held_out if plain(said) in shown] == []
 
     def runs(text: str, n: int = 5) -> set[tuple[str, ...]]:
@@ -278,8 +309,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     gateway = LLMGateway(real)
     await gateway.capabilities.refresh_if_stale()
     recording = Recording(gateway)
-    drawn = data.get("feeder") == "drawing"
-    drawing = Drawing(services.settings, cyme_result.hierarchy, data["screen"]) if drawn else None
+    drawing = Drawing(services.settings, cyme_result.hierarchy, data) if "feeder" in data else None
     shared = runtime_for(services, recording, mode=real.voice_agent)
 
     async def looking(item: dict[str, Any]) -> Case:
@@ -293,6 +323,8 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     rows: list[dict[str, Any]] = []
     before = earlier()
     for index, item in enumerate(data["items"]):
+        if not ONLY.search(item["said"]):
+            continue
         case = await (drawing.case(item, recording, real.voice_agent) if drawing else looking(item))
         rt, screen = case.rt, case.screen
         wav = Path(AUDIO_DIR, f"item_{index:02d}.wav") if AUDIO_DIR else None
@@ -369,5 +401,5 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     print({k: v for k, v in report.items() if k != "rows"})
-    if SET_NAME in ("control", "draw"):
+    if SET_NAME in ("control", "draw", "ask"):
         assert report["exact"] >= 0.95

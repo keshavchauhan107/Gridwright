@@ -23,13 +23,13 @@
 # Derived slots: a feeder slot also offers {<slot>_name}, the feeder's display name; a study_type slot offers
 # {<slot>_name} (display name), {<slot>_text} (the chat phrase the rule planner acts on) and {<slot>_model}
 # (builtin::planner, or null for the user's model when the planner does not act on that type). In `say` (the
-# confirmation toast) panels, overlays and study types read as their display names ("map toolbar", "hosting
+# confirmation toast) panels, overlays and study types read as their display names ("side panel", "hosting
 # capacity", "N-1 contingency") and a number keeps a spoken "percent"; actions and chat text keep the canonical
 # values. Literal action values are checked when the catalogue loads: `view` geo|schematic, `zoom` in|out|fit (or a
 # number slot), `panel` one of the panels (close_panel also "all").
 # Bump `version` whenever commands change.
 
-version: "2026.12.4"
+version: "2026.12.5"
 
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation]
@@ -72,6 +72,10 @@ corrections:
   "find ings": findings
   "hierarchies": hierarchy
   "lay ers": layers
+  "to als": tools
+  "to all bar": toolbar
+  "dual bar": toolbar
+  "high tools": hide tools
   "zoomin": zoom in
   "zoomout": zoom out
   "per cent": percent
@@ -182,8 +186,8 @@ commands:
       - "(open|show|display|bring up) (me )?(the )?{panel}( panel| tab| pane| window| list)?"
       - "go to (the )?{panel}( panel| tab)?"
     slots: {panel: panel}
-    examples: ["open the layers", "show the hierarchy", "open findings", "show the chat panel", "open search",
-               "open the properties panel", "open the drawer", "show the map toolbar", "go to the findings"]
+    examples: ["open the layers", "open the tools", "show the hierarchy", "open findings", "show the chat panel",
+               "open search", "open the properties panel", "open the drawer", "show the toolbar", "go to the findings"]
     actions: [{type: open_panel, panel: "{panel}"}]
     say: Opened {panel}
 
@@ -191,7 +195,7 @@ commands:
     kind: ui
     patterns: ["(close|hide|dismiss) (the )?{panel}( panel| tab| pane| window| list)?"]
     slots: {panel: panel}
-    examples: ["close the chat", "hide the layers panel", "close findings", "close the properties"]
+    examples: ["close the chat", "close the tools", "hide the layers panel", "close findings", "close the properties"]
     actions: [{type: close_panel, panel: "{panel}"}]
     say: Closed {panel}
 
