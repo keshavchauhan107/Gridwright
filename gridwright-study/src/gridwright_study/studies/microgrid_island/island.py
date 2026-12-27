@@ -558,6 +558,7 @@ def _island_flow(
         f"New Vsource.gs_island bus1={engine.names.bus(node)}{terminals(ph)} phases={len(ph)} basekv={kv:.6g} "
         f"pu={vset:g} angle=0 R1=0.0001 X1=0.001 R0=0.0001 X0=0.001"
     )
+    engine.sunlit.clear()  # the island's own weather
     for d in der:
         if d["kind"] == "pv":
             engine.command(f"Edit {d['element']} irradiance={irr[h]:.6g}")

@@ -22,7 +22,7 @@ proposes, deterministic code builds) is the governing principle: the model never
 |---|---|---|
 | Pen button in the map tool column | [map-view.component.ts:70](../../frontend/src/app/features/map/map-view.component.ts#L70) | `store.sketchUploadOpen.set(true)` → `<app-sketch-upload>` ([app.ts:18](../../frontend/src/app/app.ts#L18)) |
 | Upload dialog "Read the drawing" | [sketch-upload.component.ts:97](../../frontend/src/app/features/sketch/sketch-upload.component.ts#L97) | `ApiService.uploadSketch` → `POST /api/v1/sketches` |
-| Chat photo + "convert this SLD" | agent tool `import_sld_sketch`, [tools.py:1005](../../backend/src/gridwright/agents/tools.py#L1005) | `SketchService.create` → `SketchService.run` (inline, with progress) |
+| Chat photo + "convert this SLD" | agent tool `import_sld_sketch`, [tools.py:1000](../../backend/src/gridwright/agents/tools.py#L1000) | `SketchService.create` → `SketchService.run` (inline, with progress) |
 | Photo already in the chat (REST) | `POST /api/v1/sketches/from-attachment`, [sketches.py:93](../../backend/src/gridwright/api/v1/sketches.py#L93) | `chat.attachments.get` → `SketchService.create` → `start` |
 | Review panel poll | `GET /api/v1/sketches/{id}`, [sketches.py:116](../../backend/src/gridwright/api/v1/sketches.py#L116) | `SketchService.view` |
 | Review corrections | `POST /api/v1/sketches/{id}/corrections`, [sketches.py:146](../../backend/src/gridwright/api/v1/sketches.py#L146) | `SketchService.correct` |
@@ -35,10 +35,10 @@ proposes, deterministic code builds) is the governing principle: the model never
 | Symbol list for the type dropdown | `GET /api/v1/sketches/catalogue`, [sketches.py:47](../../backend/src/gridwright/api/v1/sketches.py#L47) | `SketchService.catalogue` |
 | Job list | `GET /api/v1/sketches?limit=`, [sketches.py:57](../../backend/src/gridwright/api/v1/sketches.py#L57) | `store.list_jobs` |
 | Correction history | `GET /api/v1/sketches/{id}/corrections`, [sketches.py:151](../../backend/src/gridwright/api/v1/sketches.py#L151) | `store.corrections` |
-| CLI: read one drawing (nothing stored) | `gridwright sketch read FILE [--page N] [--out ir.json]`, [cli.py:377](../../backend/src/gridwright/cli.py#L377) | `prepare_drawing` → `recognise` |
-| CLI: evaluate against golden IRs | `gridwright sketch eval FOLDER`, [cli.py:412](../../backend/src/gridwright/cli.py#L412) | `prepare_drawing` → `recognise` → `evaluate.score` |
-| CLI: download sample SLDs | `gridwright sketch fetch-samples [--dest DIR]`, [cli.py:442](../../backend/src/gridwright/cli.py#L442) | `sketch.samples.fetch_commons_slds` (Wikimedia Commons, licences in `SOURCES.json`) |
-| CLI: batch-convert a folder (no review, no DB) | `gridwright sketch convert [FOLDER] [--out DIR] [--limit N]`, [cli.py:458](../../backend/src/gridwright/cli.py#L458) | `sketch.batch.convert_drawing` per drawing → unreviewed `<name>.nahb` + `<name>.ir.json`; see [20-cli-and-mcp-server.md](20-cli-and-mcp-server.md) |
+| CLI: read one drawing (nothing stored) | `gridwright sketch read FILE [--page N] [--out ir.json]`, [cli.py:462](../../backend/src/gridwright/cli.py#L462) | `prepare_drawing` → `recognise` |
+| CLI: evaluate against golden IRs | `gridwright sketch eval FOLDER`, [cli.py:497](../../backend/src/gridwright/cli.py#L497) | `prepare_drawing` → `recognise` → `evaluate.score` |
+| CLI: download sample SLDs | `gridwright sketch fetch-samples [--dest DIR]`, [cli.py:528](../../backend/src/gridwright/cli.py#L528) | `sketch.samples.fetch_commons_slds` (Wikimedia Commons, licences in `SOURCES.json`) |
+| CLI: batch-convert a folder (no review, no DB) | `gridwright sketch convert [FOLDER] [--out DIR] [--limit N]`, [cli.py:544](../../backend/src/gridwright/cli.py#L544) | `sketch.batch.convert_drawing` per drawing → unreviewed `<name>.nahb` + `<name>.ir.json`; see [20-cli-and-mcp-server.md](20-cli-and-mcp-server.md) |
 | Startup wiring | [extensions.py:79](../../backend/src/gridwright/services/extensions.py#L79) | `services.extras["sketches"] = SketchService(services, sketch_store)` |
 
 The router is mounted through [extensions_router.py](../../backend/src/gridwright/api/v1/extensions_router.py) with
@@ -217,7 +217,7 @@ Measured accuracy of these readers on the platform's 63 feeders: `gridwright-vis
    - `page_count` ([preprocess.py:102](../../backend/src/gridwright/sketch/preprocess.py#L102)) checks that `page`
      exists (PDFs only; images have one page).
    - A `substation_code` is resolved by code, name or alias through `_substation`
-     ([service.py:456](../../backend/src/gridwright/sketch/service.py#L456)). An unknown substation raises
+     ([service.py:463](../../backend/src/gridwright/sketch/service.py#L463)). An unknown substation raises
      `NotFoundError` (404).
    - It builds a `SketchJob` (uuid4 hex id, status `uploaded`, name trimmed to 200 characters, feeder name to 120),
      then calls `store.save_job(job)` and `store.put_file(job.id, "original", media_type, data)`.
@@ -260,7 +260,7 @@ their thread and do not accept PDFs (ADR 0010).
       job's values win over what the model read). It calls `enrich(ir, library, catalogue, networks.defaults)`
       (section 4.9) and finishes with a count of read, suggested and missing values (`_ratings_detail`).
    9. Stage `check`: only when `settings.sketch_verify_pass` is true and the detector is a `VlmDetector`.
-      `_check_pass` ([service.py:430](../../backend/src/gridwright/sketch/service.py#L430)) sends a compact summary
+      `_check_pass` ([service.py:437](../../backend/src/gridwright/sketch/service.py#L437)) sends a compact summary
       (equipment with boxes and known attributes, connections) and the image to `VlmDetector.review`
       ([detect.py:388](../../backend/src/gridwright/sketch/detect.py#L388)). Each remark becomes an `IrIssue` of kind
       `review_note` ("Second look: ...", severity `error` or `warning`). A `DependencyUnavailableError` adds a note
@@ -524,7 +524,7 @@ their thread and do not accept PDFs (ADR 0010).
 
 ### 4.9 Library matching (`equipment.py`)
 
-23. **`enrich(ir, library, catalogue, defaults)`** ([equipment.py:217](../../backend/src/gridwright/sketch/equipment.py#L217))
+23. **`enrich(ir, library, catalogue, defaults)`** ([equipment.py:219](../../backend/src/gridwright/sketch/equipment.py#L219))
     calls `enrich_equipment` ([equipment.py:148](../../backend/src/gridwright/sketch/equipment.py#L148)) for every
     equipment. `defaults` is `NetworkService.defaults` (the utility's typical item per role). Rules:
     - `equipment_id` is (re)computed only when absent, `suggested` or `missing`. `read` and `user` values are never
@@ -590,12 +590,12 @@ their thread and do not accept PDFs (ADR 0010).
 
 ### 4.11 Viewing a revision (`view`)
 
-25. **`view(job_id, revision=None)`** ([service.py:495](../../backend/src/gridwright/sketch/service.py#L495)):
+25. **`view(job_id, revision=None)`** ([service.py:502](../../backend/src/gridwright/sketch/service.py#L502)):
     - Image URLs: `original` always. `processed` once the live state knows the size, or once a revision exists.
     - While `job.revision == 0` or the job is working, it returns only `job`, `revision`, `images` and `live`. This
       cheap path is what the panel polls.
     - Otherwise it loads the revision (latest by default) and interprets it with code
-      `job.feeder_code or "SKETCH-<id8>"`. It calls `_validate` ([service.py:483](../../backend/src/gridwright/sketch/service.py#L483)):
+      `job.feeder_code or "SKETCH-<id8>"`. It calls `_validate` ([service.py:490](../../backend/src/gridwright/sketch/service.py#L490)):
       `validate_sketch(ir, ...)` with the active rule book and `networks.params` (nominal kV set to the feeder
       voltage), plus `networks.validate(code, net=..., feeder=...)`. That runs every feeder rule on the proposed
       network without saving it (see [11-validation-and-rulebook.md](11-validation-and-rulebook.md)).
@@ -644,15 +644,15 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
 27. **UI.** Every inspector action calls `SketchReviewComponent.correct(corrections)`
     ([sketch-review.component.ts:324](../../frontend/src/app/features/sketch/sketch-review.component.ts#L324)).
     This posts `{corrections}` through `ApiService.correctSketch`
-    ([api.service.ts:119](../../frontend/src/app/core/api.service.ts#L119)) and replaces `view` with the returned
+    ([api.service.ts:124](../../frontend/src/app/core/api.service.ts#L124)) and replaces `view` with the returned
     `SketchView`. While a request runs, `busy` blocks further corrections.
 28. **Route.** The `Corrections` body ([sketches.py:38](../../backend/src/gridwright/api/v1/sketches.py#L38)) takes
     1–200 raw dicts.
-29. **`SketchService.correct`** ([service.py:541](../../backend/src/gridwright/sketch/service.py#L541)):
+29. **`SketchService.correct`** ([service.py:548](../../backend/src/gridwright/sketch/service.py#L548)):
     - Only `needs_review` or `approved` jobs; an empty list is refused.
     - `parse_corrections` ([corrections.py:135](../../backend/src/gridwright/sketch/corrections.py#L135))
       validates against the discriminated union `Correction` (field `op`; every op model has `extra="forbid"`).
-    - `apply_corrections(current.ir, ops, catalogue)` ([corrections.py:332](../../backend/src/gridwright/sketch/corrections.py#L332))
+    - `apply_corrections(current.ir, ops, catalogue)` ([corrections.py:333](../../backend/src/gridwright/sketch/corrections.py#L333))
       applies the batch to a **deep copy**. A failing op raises `ValidationFailedError("Correction <i> (<op>)
       failed: ...", details={"index": i})`, and the whole batch is discarded. It returns the new IR and the set of
       equipment whose derived attributes must be recomputed.
@@ -661,7 +661,7 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
     - It stores `SketchRevision(number+1, created_by="user")`, a `CorrectionRecord` (the ops as JSON, actor) and
       the job (`revision`, status back to `needs_review`, also after an approval). It returns `view()`.
 
-    | `op` | Fields | Effect in `_Applier.apply` ([corrections.py:217](../../backend/src/gridwright/sketch/corrections.py#L217)) |
+    | `op` | Fields | Effect in `_Applier.apply` ([corrections.py:218](../../backend/src/gridwright/sketch/corrections.py#L218)) |
     |---|---|---|
     | `set_symbol` | `equipment_id`, `symbol` | Changes type and CIM class. Drops a non-user `equipment_id`. Syncs terminals (extra ones released). Resolves its `unknown_symbol` issues. |
     | `set_attribute` | `equipment_id`, `key`, `value` | `name` sets the name. Any other key stores `status=user` (or `missing` when `value` is null). A rating input (`kva`, `kv`, `kv_secondary`, `size_sqmm`, `rated_a`, `material`, `phases`) drops a non-user `equipment_id` so it is re-matched. |
@@ -686,7 +686,7 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
     posts `{accept_warnings}`. On success it notifies "Feeder X created from the drawing", closes the
     panel, refreshes the hierarchy tree and focuses the feeder in the schematic view
     (`store.focusFeeder(code, 'schematic')`).
-31. **`SketchService.approve(job_id, accept_warnings, actor)`** ([service.py:623](../../backend/src/gridwright/sketch/service.py#L623)):
+31. **`SketchService.approve(job_id, accept_warnings, actor)`** ([service.py:631](../../backend/src/gridwright/sketch/service.py#L631)):
     1. Status must be `needs_review` or `approved`. It loads the latest revision.
     2. **Replace or create.** `replaced` is true when the job already has a `feeder_code` that still exists in the
        hierarchy. Re-approving updates that feeder and never creates a second one. A feeder created by anything
@@ -708,7 +708,7 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
        actor, summary="Imported|Re-approved hand-drawn SLD <file> (sketch <id8>, revision <n>)",
        commands=[{"op": "import_sketch", "job", "revision", "file"}]))`. The network is written whole; the
        individual `AddNode`/`AddSection`/`AddDevice` commands of the interpreter are not stored. Undo refuses a
-       record whose first op is `import_sketch` ([network_service.py:121](../../backend/src/gridwright/services/network_service.py#L121)):
+       record whose first op is `import_sketch` ([network_service.py:126](../../backend/src/gridwright/services/network_service.py#L126)):
        "delete the feeder instead". Edits after approval are ordinary edit commands with undo
        ([06-network-editing-and-undo.md](06-network-editing-and-undo.md)).
     9. `networks.validate(code, net, feeder, trigger="sketch", actor, thread_id)` records a validation run (feeder
@@ -716,14 +716,14 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
     10. The review policy `{accept_warnings, warnings, errors: 0, revision, approved_by, rulebook_version,
         warning_rules}` is saved on the job with status `approved` and `feeder_code`.
     11. It returns `ApproveResult {job, feeder, summary, validation, replaced}`.
-32. **`reject`** ([service.py:666](../../backend/src/gridwright/sketch/service.py#L666)) sets `rejected` and
+32. **`reject`** ([service.py:674](../../backend/src/gridwright/sketch/service.py#L674)) sets `rejected` and
     `review_policy = {"rejected_by": actor}`. It refuses approved jobs ("delete its feeder instead"). The UI asks
     for confirmation ("Discard this drawing? Nothing has been created from it.").
 
 ### 4.15 Re-reading (`reprocess`)
 
 33. `POST /sketches/{id}/process` starts `run(reprocess=True)` unless the job is working. It returns the job
-    as it was. **`reprocess`** ([service.py:674](../../backend/src/gridwright/sketch/service.py#L674)) refuses
+    as it was. **`reprocess`** ([service.py:682](../../backend/src/gridwright/sketch/service.py#L682)) refuses
     approved jobs, resets the status to `uploaded`, runs `process()` (a new system revision), then replays every
     stored correction batch through `correct(..., actor="replay:<actor>")`. A batch whose ids no longer exist is
     skipped (counted in a log line). The panel's "Try again" button calls this and then reloads
@@ -751,10 +751,10 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
 
 37. The user attaches a photo (stored by `AttachmentStore`, see
     [13-approvals-threads-and-attachments.md](13-approvals-threads-and-attachments.md)) and asks to convert it. The
-    supervisor prompt ([prompts.py:34](../../backend/src/gridwright/agents/prompts.py#L34)) tells the planner to call
+    supervisor prompt ([prompts.py:36](../../backend/src/gridwright/agents/prompts.py#L36)) tells the planner to call
     `import_sld_sketch` itself and not to describe the network from the photo. The tool is in `SUPERVISOR_TOOLS`
-    ([prompts.py:120](../../backend/src/gridwright/agents/prompts.py#L120)).
-38. **`import_sld_sketch(ctx, SketchArgs)`** ([tools.py:1005](../../backend/src/gridwright/agents/tools.py#L1005)).
+    ([prompts.py:122](../../backend/src/gridwright/agents/prompts.py#L122)).
+38. **`import_sld_sketch(ctx, SketchArgs)`** ([tools.py:1000](../../backend/src/gridwright/agents/tools.py#L1000)).
     Arguments: `attachment_id?`, `substation?`, `feeder_name?`, `voltage_kv?`.
     1. It collects the photos of the user messages in this thread. The model tends to invent ids such as `img-0`,
        so it accepts an id **or name** of one of those photos, and otherwise takes the latest photo. With no photo
@@ -762,10 +762,10 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
     2. It loads the bytes (`chat.attachments.get`). It resolves `substation`; an unknown one becomes a note, not
        an error.
     3. `sketches.create(..., attachment_id, actor="agent", thread_id=thread.id)`.
-    4. `ctx.act({"type": "open_sketch", "sketch": job.id})` ([tools.py:1038](../../backend/src/gridwright/agents/tools.py#L1038))
+    4. `ctx.act({"type": "open_sketch", "sketch": job.id})` ([tools.py:1033](../../backend/src/gridwright/agents/tools.py#L1033))
        emits an SSE `action` event **before** reading. The browser's `ChatService` passes it to
        `WorkspaceStore.applyActions`, whose `open_sketch` case sets `sketchJob`
-       ([workspace.store.ts:222](../../frontend/src/app/core/workspace.store.ts#L222)). The review panel opens and
+       ([workspace.store.ts:229](../../frontend/src/app/core/workspace.store.ts#L229)). The review panel opens and
        polls the live reading while the chat shows the progress lines.
     5. For a new job (`revision == 0`) it awaits `sketches.run(job.id, on_progress=...)` **inline**, not in a
        background task. For a job that was already read it only adds a progress line.
@@ -843,7 +843,7 @@ the automatic layout (step 31). The batch converter writes the same diagram (wit
 45. `load_dataset(folder)` ([evaluate.py:145](../../backend/src/gridwright/sketch/evaluate.py#L145)) pairs each
     `<name>.golden.json` with `<name>.png|jpg|jpeg|webp|pdf`. A `Golden` has symbols (`id`, `symbol`, `box` in
     *preprocessed* pixels) and `connections` (pairs of golden ids that are wired together).
-46. `sketch_eval` ([cli.py:412](../../backend/src/gridwright/cli.py#L412)) builds the `VlmDetector` (it needs
+46. `sketch_eval` ([cli.py:497](../../backend/src/gridwright/cli.py#L497)) builds the `VlmDetector` (it needs
     `GRIDWRIGHT_OPENROUTER_API_KEYS` or `GRIDWRIGHT_HUGGINGFACE_API_KEYS`). For each drawing it runs
     `prepare_drawing` + `recognise` (no library matching, nothing stored), then `score(golden, ir, name)`
     ([evaluate.py:124](../../backend/src/gridwright/sketch/evaluate.py#L124)):
@@ -1034,7 +1034,7 @@ confidence}]`, `links: [DetectedLink{a, b, confidence}]`, `feeder_name`, `voltag
 ### 5.7 Database tables (migration `0004_sketch_import`)
 
 [0004_sketch_import.py](../../backend/src/gridwright/db/migrations/versions/0004_sketch_import.py), ORM rows in
-[db/models.py:499](../../backend/src/gridwright/db/models.py#L499):
+[db/models.py:644](../../backend/src/gridwright/db/models.py#L644):
 
 | Table | Key | Columns | Written by |
 |---|---|---|---|

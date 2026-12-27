@@ -151,7 +151,21 @@ The code (`src/gridwright_study/core/feeder.py`, `export.py`) differs from the p
   looks at; single-phase loads use the line-to-neutral voltage.
 - **Source** `pu` comes from `operating_kv_ln`; zero sequence defaults to 3 x positive; without impedance,
   `short_circuit_mva` of the source item, else the defaults file.
-- **Frequency** is 50 Hz unless the request gives `frequency_hz` (60 for the US CIM feeders); cable charging uses it.
+- **Frequency** is the request's `frequency_hz`, else the network's `source.frequency_hz`, else 50 Hz; cable
+  charging uses it.
+- **Orientation** walks the closed sections first and open ones last, so the open point of a loop never decides
+  which end of a section is upstream.
+- **Stored PV with a time**: `attributes.snapshot_irradiance` (0-1) is the sun at the moment the loads are given for
+  (0 on a feeder that peaks in the evening). A daily run uses the hour's sun, a light-load level (below 0.5) full sun,
+  any other level the stored value. PV without it runs at full sun, as before.
+- **Customers** per load record (`loads[].customers`) are used by the reliability study; a device total
+  (`attributes.customers` or `options.customers`) covers all records of that device and is counted once.
+- **Region** (`defaults/assumptions.yaml#regions`, by the position of the feeder's head): climate preset of the
+  yearly study and prices of the cost / benefit figures. Values in the request win.
+- **Substation tap changer**: `source.tap_changer {range_pct, kva}`, written by the multi-feeder merge
+  ([multi-feeder.md](../multi-feeder.md)); the source voltage follows the load so the bus keeps `operating_kv_ln`.
+- **Fuse links** of a type without a published curve here (for example H) use the EEI-NEMA K curve of the nearest
+  standard rating, and the assumption names the type.
 
 ## Change history
 
@@ -159,4 +173,5 @@ The code (`src/gridwright_study/core/feeder.py`, `export.py`) differs from the p
 |---|---|
 | 2026-12-11 | First version of the mapping |
 | 2026-12-12 | Implemented; differences listed under "As implemented" |
+| 2026-12-25 | Network frequency, orientation past open points, sun at the time of the loads, customers per record, regional defaults, substation tap changer |
 | 2026-12-13 | Stored DER device types `pv`, `bess`, `generator` (PVSystem + InvControl, Storage, Generator), as `add_der` |

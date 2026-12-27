@@ -7,14 +7,18 @@ lock and saved atomically (temp file + rename).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from gridwright.core.errors import NotFoundError
 from gridwright.core.logging import get_logger
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.grid import GridModel, LoadProfile, merge_grids
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb import NahbDocument, NahbKeyring, nahb_bytes, read_nahb
 from gridwright.sld.document import DiagramFile
@@ -23,9 +27,8 @@ from gridwright.store.base import CommandRecord, HierarchyEntity
 log = get_logger(__name__)
 
 _LISTS: dict[type, str] = {
-    Circle: "circles",
-    Division: "divisions",
-    SubDivision: "sub_divisions",
+    Region: "regions",
+    SubRegion: "sub_regions",
     Substation: "substations",
     Feeder: "feeders",
 }
@@ -42,13 +45,16 @@ class MemoryStore:
         self.workspace = workspace
         self.keyring = keyring  # None: the keys in the application settings
         doc = document or NahbDocument()
+        self._revision = uuid.uuid4().hex
         if document is None and workspace is not None and workspace.is_file():
+            self._revision = hashlib.sha256(workspace.read_bytes()).hexdigest()  # the same after a restart
             doc = read_nahb(workspace, keyring=keyring)
             log.info("workspace loaded", path=str(workspace), feeders=len(doc.networks))
         self._hierarchy = doc.hierarchy
         self._networks: dict[str, FeederNetwork] = {n.feeder_code: n for n in doc.networks}
         self._diagrams: dict[str, DiagramFile] = {d.feeder_code: d for d in doc.diagrams}
         self._library = doc.equipment
+        self._grid = doc.grid
         self._history: list[CommandRecord] = [
             CommandRecord.model_validate(r) for r in (doc.provenance or {}).get("history", [])
         ]
@@ -60,6 +66,7 @@ class MemoryStore:
     # ------------------------------------------------------------------ persistence
     async def _save(self) -> None:
         """Mark the workspace dirty; writes are coalesced and happen shortly after the last change."""
+        self._revision = uuid.uuid4().hex
         if self.workspace is None:
             return
         self._dirty = True
@@ -84,6 +91,7 @@ class MemoryStore:
                 networks=list(self._networks.values()),
                 diagrams=list(self._diagrams.values()),
                 equipment=self._library,
+                grid=self._grid,
                 provenance={"history": [r.model_dump(mode="json") for r in self._history[-500:]]},
             )
             data = nahb_bytes(doc, prune_equipment=False, keyring=self.keyring)
@@ -125,6 +133,8 @@ class MemoryStore:
             if kind is Feeder:
                 self._networks.pop(code, None)
                 self._diagrams.pop(code, None)
+                self._grid.lv_segments = [s for s in self._grid.lv_segments if s.feeder_code != code]
+                self._grid.lv_loads = [ld for ld in self._grid.lv_loads if ld.feeder_code != code]
             await self._save()
 
     # ------------------------------------------------------------------ networks
@@ -149,6 +159,9 @@ class MemoryStore:
     async def node_index(self) -> dict[str, set[str]]:
         return {code: {n.id for n in net.nodes} for code, net in self._networks.items()}
 
+    async def revision(self) -> str:
+        return self._revision
+
     async def network_extent(self) -> dict[str, tuple[int, int]]:
         return {
             code: (len(net.nodes), sum(1 for n in net.nodes if n.lonlat is not None))
@@ -167,6 +180,44 @@ class MemoryStore:
                 raise NotFoundError(f"Feeder {diagram.feeder_code!r} does not exist")
             self._diagrams[diagram.feeder_code] = diagram.model_copy(deep=True)
             await self._save()
+
+    # ------------------------------------------------------------------ grid around the feeders
+    async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
+        if feeder is not None:
+            net = self._networks.get(feeder)
+            used = {n.structure_id for n in net.nodes if n.structure_id} if net else set()
+            part = self._grid.for_feeder(feeder, used)
+        elif substation is not None:
+            part = self._grid.for_substation(substation)
+        else:
+            part = self._grid.upper()
+        return part.model_copy(deep=True)
+
+    async def surroundings(self, feeders: Sequence[str]) -> tuple[list[FeederNetwork], GridModel]:
+        if missing := next((code for code in feeders if code not in self._networks), None):
+            raise NotFoundError(f"Feeder {missing!r} does not exist")
+        networks = [self._networks[code] for code in feeders]
+        nodes = {net.feeder_code: [(n.lonlat, n.structure_id) for n in net.nodes] for net in networks}
+        substations = {f.substation_code for f in self._hierarchy.feeders if f.code in nodes}
+        return networks, self._grid.around(nodes, substations)
+
+    async def sharing_poles(self, feeder_code: str) -> list[str]:
+        poles = {code: {n.structure_id for n in net.nodes} for code, net in self._networks.items()}
+        for s in self._grid.lv_segments:
+            poles.setdefault(s.feeder_code, set()).update((s.from_structure, s.to_structure))
+        own = poles.pop(feeder_code, set()) - {None}
+        return sorted(code for code, used in poles.items() if not own.isdisjoint(used))
+
+    async def full_grid(self) -> GridModel:
+        return self._grid.model_copy(deep=True)
+
+    async def save_grid(self, grid: GridModel) -> None:
+        async with self._lock:
+            self._grid = merge_grids([self._grid, grid])
+            await self._save()
+
+    async def load_profiles(self, feeders: list[str]) -> list[LoadProfile]:
+        return [p for p in self._grid.load_profiles if p.owner_kind == "consumer_class" or p.owner in feeders]
 
     # ------------------------------------------------------------------ equipment
     async def library(self) -> EquipmentLibrary:

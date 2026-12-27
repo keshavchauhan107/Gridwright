@@ -118,7 +118,7 @@ def test_catalogue_actions_are_known_ui_actions() -> None:
     agents = (*AGENT_UI_ACTION_TYPES, *DRAW_UI_ACTION_TYPES)
     assert set(agents) & catalogue.action_types() == {"zoom_to_element"}
     total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(agents)
-    assert len(UI_ACTION_TYPES) == total == 20
+    assert len(UI_ACTION_TYPES) == total == 21
 
 
 def test_ui_action_types_match_the_frontend() -> None:

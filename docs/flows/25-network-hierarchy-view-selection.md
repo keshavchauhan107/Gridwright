@@ -10,7 +10,7 @@ what is drawn. It lists every feeder twice-grouped:
 
 1. **By where it can be drawn** — *Map + SLD* (georeferenced networks), *Map only* (feeders with no network yet,
    started on the map) and *SLD only* (no map coordinates: hand-drawn imports, CIM imports). Empty groups are hidden.
-2. **By the hierarchy** inside each group — circle > division > sub-division > substation > feeder.
+2. **By the hierarchy** inside each group — region > sub-region > substation > feeder.
 
 The map and the SLD view each keep their **own selection**. "Show on Map | SLD" at the top of the panel says which
 view is being configured (and switches the main view). Ticking a level ticks every feeder under it that the view can
@@ -39,11 +39,11 @@ no way to open an SLD-only network on the map (2026-10-29).
 | Trigger | Code | Calls |
 |---|---|---|
 | Hierarchy button in the map's tool column | [map-view.component.ts](../../frontend/src/app/features/map/map-view.component.ts) `togglePanel('layers')` | renders `LayersPanelComponent` |
-| Tick / untick a feeder or a level | [layers-panel.component.ts:226](../../frontend/src/app/features/map/layers-panel.component.ts#L226) `tick()` | `store.setSelected(view, codes, on)`, `store.fitFeeders()` |
+| Tick / untick a feeder or a level | [layers-panel.component.ts:225](../../frontend/src/app/features/map/layers-panel.component.ts#L225) `tick()` | `store.setSelected(view, codes, on)`, `store.fitFeeders()` |
 | Click a feeder name | layers panel `.open` button | `store.focusFeeder(code)` (picks the view that can draw it) |
 | "Show on Map / SLD" switch, or the Map/Schematic toggle | `store.setView(view)` | keeps or drops the active feeder |
 | Agent `focus_feeder` action | [workspace.store.ts](../../frontend/src/app/core/workspace.store.ts) `applyActions()` | `focusFeeder(feeder, view)` (view enforced) |
-| Hierarchy tree with flags | `GET /api/v1/hierarchy/tree` → [hierarchy_service.py:168](../../backend/src/gridwright/services/hierarchy_service.py#L168) `tree()` | `store.network_extent()`, `feeder_views()` |
+| Hierarchy tree with flags | `GET /api/v1/hierarchy/tree` → [hierarchy_service.py:179](../../backend/src/gridwright/services/hierarchy_service.py#L179) `tree()` | `store.network_extent()`, `feeder_views()` |
 | Chat collapse / expand | thread header button, `.chat-tab` in [app.ts](../../frontend/src/app/app.ts) | `store.toggleChat()` |
 
 ## 3. Flow at a glance
@@ -81,18 +81,18 @@ sequenceDiagram
 
 ### 4.1 Backend: where can a feeder be drawn
 
-1. [`Store.network_extent()`](../../backend/src/gridwright/store/base.py#L48) returns `{feeder code: (nodes, nodes with
+1. [`Store.network_extent()`](../../backend/src/gridwright/store/base.py#L49) returns `{feeder code: (nodes, nodes with
    coordinates)}` for feeders that have nodes. PostgreSQL does it in **one grouped statement**
-   ([postgres.py:92](../../backend/src/gridwright/store/postgres.py#L92): `count(*)`, `count(lon)` grouped by
+   ([postgres.py:91](../../backend/src/gridwright/store/postgres.py#L91): `count(*)`, `count(lon)` grouped by
    `feeder_code`) because per-feeder round trips are slow on a remote server; the workspace store counts in memory
-   ([memory.py:145](../../backend/src/gridwright/store/memory.py#L145)).
-2. [`feeder_views(feeder, nodes, located)`](../../backend/src/gridwright/services/hierarchy_service.py#L192) applies
+   ([memory.py:149](../../backend/src/gridwright/store/memory.py#L149)).
+2. [`feeder_views(feeder, nodes, located)`](../../backend/src/gridwright/services/hierarchy_service.py#L203) applies
    the rule:
    - `has_map = mode != schematic and (located > 0 or nodes == 0)` — the overview layer skips schematic-mode
      feeders, and an empty geo-mode feeder is started on the map.
    - `has_sld = mode == schematic or nodes > 0` — any network can be drawn as an SLD (a stored diagram, else the
      automatic layout, [24](24-sld-diagram.md)).
-3. [`tree()`](../../backend/src/gridwright/services/hierarchy_service.py#L168) adds `has_map` and `has_sld` to each
+3. [`tree()`](../../backend/src/gridwright/services/hierarchy_service.py#L187) adds `has_map` and `has_sld` to each
    feeder node next to `mode` and `status`.
 
 ### 4.2 Store: two selections
@@ -103,19 +103,19 @@ All in [workspace.store.ts](../../frontend/src/app/core/workspace.store.ts):
 2. `refreshTree()` → `restoreSelection()` (line 248) reads `localStorage['gridplan.selection.v1']`
    (`{map: [...], sld: [...]}`), dropping codes that no longer exist or that the view cannot draw. On a first visit
    the map gets every feeder it can draw (the previous behaviour) and the SLD selection is empty.
-3. [`canShow(code, view)`](../../frontend/src/app/core/workspace.store.ts#L150) reads `has_map` / `has_sld` (falling
+3. [`canShow(code, view)`](../../frontend/src/app/core/workspace.store.ts#L260) reads `has_map` / `has_sld` (falling
    back to `mode` for servers without the flags; unknown codes — a feeder just created — are allowed).
-4. [`setSelected(view, codes, on)`](../../frontend/src/app/core/workspace.store.ts#L157) ticks/unticks only the codes
+4. [`setSelected(view, codes, on)`](../../frontend/src/app/core/workspace.store.ts#L267) ticks/unticks only the codes
    the view can draw, saves, clears the active feeder if it was unticked in the current view, and for the map calls
    `syncMapDetails()`. It returns the codes it changed (the panel zooms the map to newly ticked ones with
    `fitFeeders()`, line 179, from the overview lines).
-5. [`focusFeeder(code, view?)`](../../frontend/src/app/core/workspace.store.ts#L100) first resolves the view with
+5. [`focusFeeder(code, view?)`](../../frontend/src/app/core/workspace.store.ts#L210) first resolves the view with
    `viewFor()` (line 202): the wanted view if it can draw the feeder, else the other one with a toast ("… has no map
    coordinates; showing its SLD"). It then adds the code to that view's selection (`addToSelection`). In the SLD view
    it sets the active feeder and, when fitting, emits `sldFocus` so the canvas zooms to that frame.
-6. [`setView(view)`](../../frontend/src/app/core/workspace.store.ts#L138) drops the active feeder when the new view
+6. [`setView(view)`](../../frontend/src/app/core/workspace.store.ts#L248) drops the active feeder when the new view
    cannot draw it (`clearActive()`); otherwise the active feeder is focused in the new view.
-7. [`syncMapDetails()`](../../frontend/src/app/core/workspace.store.ts#L220) loads `GET /feeders/{code}/geojson` for
+7. [`syncMapDetails()`](../../frontend/src/app/core/workspace.store.ts#L330) loads `GET /feeders/{code}/geojson` for
    every ticked map feeder except the active one when there are at most `MAP_DETAIL_LIMIT` (20, line 396), through
    the same LRU cache as `focusFeeder` (size limit + 8), tags each feature with `feeder` and sets `mapDetails`. A
    request counter drops stale results.
@@ -125,8 +125,8 @@ All in [workspace.store.ts](../../frontend/src/app/core/workspace.store.ts):
 [`LayersPanelComponent`](../../frontend/src/app/features/map/layers-panel.component.ts#L168):
 
 1. `groups` (line 184) builds one pruned copy of the tree per availability with
-   [`prune()`](../../frontend/src/app/features/map/layers-panel.component.ts#L259) and
-   [`availability()`](../../frontend/src/app/features/map/layers-panel.component.ts#L252); empty groups are dropped.
+   [`prune()`](../../frontend/src/app/features/map/layers-panel.component.ts#L295) and
+   [`availability()`](../../frontend/src/app/features/map/layers-panel.component.ts#L288); empty groups are dropped.
 2. `codesOf(node)` collects the feeder codes under a node that pass the filter (memoised per filter value in a
    `WeakMap`). `checkOf(codes)` (line 213) gives `none | some | all` against `store.selection()`; the checkbox is a
    `button role=checkbox` with `aria-checked` `false | mixed | true` (blue tick / blue dash).
@@ -235,3 +235,4 @@ Run: `pytest tests/unit/test_services.py -k "tree or feeder_views"`, `npx ng tes
 | 2026-11-13 | Hierarchy docked as a collapsible left panel (`App` grid column, left edge tab) instead of a tool-column popover; edge tabs centred | `app.ts`, `core/workspace.store.ts`, `features/map/map-view.component.ts`, `layers-panel.component.ts` |
 | 2026-11-13 | Hierarchy is a tab of the resizable left drawer (with Properties); SVG disclosure chevrons | `features/shell/side-drawer.component.ts`, `layers-panel.component.ts` |
 | 2026-11-13 | Rename a feeder in place (pencil on hover, Enter saves, Esc cancels) via `PATCH /feeders/{code}` `{name}` (`NetworkService.rename`); SLD viewer panes without Fit / Edit buttons (click a pane to edit it) | `layers-panel.component.ts`, `core/api.service.ts`, `core/workspace.store.ts`, `api/v1/feeders.py`, `services/network_service.py`, `features/sld/sld-view.component.ts` |
+| 2026-12-26 | Tree levels are region, sub-region, substation, feeder | `features/map/layers-panel.component.ts` |

@@ -8,6 +8,8 @@ export interface MapSettings {
   labels: boolean;
   nodes: boolean;
   overview: boolean;
+  /** High-voltage lines of the grid that feeds the substations. */
+  hvLines: boolean;
   scaleBar: boolean;
   rotate: boolean;
 }
@@ -19,6 +21,7 @@ export const DEFAULT_MAP_SETTINGS: MapSettings = {
   labels: true,
   nodes: true,
   overview: true,
+  hvLines: true,
   scaleBar: true,
   rotate: true,
 };

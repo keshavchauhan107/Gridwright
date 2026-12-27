@@ -84,6 +84,42 @@ async def test_what_if_locates_the_place_and_shows_the_overlay(ctx: ToolContext,
     assert "What-if" in program and "Meadow View" in program and "Reverse power flow" in program
 
 
+async def test_a_study_and_a_feeder_can_be_shown_in_3d(ctx: ToolContext, monkeypatch) -> None:
+    from gridwright.agents.rules_planner import RulePlanner
+
+    feeder = (await ctx.services.hierarchy.get()).feeders[0].code
+    sid = canned(feeder)["study_id"]
+
+    async def get(self: GridStudyClient, study_id: str) -> dict[str, Any]:
+        return canned(feeder, study_id)
+
+    monkeypatch.setattr(GridStudyClient, "get", get)
+    question = f"Show the delta_voltage overlay of study {sid} in 3D"  # the card's button
+    ctx.services.settings.scene_url = None
+    await execute(ctx, "study_status", {"study_id": sid})
+    assert "See in 3D" not in (ctx.ui.program() or "")
+    assert "Gridwright 3D is not connected" in (await RulePlanner().reply(ctx, question)).text
+    r = await execute(ctx, "change_view", {"feeder": feeder, "view": "3d"})
+    assert "Gridwright 3D is not connected" in r["error"]
+
+    ctx.services.settings.scene_url = "http://scene.test"
+    await execute(ctx, "study_status", {"study_id": sid})
+    assert question in (ctx.ui.program() or "")
+    for text, view in (
+        (question, "3d"),
+        (question.removesuffix(" in 3D"), None),
+        (f"/overlay {sid} delta_voltage 3d", "3d"),
+        (f"/overlay {sid} 3d", "3d"),
+        (f"/overlay {sid} voltage", None),
+    ):
+        reply = await RulePlanner().reply(ctx, text)
+        assert ctx.actions[-1]["type"] == "show_overlay" and ctx.actions[-1].get("view") == view, text
+        assert reply.text.endswith("in 3D." if view else "on the map."), reply.text
+    reply = await RulePlanner().reply(ctx, f"Show {feeder} in 3D")
+    assert ctx.actions[-1] == {"type": "focus_feeder", "feeder": feeder, "view": "3d"}
+    assert reply.text == f"Showing **{feeder}** in 3D."
+
+
 async def test_tools_explain_a_missing_service(ctx: ToolContext) -> None:
     ctx.services.settings.study_url = None
     r = await execute(ctx, "run_study", {"feeder": (await ctx.services.hierarchy.get()).feeders[0].code,
@@ -139,6 +175,10 @@ async def test_phase2_intents_and_protection_card(ctx: ToolContext, monkeypatch)
     assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "capacitor_placement"})
     q = "How much solar can this feeder take?"
     assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "hosting_capacity"})
+    q = "Run a power flow on FDR-11KV-000001"
+    assert _study_intent(q, q.lower()) == ("run_study", {"study_type": "powerflow"})
+    q = "What is a power flow?"
+    assert _study_intent(q, q.lower()) is None
 
     async def submit(self: GridStudyClient, body: dict[str, Any], what_if: bool) -> dict[str, Any]:
         assert body["study_type"] == "protection_adequacy" and not what_if

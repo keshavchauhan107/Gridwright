@@ -40,6 +40,13 @@ def params_from_profile(profile: dict[str, Any]) -> RuleParams:
         overrides["max_installed_kva"] = float(env["installed_kva"]["max"])
     if env.get("length_3p_m", {}).get("max"):
         overrides["max_conductor_length_3p_m"] = float(env["length_3p_m"]["max"])
+    practice = profile.get("practice", {})
+    if practice.get("voltage_kv"):
+        overrides["nominal_kv"] = float(practice["voltage_kv"])
+    if ratio := practice.get("fuse_ratio"):
+        # Practice widens the usual window upwards; a link below full-load current is a defect, not a practice.
+        overrides["fuse_ratio_min"] = min(1.5, max(1.0, float(ratio["p10"])))
+        overrides["fuse_ratio_max"] = max(3.0, float(ratio["p90"]))
     return RuleParams(**overrides)
 
 
@@ -63,10 +70,17 @@ class Services:
         """Use a design profile (rule limits, typical equipment), e.g. the one stored in the database."""
         typical = {k: v for k, v in profile.get("typical", {}).items() if v}
         self.profile = profile
+        params = params_from_profile(profile)
+        self.hierarchy.nominal_kv = params.nominal_kv
         self.networks = NetworkService(
-            self.store, self.hierarchy, params_from_profile(profile), typical, self.rulebook
+            self.store,
+            self.hierarchy,
+            params,
+            typical,
+            self.rulebook,
+            practice=profile.get("practice", {}),
         )
-        self.equipment = EquipmentService(self.store, typical)
+        self.equipment = EquipmentService(self.store, typical, self.networks.params.nominal_kv)
 
     async def close(self) -> None:
         await self.store.close()
@@ -88,14 +102,17 @@ def build_services(settings: Settings, store: Store | None = None) -> Services:
             store = MemoryStore(settings.workspace_file, keyring=NahbKeyring.from_settings(settings))
     rulebook = _rulebook_service(store)
     typical = {k: v for k, v in profile.get("typical", {}).items() if v}
-    hierarchy = HierarchyService(store)
+    params = params_from_profile(profile)
+    hierarchy = HierarchyService(store, params.nominal_kv)
     return Services(
         settings=settings,
         store=store,
         profile=profile,
         hierarchy=hierarchy,
-        networks=NetworkService(store, hierarchy, params_from_profile(profile), typical, rulebook),
-        equipment=EquipmentService(store, typical),
+        networks=NetworkService(
+            store, hierarchy, params, typical, rulebook, practice=profile.get("practice", {})
+        ),
+        equipment=EquipmentService(store, typical, params.nominal_kv),
         rulebook=rulebook,
     )
 

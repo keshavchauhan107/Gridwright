@@ -1,9 +1,9 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject, of } from 'rxjs';
+import { Observable, Subject, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from './api.service';
-import type { FeatureCollection, UiAction } from './models';
+import type { FeatureCollection, Meta, StudyOverlay, UiAction } from './models';
 import { MapCommand, WorkspaceStore } from './workspace.store';
 
 function setup(api: unknown = {}): { store: WorkspaceStore; commands: MapCommand[]; focus: string[] } {
@@ -34,6 +34,55 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
     await store.applyActions([{ type: 'set_view', view: 'geo' }]);
     expect(store.view()).toBe('geo');
     expect(store.sldVersion()).toBe(version); // view-only actions do not redraw the diagram
+  });
+
+  it('set_view opens the 3D view where there is one', async () => {
+    await store.applyActions([{ type: 'set_view', view: '3d' }]);
+    expect(store.threeD()).toBe(false);
+    expect(store.toast()?.text).toContain('not available');
+    store.meta.set({ scenes: true } as Meta);
+    await store.applyActions([{ type: 'set_view', view: '3d' }]);
+    expect([store.view(), store.threeD()]).toEqual(['geo', true]);
+  });
+
+  it('focus_feeder opens a feeder in 3D or, asked for the map by name, back on the map', async () => {
+    ({ store, commands } = setup({ geojson: () => of(geojson([0, 0, 1, 1])) }));
+    store.meta.set({ scenes: true } as Meta);
+    await store.applyActions([{ type: 'focus_feeder', feeder: 'F1', view: '3d' }]);
+    expect([store.activeFeeder(), store.view(), store.threeD()]).toEqual(['F1', 'geo', true]);
+    expect(commands).toEqual([]); // the 3D view opens in the feeder's street
+    await store.applyActions([{ type: 'focus_feeder', feeder: 'F2', view: '3d' }]);
+    expect(commands.map((c) => c.kind)).toEqual(['fit']); // it is there already: go to the other feeder
+    await store.applyActions([{ type: 'focus_feeder', feeder: 'F1' }]);
+    expect(store.threeD()).toBe(true);
+    await store.applyActions([{ type: 'focus_feeder', feeder: 'F1', view: 'geo' }]);
+    expect(store.threeD()).toBe(false);
+  });
+
+  it('show_overlay shows a study in 3D when it is asked to, and stays there for the next one', async () => {
+    const overlay = { study_id: 'st_1', name: 'voltage', feeder: 'F1' } as StudyOverlay;
+    ({ store, commands } = setup({
+      study: () => of({ feeder: 'F1', overlays: { voltage: '/v' }, violations: [] }),
+      studyOverlay: (_: string, name: string) => of({ ...overlay, name }),
+      geojson: () => of(geojson([0, 0, 1, 1])),
+    }));
+    store.meta.set({ scenes: true } as Meta);
+    await store.applyActions([{ type: 'show_overlay', study_id: 'st_1', feeder: 'F1', view: '3d', lonlat: [1, 2] }]);
+    expect(store.threeD()).toBe(true);
+    expect(store.studyOverlay()?.name).toBe('voltage');
+    expect(commands).toEqual([{ kind: 'fly', lonlat: [1, 2], zoom: 16 }]);
+    await store.applyActions([{ type: 'show_overlay', study_id: 'st_1', feeder: 'F1', overlay: 'loading' }]);
+    expect([store.threeD(), store.studyOverlay()?.name]).toEqual([true, 'loading']);
+  });
+
+  it('show_clearances opens the check in the 3D view, if there is one', async () => {
+    ({ store, commands } = setup({ geojson: () => of(geojson([0, 0, 1, 1])) }));
+    await store.applyActions([{ type: 'show_clearances', feeder: 'F1' }]);
+    expect(commands).toEqual([]);
+    store.meta.set({ scenes: true } as Meta);
+    await store.applyActions([{ type: 'show_clearances', feeder: 'F1' }]);
+    expect(store.threeD()).toBe(true);
+    expect(commands).toEqual([{ kind: 'clearances' }]);
   });
 
   it('an agent action still refreshes the data', async () => {
@@ -281,5 +330,97 @@ describe('WorkspaceStore.applyActions: an edit made by voice (network_changed, d
     await Promise.all([first, second]);
     expect(store.selected()).toEqual({ type: 'fuse', id: 'B' });
     expect(api.geojson).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('WorkspaceStore: the data of the map', () => {
+  let asked: { code: string; answer: Subject<FeatureCollection> }[];
+  let store: WorkspaceStore;
+  let commands: MapCommand[];
+  const settle = () => new Promise((done) => setTimeout(done));
+  const answer = async (code: string, fc: FeatureCollection | null = geojson([1, 2, 3, 4])) => {
+    const open = asked.find((a) => a.code === code && !a.answer.closed)!.answer;
+    if (fc) {
+      open.next(fc);
+      open.complete();
+    } else open.error(new Error('503'));
+    open.unsubscribe();
+    await settle();
+  };
+  const codes = () => asked.map((a) => a.code);
+
+  beforeEach(() => {
+    asked = [];
+    const api = {
+      geojson: (code: string): Observable<FeatureCollection> => {
+        const answer = new Subject<FeatureCollection>();
+        asked.push({ code, answer });
+        return answer.asObservable();
+      },
+    };
+    globalThis.localStorage?.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }] });
+    store = TestBed.inject(WorkspaceStore);
+    commands = [];
+    store.mapCommands.subscribe((c) => commands.push(c));
+  });
+
+  it('asks for a feeder once, also when it is needed again before the answer has come', async () => {
+    store.mapSelection.set(new Set(['F1', 'F2']));
+    void store.syncMapDetails();
+    void store.focusFeeder('F1', 'geo');
+    void store.setView('geo');
+    expect(codes().sort()).toEqual(['F1', 'F2']);
+    await answer('F1');
+    await answer('F2');
+    expect(store.activeGeojson()).not.toBeNull();
+    expect(store.mapDetails()).not.toBeNull();
+    await store.focusFeeder('F2', 'geo');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('asks again after a failure', async () => {
+    void store.focusFeeder('F1', 'geo');
+    await answer('F1', null);
+    expect(store.toast()?.tone).toBe('error');
+    void store.focusFeeder('F1', 'geo');
+    expect(codes()).toEqual(['F1', 'F1']);
+  });
+
+  it('loads many feeders a few at a time, and stops when others are ticked', async () => {
+    store.mapSelection.set(new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'F6']));
+    void store.syncMapDetails();
+    expect(codes()).toEqual(['F1', 'F2', 'F3', 'F4']);
+    await answer('F2');
+    expect(codes()).toEqual(['F1', 'F2', 'F3', 'F4', 'F5']);
+    store.setSelected('geo', ['F1', 'F3', 'F4', 'F5', 'F6'], false);
+    await settle();
+    expect(store.mapDetails()?.features).toEqual([]); // F2, which is there already
+    for (const code of ['F1', 'F3', 'F4', 'F5']) await answer(code);
+    expect(codes()).not.toContain('F6');
+  });
+
+  it('turns the map to 3D and back without loading or moving anything', async () => {
+    void store.focusFeeder('F1', 'geo');
+    await answer('F1');
+    commands.length = 0;
+    await store.setView('geo', null, true);
+    expect([store.view(), store.threeD()]).toEqual(['geo', true]);
+    await store.setView('geo');
+    expect([store.view(), store.threeD()]).toEqual(['geo', false]);
+    expect(asked).toHaveLength(1);
+    expect(commands).toEqual([]);
+  });
+
+  it('opens 3D from the diagram in the street instead of framing the feeder', async () => {
+    void store.focusFeeder('F1', 'schematic');
+    void store.setView('geo', null, true);
+    await answer('F1');
+    expect(store.threeD()).toBe(true);
+    expect(store.activeGeojson()).not.toBeNull();
+    expect(commands).toEqual([]);
+    await store.setView('schematic');
+    expect(store.threeD()).toBe(false);
   });
 });

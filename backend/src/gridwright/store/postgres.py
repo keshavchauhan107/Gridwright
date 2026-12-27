@@ -3,40 +3,40 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from gridwright.core.errors import NotFoundError
+from gridwright.db import grid_repository
 from gridwright.db import repository as repo
 from gridwright.db.models import (
-    CircleRow,
-    DivisionRow,
     EditCommandRow,
     FeederRow,
     NodeRow,
-    SubDivisionRow,
+    RegionRow,
+    SubRegionRow,
     SubstationRow,
 )
 from gridwright.db.session import transaction
 from gridwright.domain.equipment import EquipmentLibrary
-from gridwright.domain.hierarchy import Circle, Division, Feeder, Hierarchy, SubDivision, Substation
+from gridwright.domain.grid import GridModel, LoadProfile
+from gridwright.domain.hierarchy import Feeder, Hierarchy, Region, SubRegion, Substation
 from gridwright.domain.network import FeederNetwork
 from gridwright.sld.document import DiagramFile
 from gridwright.store.base import CommandRecord, HierarchyEntity
 
 _ROWS: dict[type, Any] = {
-    Circle: CircleRow,
-    Division: DivisionRow,
-    SubDivision: SubDivisionRow,
+    Region: RegionRow,
+    SubRegion: SubRegionRow,
     Substation: SubstationRow,
     Feeder: FeederRow,
 }
 _ATTR: dict[type, str] = {
-    Circle: "circles",
-    Division: "divisions",
-    SubDivision: "sub_divisions",
+    Region: "regions",
+    SubRegion: "sub_regions",
     Substation: "substations",
     Feeder: "feeders",
 }
@@ -89,6 +89,10 @@ class PostgresStore:
             index.setdefault(feeder_code, set()).add(node_id)
         return index
 
+    async def revision(self) -> str:
+        async with self.sessions() as session:
+            return await repo.network_fingerprint(session)
+
     async def network_extent(self) -> dict[str, tuple[int, int]]:
         """One grouped statement for every feeder (per-feeder round trips are too slow on a remote server)."""
         async with self.sessions() as session:
@@ -108,6 +112,31 @@ class PostgresStore:
             if self._overview is None or self._overview[0] != fingerprint:
                 self._overview = (fingerprint, await repo.load_overview(session))
             return self._overview
+
+    async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
+        async with self.sessions() as session:
+            return await grid_repository.load_grid(session, substation, feeder)
+
+    async def surroundings(self, feeders: Sequence[str]) -> tuple[list[FeederNetwork], GridModel]:
+        async with self.sessions() as session:
+            networks = [await repo.load_network(session, code) for code in feeders]
+            return networks, await grid_repository.load_surroundings(session, feeders)
+
+    async def sharing_poles(self, feeder_code: str) -> list[str]:
+        async with self.sessions() as session:
+            return await grid_repository.sharing_poles(session, feeder_code)
+
+    async def full_grid(self) -> GridModel:
+        async with self.sessions() as session:
+            return await grid_repository.load_all(session)
+
+    async def save_grid(self, grid: GridModel) -> None:
+        async with transaction(self.sessions) as session:
+            await grid_repository.save_grid(session, grid)
+
+    async def load_profiles(self, feeders: list[str]) -> list[LoadProfile]:
+        async with self.sessions() as session:
+            return await grid_repository.load_profiles(session, feeders)
 
     async def library(self) -> EquipmentLibrary:
         if self._library is None:

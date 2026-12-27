@@ -164,9 +164,10 @@ def _user(value: Value, key: str) -> Attribute:
 
 
 class _Applier:
-    def __init__(self, ir: SketchIR, catalogue: Catalogue) -> None:
+    def __init__(self, ir: SketchIR, catalogue: Catalogue, nominal_kv: float = 11.0) -> None:
         self.ir = ir
         self.catalogue = catalogue
+        self.nominal_kv = nominal_kv
         self.changed: set[str] = set()  # equipment whose derived attributes must be recomputed
 
     def equipment(self, equipment_id: str) -> IrEquipment:
@@ -366,10 +367,11 @@ class _Applier:
                 c.status = ConnStatus.REJECTED
         for issue in ir.open_issues():
             issue.resolved, issue.resolution = True, "accepted as read (auto-complete)"
+        kv = ir.meta.voltage_kv or self.nominal_kv
         assumed = {
             "length_m": (length_m, f"assumed {length_m:g} m (auto-complete)"),
             "kva": (load_kva, f"assumed {load_kva:g} kVA (auto-complete)"),
-            "kv": (ir.meta.voltage_kv or 11.0, f"assumed {ir.meta.voltage_kv or 11.0:g} kV (auto-complete)"),
+            "kv": (kv, f"assumed {kv:g} kV (auto-complete)"),
         }
         for eq in ir.equipment:
             sym = self.catalogue.get(eq.symbol)
@@ -434,7 +436,7 @@ class _Applier:
         if bus_kv and (feeder_kv is None or all(abs(kv - feeder_kv) > 0.01 for kv in bus_kv)):
             self._note(f"feeder voltage set to {bus_kv[0]:g} kV, the lowest busbar voltage on the drawing")
             ir.meta.voltage_kv = feeder_kv = bus_kv[0]
-        feeder_kv = feeder_kv or 11.0
+        feeder_kv = feeder_kv or self.nominal_kv
 
         def off(eq: IrEquipment) -> float:
             kv = eq.attr("kv_secondary") or eq.attr("kv")
@@ -800,10 +802,13 @@ def accept_suggestions(ir: SketchIR, equipment_ids: set[str] | None) -> None:
 
 
 def apply_corrections(
-    ir: SketchIR, corrections: list[_Op], catalogue: Catalogue
+    ir: SketchIR, corrections: list[_Op], catalogue: Catalogue, nominal_kv: float = 11.0
 ) -> tuple[SketchIR, set[str]]:
-    """Apply a batch to a copy of ``ir``. Returns the new IR and the equipment whose ratings changed."""
-    applier = _Applier(ir.model_copy(deep=True), catalogue)
+    """Apply a batch to a copy of ``ir``. Returns the new IR and the equipment whose ratings changed.
+
+    ``nominal_kv``: the utility's feeder voltage, assumed where the sheet gives none.
+    """
+    applier = _Applier(ir.model_copy(deep=True), catalogue, nominal_kv)
     for index, op in enumerate(corrections):
         try:
             applier.apply(op)

@@ -9,7 +9,7 @@ Example prompts: "Run an N-1 contingency study", "What happens if section S4 tri
   as one outage (`same_effect_outages`). At most `max_contingencies` (40).
 - For each outage, the section's elements are opened and the feeder is solved at `load_level` (1.0). Lost load =
   load on nodes that should be energised but have no voltage.
-- Each normally-open switch of the feeder is closed in turn; the tie that restores the most load wins (fewer new
+- Each normally-open switch between the part without supply and a live part is closed in turn; the tie that restores the most load wins (fewer new
   undervoltage/overload findings break ties). Only ties inside this feeder's data can be tried.
 
 ## Outputs

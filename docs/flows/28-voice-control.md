@@ -488,7 +488,7 @@ partials, sessions, max_sessions, error, auth}` with `auth` = `not_required` | `
 `POST /api/v1/voice/look {look, image, context, thread_id, session_id}` (V4.4) answers with a `VoiceDecision`, the rest of the
 one that asked for the picture ([voice-agent.md §12](../voice-agent.md)).
 
-UI actions a `ui` decision may carry: the ten earlier ones plus `set_view`, `zoom`, `open_panel`, `close_panel`,
+UI actions a `ui` decision may carry: those of the chat agents ([14](14-agent-tools-and-specialists.md) 5.4) plus `set_view`, `zoom`, `open_panel`, `close_panel`,
 `clear_selection`, `clear_route` (`gridwright.voice.actions.UI_ACTION_TYPES`, checked against
 `frontend/src/app/core/models.ts` by a test). The catalogue's action values are validated per action when it loads
 (F8, `ACTION_VALUES` in `catalogue.py`): `view` in the known views (`set_view`, `focus_feeder`), `zoom` a known step

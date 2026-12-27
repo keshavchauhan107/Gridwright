@@ -205,18 +205,21 @@ def device_curve(
             rated = float(load_defaults()["protection"].get("fuse_rated_a", 100))
             feeder.assume(uid, "rated_current_a", rated, "protection.fuse_rated_a", "fuse without a rating")
         kind_given = str(given.get("link") or given.get("fuse_type") or given.get("curve") or "").strip().upper()
-        kind_given = kind_given[-1:] if kind_given[-1:] in FUSE_TABLES else ""
+        letter = kind_given[-1:]
+        kind_given = letter if letter in FUSE_TABLES else ""
         kind = kind_given or str(cfg.get("fuse_curve") or load_defaults()["protection"].get("fuse_curve", "K"))
         link, note = fuse_link(rated, kind)
         link.arcing_s = float(cfg["fuse_arcing_s"])
         if not kind_given:
+            why = f"no time-current curve in the data ({tcc_note})"
+            if letter:
+                why = f"no published table for type {letter} links"
             feeder.assume(
                 uid,
                 "tcc_curve",
                 link.label,
                 "protection.fuse_curve",
-                f"no time-current curve in the data ({tcc_note}): EEI-NEMA {link.kind} link by its "
-                f"rating {rated:g} A" + (f"; {note}" if note else ""),
+                f"{why}: EEI-NEMA {link.kind} link by its rating {rated:g} A" + (f"; {note}" if note else ""),
             )
         return link, None, not kind_given
     pickup = _pickup(feeder, uid, given, load_a)

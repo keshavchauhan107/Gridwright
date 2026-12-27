@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, inject, linkedSignal, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { ApiService } from '../../core/api.service';
@@ -93,7 +93,7 @@ export class SketchUploadComponent implements OnDestroy {
   protected readonly file = signal<File | null>(null);
   protected readonly preview = signal<string | null>(null);
   protected readonly name = signal('');
-  protected readonly kv = signal(11);
+  protected readonly kv = linkedSignal(() => this.store.meta()?.nominal_kv ?? 11);
   protected readonly substation = signal('');
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);

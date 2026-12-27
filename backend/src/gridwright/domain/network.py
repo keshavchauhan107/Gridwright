@@ -31,6 +31,10 @@ class Node(BaseModel):
     id: str = Field(min_length=1)
     lonlat: LonLat | None = Field(default=None, description="Map position, WGS84 [lon, lat] (EPSG:4326)")
     label: str | None = None
+    structure_id: str | None = Field(
+        default=None,
+        description="Pole, tower or other support at the node (gridwright.domain.grid.Structure)",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -87,6 +91,10 @@ class CustomerLoad(BaseModel):
     power_factor_pct: float = Field(default=90.0, ge=0, le=100)
     phase: Phase = Phase.ABC
     load_year: int | None = None
+    customers: int | None = Field(
+        default=None, ge=0, description="Number of customers when the record is a total"
+    )
+    energy_kwh_year: float | None = Field(default=None, ge=0, description="Metered energy in load_year")
 
 
 class SourceImpedance(BaseModel):
@@ -105,6 +113,7 @@ class Source(BaseModel):
     node_id: str
     equipment_id: str | None = None
     kvll: float = 11.0
+    frequency_hz: float = Field(default=50.0, gt=0, description="Nominal system frequency")
     operating_kv_ln: tuple[float, float, float] | None = None
     impedance: SourceImpedance | None = None
 

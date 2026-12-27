@@ -1,4 +1,4 @@
-# The `.nahb` file format (version 1.2.0)
+# The `.nahb` file format (version 1.3.0)
 
 A `.nahb` file stores one or more distribution networks together with their hierarchy and the
 equipment they use. It is a ZIP container of JSON documents, similar in spirit to `.docx`, **sealed** with the
@@ -27,10 +27,11 @@ Everything below describes the decrypted ZIP.
 |---|---|---|---|
 | `mimetype` | yes | The ASCII text `application/vnd.nahb+zip`. First entry, stored without compression. | — |
 | `manifest.json` | yes | Format version, app version, creation time, mode, CRS, feeder index, SHA-256 of every other entry, counts | `nahb-schema/manifest.schema.json` |
-| `hierarchy.json` | yes | Circles, divisions, sub-divisions, substations, feeders | `nahb-schema/hierarchy.schema.json` |
+| `hierarchy.json` | yes | Regions, sub-regions, substations, feeders | `nahb-schema/hierarchy.schema.json` |
 | `networks/<feeder>.json` | one per feeder | Nodes, sections, devices, customer loads, source; map positions in `EPSG:4326` | `nahb-schema/network.schema.json` |
 | `diagrams/<feeder>.sld.json` | no (since 1.1.0) | The feeder's single-line diagram: an SLD document 2.0, i.e. the SLD editor's `DiagramFile` with `ref`s into the network (`docs/sld-document.md`), in `SLD-GRID` | `nahb-schema/sld.schema.json` |
-| `equipment.json` | yes | Every library record referenced by the networks, so the file is self-contained | `nahb-schema/equipment.schema.json` |
+| `equipment.json` | yes | Every library record referenced by the networks and the grid, so the file is self-contained | `nahb-schema/equipment.schema.json` |
+| `grid.json` | no (since 1.3.0) | The grid around the feeders in the file: structures, power transformers, substation equipment, high-voltage lines, low-voltage network, loads per class, load profiles ([data model](data-model.md#the-grid-around-the-feeders)). Left out when there is none | `nahb-schema/grid.schema.json` |
 | `validation.json` | no | Latest validation findings | free-form list |
 | `provenance.json` | no | Where the content came from (CYME import, chat thread, manual edit) | free-form object |
 
@@ -72,8 +73,8 @@ Readers must reject a file when any of these hold:
 
 ```json
 {
-  "format": "gridplan",
-  "format_version": "1.2.0",
+  "format": "nahb",
+  "format_version": "1.3.0",
   "app_version": "0.1.0",
   "created_at": "2026-10-11T08:30:00Z",
   "title": "CYME import NET.mdb",
@@ -100,6 +101,11 @@ The full `NET.mdb` (63 feeders, about 49,000 devices) produces a 2.2 MB file.
 
 ## Version history
 
+- **1.3.0** (2026-12-25): optional `grid.json`; the hierarchy levels follow the IEC CIM (`regions`, `sub_regions`
+  with `region_code`, `substations` with `sub_region_code`). Hierarchies with circles, divisions and sub-divisions
+  (1.0 to 1.2) are converted when read: circle → region, division → sub-region, a sub-division is folded into its
+  division. Programs older than 1.3 cannot read the new hierarchy. Networks gain optional fields: `Node.structure_id`,
+  `Source.frequency_hz` (50 when absent), `CustomerLoad.customers` and `CustomerLoad.energy_kwh_year`.
 - **1.2.0** (2026-11-12): diagram entries are SLD documents 2.0 (the SLD editor's `DiagramFile` with `ref`,
   `equipment` and `meta.gridplan`; grid 10, hotspot placement), `manifest.diagram_format = "gridplan.sld/2"`.
   Readers convert a 1.1 entry (`gridplan.sld` 1.0: `"format": "gridplan.sld"` and `format_version` 1.x at the

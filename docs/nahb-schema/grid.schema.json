@@ -1,0 +1,945 @@
+{
+  "$defs": {
+    "HvLine": {
+      "additionalProperties": false,
+      "description": "A high-voltage circuit between substations (or from the transmission grid).",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nominal_kv": {
+          "title": "Nominal Kv",
+          "type": "number"
+        },
+        "substation_codes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Substation Codes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "nominal_kv"
+      ],
+      "title": "HvLine",
+      "type": "object"
+    },
+    "HvSegment": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "default": "ABC"
+        },
+        "equipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Equipment Id"
+        },
+        "length_m": {
+          "minimum": 0,
+          "title": "Length M",
+          "type": "number"
+        },
+        "path": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 2,
+          "title": "Path",
+          "type": "array"
+        },
+        "underground": {
+          "default": false,
+          "title": "Underground",
+          "type": "boolean"
+        },
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        },
+        "from_structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From Structure"
+        },
+        "to_structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To Structure"
+        },
+        "line_id": {
+          "title": "Line Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "length_m",
+        "path",
+        "from_node",
+        "to_node",
+        "line_id"
+      ],
+      "title": "HvSegment",
+      "type": "object"
+    },
+    "LoadProfile": {
+      "additionalProperties": false,
+      "description": "Load over one day in equal steps, as a fraction of the profile's own daily maximum.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "owner_kind": {
+          "enum": [
+            "consumer_class",
+            "feeder"
+          ],
+          "title": "Owner Kind",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "day_type": {
+          "enum": [
+            "workday",
+            "saturday",
+            "sunday"
+          ],
+          "title": "Day Type",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "number"
+          },
+          "minItems": 24,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "owner_kind",
+        "owner",
+        "day_type",
+        "values"
+      ],
+      "title": "LoadProfile",
+      "type": "object"
+    },
+    "LvLoad": {
+      "additionalProperties": false,
+      "description": "The load of one customer class on one phase set at a low-voltage node.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "feeder_code": {
+          "title": "Feeder Code",
+          "type": "string"
+        },
+        "transformer_id": {
+          "title": "Transformer Id",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "consumer_class": {
+          "title": "Consumer Class",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "default": "ABC"
+        },
+        "customers": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Customers",
+          "type": "integer"
+        },
+        "energy_kwh_year": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Energy Kwh Year",
+          "type": "number"
+        },
+        "kva": {
+          "default": 0.0,
+          "description": "At the feeder's peak",
+          "minimum": 0,
+          "title": "Kva",
+          "type": "number"
+        },
+        "generation_kw": {
+          "default": 0.0,
+          "description": "Installed generation behind the meters",
+          "minimum": 0,
+          "title": "Generation Kw",
+          "type": "number"
+        },
+        "structure_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Structure Id"
+        }
+      },
+      "required": [
+        "feeder_code",
+        "transformer_id",
+        "node",
+        "consumer_class"
+      ],
+      "title": "LvLoad",
+      "type": "object"
+    },
+    "LvSegment": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "default": "ABC"
+        },
+        "equipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Equipment Id"
+        },
+        "length_m": {
+          "minimum": 0,
+          "title": "Length M",
+          "type": "number"
+        },
+        "path": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 2,
+          "title": "Path",
+          "type": "array"
+        },
+        "underground": {
+          "default": false,
+          "title": "Underground",
+          "type": "boolean"
+        },
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        },
+        "from_structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From Structure"
+        },
+        "to_structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To Structure"
+        },
+        "feeder_code": {
+          "title": "Feeder Code",
+          "type": "string"
+        },
+        "transformer_id": {
+          "description": "Distribution transformer (device id) that feeds it",
+          "title": "Transformer Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "length_m",
+        "path",
+        "from_node",
+        "to_node",
+        "feeder_code",
+        "transformer_id"
+      ],
+      "title": "LvSegment",
+      "type": "object"
+    },
+    "Phase": {
+      "description": "Phase set of a section or device (CYME codes 0..7).",
+      "enum": [
+        "NONE",
+        "A",
+        "B",
+        "C",
+        "AB",
+        "AC",
+        "BC",
+        "ABC"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "PowerTransformer": {
+      "additionalProperties": false,
+      "description": "A substation transformer. Percent values are on ``rated_mva``.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "substation_code": {
+          "title": "Substation Code",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "equipment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Datasheet in the equipment library",
+          "title": "Equipment Id"
+        },
+        "lonlat": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lonlat"
+        },
+        "primary_kv": {
+          "exclusiveMinimum": 0,
+          "title": "Primary Kv",
+          "type": "number"
+        },
+        "secondary_kv": {
+          "exclusiveMinimum": 0,
+          "title": "Secondary Kv",
+          "type": "number"
+        },
+        "tertiary_kv": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tertiary Kv"
+        },
+        "rated_mva": {
+          "description": "Natural cooling rating",
+          "exclusiveMinimum": 0,
+          "title": "Rated Mva",
+          "type": "number"
+        },
+        "forced_mva": {
+          "default": [],
+          "description": "Ratings with forced cooling stages",
+          "items": {
+            "type": "number"
+          },
+          "title": "Forced Mva",
+          "type": "array"
+        },
+        "vector_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vector Group"
+        },
+        "r_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "R Pct"
+        },
+        "x_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "X Pct"
+        },
+        "no_load_loss_kw": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "No Load Loss Kw"
+        },
+        "primary_bus": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Bus"
+        },
+        "secondary_bus": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Bus"
+        },
+        "primary_node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Node"
+        },
+        "secondary_node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Node"
+        },
+        "in_service": {
+          "default": true,
+          "title": "In Service",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "substation_code",
+        "primary_kv",
+        "secondary_kv",
+        "rated_mva"
+      ],
+      "title": "PowerTransformer",
+      "type": "object"
+    },
+    "Structure": {
+      "additionalProperties": false,
+      "description": "A pole, tower or other support. Shared by every circuit it carries.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "default": "pole",
+          "enum": [
+            "pole",
+            "tower",
+            "underground",
+            "platform",
+            "line_joint",
+            "other"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lonlat": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            },
+            {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            }
+          ],
+          "title": "Lonlat",
+          "type": "array"
+        },
+        "ground_elevation_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ground level above the geoid",
+          "title": "Ground Elevation M"
+        },
+        "height_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total length of a pole, visible height of a tower",
+          "title": "Height M"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shape"
+        },
+        "strength_dan": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rated top load in daN",
+          "title": "Strength Dan"
+        }
+      },
+      "required": [
+        "id",
+        "lonlat"
+      ],
+      "title": "Structure",
+      "type": "object"
+    },
+    "SubstationEquipment": {
+      "additionalProperties": false,
+      "description": "A busbar, bay, switching device or capacitor bank inside a substation.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "substation_code": {
+          "title": "Substation Code",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "busbar",
+            "bay",
+            "breaker",
+            "disconnector",
+            "switch",
+            "fuse",
+            "capacitor_bank"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "nominal_kv": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nominal Kv"
+        },
+        "lonlat": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lonlat"
+        },
+        "from_node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From Node"
+        },
+        "to_node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To Node"
+        },
+        "state": {
+          "$ref": "#/$defs/SwitchState",
+          "default": "closed"
+        },
+        "rated_current_a": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rated Current A"
+        }
+      },
+      "required": [
+        "id",
+        "substation_code",
+        "kind"
+      ],
+      "title": "SubstationEquipment",
+      "type": "object"
+    },
+    "SwitchState": {
+      "enum": [
+        "closed",
+        "open"
+      ],
+      "title": "SwitchState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Any part of the grid around the feeders.",
+  "properties": {
+    "structures": {
+      "items": {
+        "$ref": "#/$defs/Structure"
+      },
+      "title": "Structures",
+      "type": "array"
+    },
+    "power_transformers": {
+      "items": {
+        "$ref": "#/$defs/PowerTransformer"
+      },
+      "title": "Power Transformers",
+      "type": "array"
+    },
+    "substation_equipment": {
+      "items": {
+        "$ref": "#/$defs/SubstationEquipment"
+      },
+      "title": "Substation Equipment",
+      "type": "array"
+    },
+    "hv_lines": {
+      "items": {
+        "$ref": "#/$defs/HvLine"
+      },
+      "title": "Hv Lines",
+      "type": "array"
+    },
+    "hv_segments": {
+      "items": {
+        "$ref": "#/$defs/HvSegment"
+      },
+      "title": "Hv Segments",
+      "type": "array"
+    },
+    "lv_segments": {
+      "items": {
+        "$ref": "#/$defs/LvSegment"
+      },
+      "title": "Lv Segments",
+      "type": "array"
+    },
+    "lv_loads": {
+      "items": {
+        "$ref": "#/$defs/LvLoad"
+      },
+      "title": "Lv Loads",
+      "type": "array"
+    },
+    "load_profiles": {
+      "items": {
+        "$ref": "#/$defs/LoadProfile"
+      },
+      "title": "Load Profiles",
+      "type": "array"
+    }
+  },
+  "title": "GridModel",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridplan.local/schemas/1.3.0/grid.schema.json"
+}

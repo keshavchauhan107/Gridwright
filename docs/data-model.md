@@ -1,27 +1,31 @@
-# Data model and CYME mapping
+# Data model
 
-Gridwright models networks the way CYME (CYMDIST 9.0) does, so imports are lossless and planners see
-familiar concepts. This page maps each CYME table to the Gridwright domain model.
+Gridwright models feeders the way CYME (CYMDIST 9.0) does, so imports are lossless and planners see
+familiar concepts. The hierarchy and the grid around the feeders follow IEC CIM. This page describes the domain model
+and maps the CYME tables to it; the mapping of the Brazilian BDGD is in [bdgd.md](../gridwright-etl/docs/bdgd.md#what-is-imported).
 
 ## Hierarchy
 
-| Gridwright | CYME source | Notes |
-|---|---|---|
-| Circle | — | Not in CYME. Imports create `UNASSIGNED`. |
-| Division | `CYMNETWORK.Group3` | Code is the upper-case name with `_` separators, e.g. `HILLTOP`. |
-| Sub-division | — | Not in CYME. Imports create `UNASSIGNED-<division>`. |
-| Substation | `CYMNETWORK.Group1`, feeder-id prefix | Code is the feeder-id prefix (`RVSD`, `HLTP`, `ASHB`, `MAPL`, `BRKV`, `2LK1`). Name variants such as `… GRID SSTN` become aliases. Location is the mean of its feeders' head nodes. |
-| Feeder | `CYMNETWORK.NetworkId` | Code `<SS>-11KV-<number>`, name after the separator. The original id is kept as an alias for export. |
+| Gridwright | IEC CIM class | CYME source | BDGD source | Notes |
+|---|---|---|---|---|
+| Region | `GeographicalRegion` | — | `BASE` (the distributor) | Not in CYME: its imports create `UNASSIGNED`. |
+| Sub-region | `SubGeographicalRegion` | `CYMNETWORK.Group3` | `CONJ` (supply area) | CYME: the code is the upper-case name with `_` separators, e.g. `HILLTOP`. |
+| Substation | `Substation` | `CYMNETWORK.Group1`, feeder-id prefix | `SUB` | Code is the feeder-id prefix (`RVSD`, `HLTP`, `ASHB`, `MAPL`, `BRKV`, `2LK1`). Name variants such as `… GRID SSTN` become aliases. Location is the mean of its feeders' head nodes. |
+| Feeder | `Feeder` | `CYMNETWORK.NetworkId` | `CTMT` | Code `<SS>-<kV>KV-<number>`, e.g. `RVSD-11KV-000001`; CYME: name after the separator. The original id is kept as an alias for export. |
 
-A substation whose feeders belong to several divisions is assigned to the majority division and
-reported (`SUBSTATION_MULTI_DIVISION`). In the sample data this affects `2LK1`, `MAPL` and `BRKV`.
+Until December 2026 the levels were circle > division > sub-division > substation > feeder. Databases (migration
+`0008`) and `.nahb` files up to 1.2 are converted: a circle becomes a region, a division a sub-region, and the
+substations of a sub-division move to the sub-region of its division.
+
+A substation whose CYME feeders belong to several sub-regions is assigned to the majority and
+reported (`SUBSTATION_MULTI_SUB_REGION`). In the sample data this affects `2LK1`, `MAPL` and `BRKV`.
 
 ### Elements without a known parent
 
 Substations, feeders and the other levels can be created before their place in the hierarchy is known.
 A missing parent is replaced by an `UNASSIGNED` element at that level (created on demand, with its own
 `UNASSIGNED` parents). Move the element later with `PATCH /api/v1/hierarchy/{level}/{code}` (new parent
-code) or in chat: "assign substation LINDEN FAIRVIEW SS to sub-division X", "move feeder FDR-11KV-900001 to
+code) or in chat: "assign substation LINDEN FAIRVIEW SS to sub-region X", "move feeder FDR-11KV-900001 to
 substation RIVERSIDE GRID". Feeders created without a substation get codes `FDR-11KV-<number>` and start
 at a given place or coordinates; a parent given explicitly must exist.
 
@@ -30,11 +34,11 @@ at a given place or coordinates; a parent given explicitly must exist.
 | Gridwright | CYME | Notes |
 |---|---|---|
 | `FeederNetwork.head_node_id` | `CYMHEADNODE.NodeId` | |
-| `Source` | `CYMSOURCE` + `CYMEQUIVALENTSOURCE` | kV LL, operating kV LN per phase, R1/X1/R0/X0 |
-| `Node` | `CYMNODE` (+ `CYMNODEINTER` for nodes shared by two feeders) | X/Y transformed to WGS84 |
+| `Source` | `CYMSOURCE` + `CYMEQUIVALENTSOURCE` | kV LL, operating kV LN per phase, R1/X1/R0/X0; `frequency_hz` (default 50) |
+| `Node` | `CYMNODE` (+ `CYMNODEINTER` for nodes shared by two feeders) | X/Y transformed to WGS84; `structure_id`: the pole or tower it is on |
 | `Section` | `CYMSECTION` + `CYMINTERMEDIATEPOINT` | Phase set; polyline vertices ordered by `PointIndex` |
 | `Device` | `CYMSECTIONDEVICE` + detail table | See below |
-| `CustomerLoad` | `CYMCUSTOMERLOAD` | Converted to kVA and PF % |
+| `CustomerLoad` | `CYMCUSTOMERLOAD` | Converted to kVA and PF %. A record can be a total: `customers`, `energy_kwh_year` |
 
 ### Devices
 
@@ -92,19 +96,60 @@ A missing or invalid PF defaults to 90 % and is reported.
 Every record keeps its untouched source row in `raw`. Ids `DEFAULT`, `NA`, `XMER` and `0/0` kV
 transformers are flagged as placeholders and must not be used in new designs.
 
+## The grid around the feeders
+
+A feeder network is what a planner edits. What sits above it, below it and carries it is reference data
+(`gridwright.domain.grid.GridModel`), stored in tables of its own and read per substation or per feeder
+(`GET /api/v1/grid`). Only the BDGD import fills it today.
+
+| Record | IEC CIM class | Belongs to | Main fields |
+|---|---|---|---|
+| `Structure` | `Pole`, `Tower`, `UndergroundStructure`, `Structure` | the place; shared by every circuit | position, ground elevation, height, material, shape, rated top load |
+| `PowerTransformer` | `PowerTransformer` + ends | substation | kV per winding, MVA natural and forced, %R, %X, no-load loss, vector group, busbars |
+| `SubstationEquipment` | `BusbarSection`, `Bay`, `Breaker`, `Disconnector`, `LoadBreakSwitch`, `Fuse`, `LinearShuntCompensator` | substation | kV, nodes, state, rated current |
+| `HvLine`, `HvSegment` | `Line`, `ACLineSegment` | region | kV, substations it joins; path, conductor, supports at both ends |
+| `LvSegment` | `ACLineSegment` | feeder and transformer | path, phases, conductor, supports at both ends |
+| `LvLoad` | `EnergyConsumer` | node of a transformer | per class and phase: customers, kWh per year, kVA at the feeder's peak, PV kW |
+| `LoadProfile` | `ConformLoadSchedule` | consumer class or feeder | values of one day at equal steps (BDGD: 96 quarter-hours): working day, Saturday, Sunday |
+
+- A feeder refers to its transformer with `power_transformer_id`, a feeder node to its pole with `structure_id`.
+- The height of a pole is its total length, buried part included (`Pole.length` in CIM); of a tower, the visible height
+  (`Structure.height`).
+- No record describes one customer.
+
+## Design profile
+
+`gridwright.knowledge.profile` learns from the imported networks how the utility builds, and stores it as
+`kb_document` (`design_profile`): `envelope` (limits seen, e.g. installed kVA), `typical` (most used equipment per role) and
+`practice`.
+
+| `practice` key | Meaning | Used by |
+|---|---|---|
+| `voltage_kv` | Most common feeder voltage | rule limits (`nominal_kv`), new substations and feeders, sketches, `GET /meta` |
+| `frequency_hz` | System frequency | new feeders, studies |
+| `construction` | `overhead` or `underground`, by metres | builder |
+| `dt_strategy` | `hvds_1p` or `three_phase`, by number of transformers | builder |
+| `fuse_ratio` | Fuse rating / transformer full-load current: p10, median, p90 (from 30 pairs on) | rule PROT-003, builder |
+| `power_factor_pct` | Most common power factor of the loads | builder |
+
+A key without evidence is left out, and the built-in default applies.
+
 ## Coordinates
 
-Source coordinates use "Lambert Conformal Conic Projection for India, Meter" on WGS84
-(standard parallels 31.84° and 11.16°, central meridian 82.5°), read from
-`CYMDBPARAMETERS.CoordinateSystem`. Gridwright stores WGS84 longitude/latitude. The round trip is
-accurate to a few millimetres.
+Gridwright stores WGS84 longitude/latitude (EPSG:4326), elevations in metres above the EGM2008 geoid.
+
+- **CYME**: "Lambert Conformal Conic Projection for India, Meter" on WGS84 (standard parallels 31.84° and 11.16°,
+  central meridian 82.5°), read from `CYMDBPARAMETERS.CoordinateSystem`. The round trip is accurate to a few millimetres.
+- **BDGD**: SIRGAS 2000 (EPSG:4674), which agrees with WGS84 to within centimetres; stored unchanged.
 
 ## PostgreSQL schema (`GRIDWRIGHT_DATABASE_SCHEMA`, default `gridplan`)
 
 No database extensions are needed: coordinates are `lon`/`lat` columns (WGS84) and embeddings `real[]` arrays.
 
-- Network: `circle`, `division`, `sub_division`, `substation` (lon/lat), `feeder` (`map_crs`), `node` (lon/lat),
+- Hierarchy and network: `region`, `sub_region`, `substation` (lon/lat), `feeder` (`map_crs`), `node` (lon/lat),
   `section` (from/to node, phase, vertices JSONB), `device`, `customer_load` (one row per phase), `equipment`.
+- Grid around the feeders (migration 0008, ADR 0017): `structure`, `power_transformer`, `substation_equipment`,
+  `hv_line`, `hv_segment`, `lv_segment`, `lv_load`, `load_profile`.
 - Coordinate systems and diagrams (migration 0006, ADR 0011): `coordinate_system` (`EPSG:4326` for the map,
   `SLD-GRID` for single-line diagrams) and `sld_diagram` (one per feeder: symbols, busbars, junctions, wires and an
   underlay image as JSONB, revision, source). The diagram refers to the network by device uid, node and section id.

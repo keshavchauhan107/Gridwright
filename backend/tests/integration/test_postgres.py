@@ -30,7 +30,10 @@ from gridwright.db import repository as repo
 from gridwright.db.models import NAMING_CONVENTION, Base
 from gridwright.db.session import create_engine, migrate, session_factory, transaction
 from gridwright.domain.enums import DeviceType, EquipmentType, Phase, SwitchState
-from gridwright.domain.network import Device
+from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.grid import GridModel
+from gridwright.domain.hierarchy import Feeder
+from gridwright.domain.network import Device, FeederNetwork, Node
 from gridwright.importers.cyme import CymeImportResult
 from gridwright.knowledge.embedding import HashingEmbedder
 from gridwright.knowledge.repository import PostgresKnowledgeRepository
@@ -45,6 +48,8 @@ from gridwright.services.geojson import overview_collection
 from gridwright.services.import_service import persist_import
 from gridwright.services.rulebook_service import RulebookService
 from gridwright.sld.document import Placement
+from gridwright.store.base import hierarchy_entities
+from gridwright.store.memory import MemoryStore
 from gridwright.store.postgres import PostgresStore
 from gridwright.store.postgres_attachments import PostgresAttachmentStore
 from gridwright.store.postgres_rules import PostgresLlmCallLog, PostgresRulebookRepository
@@ -494,3 +499,133 @@ async def test_sketch_import_in_database(settings: Settings) -> None:
         assert (await services.networks.get(result.feeder.code)).summary()["transformers"] == 1
     finally:
         await services.close()
+
+
+async def test_grid_round_trip(settings: Settings) -> None:
+    from tests.unit.test_grid_model import FEEDER, grid, hierarchy
+
+    engine = create_engine(settings)
+    store = PostgresStore(engine, session_factory(engine))
+    try:
+        for entity in hierarchy_entities(hierarchy()):
+            await store.save_entity(entity)
+        assert (await store.hierarchy()).feeder(FEEDER).power_transformer_id == "T1"  # type: ignore[union-attr]
+        await store.save_grid(grid())
+        await store.save_grid(grid())  # idempotent
+        full = await store.full_grid()
+        assert full.counts() == grid().counts() and full.reference_errors() == []
+        feeder, expected = await store.grid(feeder=FEEDER), grid().for_feeder(FEEDER)
+        assert feeder.lv_segments == expected.lv_segments and feeder.lv_loads == expected.lv_loads
+        assert {s.id for s in feeder.structures} == {"P1", "P2"}
+        station = await store.grid(substation="RVS")
+        assert station.power_transformers == grid().power_transformers and station.hv_segments
+        assert len(await store.load_profiles([FEEDER])) == 2
+        await store.delete_entity(Feeder, FEEDER)
+        assert not (await store.full_grid()).lv_segments
+    finally:
+        await engine.dispose()
+
+
+async def test_surroundings_and_revision(settings: Settings) -> None:
+    """The 3D view reads the same from the database as from a workspace file, and learns of every change."""
+    from tests.unit.test_grid_model import FEEDER, grid, hierarchy
+
+    engine = create_engine(settings)
+    store = PostgresStore(engine, session_factory(engine))
+    try:
+        for entity in hierarchy_entities(hierarchy()):
+            await store.save_entity(entity)
+        await store.save_grid(grid())
+        nodes = [
+            Node(id="N1", lonlat=(-48.001, -15.8), structure_id="UNUSED"),
+            Node(id="N2", lonlat=(-48.0, -15.8)),
+        ]
+        await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id="N1", nodes=nodes))
+        (network,), around = await store.surroundings([FEEDER])
+        assert network.nodes == nodes
+        expected = grid().around({FEEDER: [(n.lonlat, n.structure_id) for n in nodes]}, {"RVS"})
+        assert around == expected and around.hv_segments and around.lv_segments
+
+        # The same revision after a restart; another one after each kind of change
+        seen = [await store.revision()]
+        assert await PostgresStore(engine, session_factory(engine)).revision() == seen[0]
+        far = [Node(id="N1", lonlat=(-49.0, -15.8))]
+        await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id="N1", nodes=far))
+        seen.append(await store.revision())
+        assert not (await store.surroundings([FEEDER]))[1].hv_segments
+        await store.save_grid(GridModel(structures=grid().structures))
+        seen.append(await store.revision())
+        await store.save_equipment(EquipmentLibrary(items=(await store.library()).items[:1]))
+        seen.append(await store.revision())
+        assert len(set(seen)) == 4
+        with pytest.raises(NotFoundError):
+            await store.surroundings(["NO-SUCH"])
+    finally:
+        await engine.dispose()
+
+
+async def test_feeders_on_the_same_poles(settings: Settings) -> None:
+    from tests.unit.test_grid_model import FEEDER, grid, hierarchy
+
+    engine = create_engine(settings)
+    try:
+        for store in (PostgresStore(engine, session_factory(engine)), MemoryStore()):
+            for entity in hierarchy_entities(hierarchy()):
+                await store.save_entity(entity)
+            await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id=""))
+            for code, pole in (("MV-THERE", "P1"), ("LV-THERE", None), ("ELSEWHERE", "UNUSED")):
+                await store.save_entity(Feeder(code=code, name=code, substation_code="RVS"))
+                node = Node(id="N1", lonlat=(-48.0, -15.8), structure_id=pole)
+                await store.save_network(FeederNetwork(feeder_code=code, head_node_id="N1", nodes=[node]))
+            (line,) = grid().lv_segments  # from P1 to P2
+            other = line.model_copy(update={"id": "S2", "feeder_code": "LV-THERE", "from_structure": None})
+            await store.save_grid(GridModel(structures=grid().structures, lv_segments=[line, other]))
+            assert await store.sharing_poles(FEEDER) == ["LV-THERE", "MV-THERE"]
+            assert await store.sharing_poles("LV-THERE") == [FEEDER]  # at P2
+            assert await store.sharing_poles("MV-THERE") == [FEEDER]  # at P1
+            assert await store.sharing_poles("ELSEWHERE") == []
+    finally:
+        await engine.dispose()
+
+
+async def test_migration_0008_keeps_the_data(settings: Settings, cyme_result: CymeImportResult) -> None:
+    """Down to 0007 (circle/division/sub-division) and up again: hierarchy and networks survive on both databases."""
+    from alembic import command
+
+    from gridwright.db.session import _alembic_config
+
+    engine = create_engine(settings)
+    sessions = session_factory(engine)
+
+    def downgrade(connection: Connection) -> None:
+        command.downgrade(_alembic_config(connection, None if SQLITE else SCHEMA), "0007_sld_document")  # type: ignore[arg-type]
+
+    async def counts() -> list[int]:
+        async with sessions() as s:
+            tables = ("substation", "feeder", "node", "section", "device", "customer_load")
+            return [(await s.execute(text(f"SELECT count(*) FROM {T(t)}"))).scalar_one() for t in tables]
+
+    try:
+        before = await counts()
+        assert all(before)
+        async with engine.connect() as conn:
+            if SQLITE:
+                await conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+                await conn.commit()
+            await conn.run_sync(downgrade)
+            await conn.commit()
+            if SQLITE:
+                await conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+                await conn.commit()
+        async with sessions() as s:
+            sub_divisions = (await s.execute(text(f"SELECT code FROM {T('sub_division')}"))).scalars().all()
+        assert "HILLTOP" in sub_divisions
+        assert await counts() == before
+        await migrate(engine, SCHEMA)
+        assert await counts() == before
+        async with sessions() as s:
+            hierarchy = await repo.load_hierarchy(s)
+            assert hierarchy.sub_regions == cyme_result.hierarchy.sub_regions
+            assert hierarchy.integrity_errors() == []
+    finally:
+        await engine.dispose()

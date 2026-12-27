@@ -26,14 +26,14 @@ migrate and import on first start). Persistence details are in
 
 | Trigger | Where | Calls |
 |---|---|---|
-| `.\start.ps1` / `start.bat` (repo root) | [start.ps1](../../start.ps1) | starts Gridwright Study (8095), gridwright-vision (8090, optional) and Gridwright Voice (8096, optional: `python -m gridwright_voice.cli serve` from `~/.venvs/gridwright-voice`, up to 180 s for the speech model to load; a missing environment, busy port or failed start only warns and voice control uses the browser's speech recognition; `-NoVoice`, `-VoicePort`), then `gridwright serve` with `GRIDWRIGHT_STUDY_URL` / `GRIDWRIGHT_VISION_URL` / `GRIDWRIGHT_VOICE_URL` set for the services that are up; `stop.ps1` stops them (`-Ports` covers 8010, 8095, 8090 and 8096) |
-| `uv run gridwright serve [--reload]` | [cli.py:513](../../backend/src/gridwright/cli.py#L513) `serve` | `uvicorn.run("gridwright.main:create_app", factory=True, host, port)` |
-| Any `gridwright …` command | [cli.py:26](../../backend/src/gridwright/cli.py#L26) `_main` callback | `get_settings()` then `configure_logging()` |
+| `.\start.ps1` / `start.bat` (repo root) | [start.ps1](../../start.ps1) | starts Gridwright Study (8095), gridwright-vision (8090, optional) and Gridwright Voice (8096, optional: `python -m gridwright_voice.cli serve` from `~/.venvs/gridwright-voice`, up to 180 s for the speech model to load; a missing environment, busy port or failed start only warns and voice control uses the browser's speech recognition; `-NoVoice`, `-VoicePort`) and Gridwright 3D (8097, optional; `-No3D`, `-ScenePort`), then `gridwright serve` with `GRIDWRIGHT_STUDY_URL` / `GRIDWRIGHT_VISION_URL` / `GRIDWRIGHT_VOICE_URL` / `GRIDWRIGHT_SCENE_URL` set for the services that are up; `stop.ps1` stops them (`-Ports` covers 8010, 8095, 8090, 8096 and 8097) |
+| `uv run gridwright serve [--reload]` | [cli.py:600](../../backend/src/gridwright/cli.py#L600) `serve` | `uvicorn.run("gridwright.main:create_app", factory=True, host, port)` |
+| Any `gridwright …` command | [cli.py:25](../../backend/src/gridwright/cli.py#L25) `_main` callback | `get_settings()` then `configure_logging()` |
 | Uvicorn imports the factory | [main.py:39](../../backend/src/gridwright/main.py#L39) `create_app` | builds the `FastAPI` app, middleware, routers and SPA fallback |
 | ASGI lifespan startup | [main.py:45](../../backend/src/gridwright/main.py#L45) `lifespan` | `build_services` → `prepare_database` → `rulebook.sync` → `ensure_seed_data` → `load_database_profile` → `ensure_cim_reference` → `attach_extensions` |
 | ASGI lifespan shutdown | [main.py:60](../../backend/src/gridwright/main.py#L60) | cancel warm-up, run `closers` (geo and LLM HTTP clients), `services.close()` (flush workspace or dispose engine) |
 | Tests | `create_app(settings, store, seed=False, llm=fake)` | a `MemoryStore` is injected and seeding is skipped |
-| `gridwright mcp` | [cli.py:342](../../backend/src/gridwright/cli.py#L342) | builds its own services. See [20-cli-and-mcp-server.md](20-cli-and-mcp-server.md). |
+| `gridwright mcp` | [cli.py:428](../../backend/src/gridwright/cli.py#L428) | builds its own services. See [20-cli-and-mcp-server.md](20-cli-and-mcp-server.md). |
 
 ## 3. Flow at a glance
 
@@ -67,7 +67,7 @@ sequenceDiagram
     LS->>RB: sync() (built-in rulebook.yaml → repository)
     LS->>BS: ensure_seed_data() (EQP.mdb/NET.mdb when the library is empty)
     LS->>DB: load_database_profile() (Postgres only: kb_document "design_profile")
-    LS->>BS: ensure_cim_reference() (circle CIMREF absent → import + validate)
+    LS->>BS: ensure_cim_reference() (region CIMREF absent → import + validate)
     LS->>EXT: attach_extensions(app, services, llm)
     EXT->>EXT: GeoService, KnowledgeService, thread/attachment/sketch stores, LLMGateway, ChatService, SketchService
     EXT-)W: create_task(warm): store.overview(), knowledge.build()
@@ -80,9 +80,9 @@ sequenceDiagram
 ### 4.1 CLI and settings
 
 1. **`gridwright` entry point.** `pyproject.toml` maps the `gridwright` script to `gridwright.cli:app`, a Typer app. The
-   callback [`_main`](../../backend/src/gridwright/cli.py#L26) runs before every command. It calls `get_settings()` and
+   callback [`_main`](../../backend/src/gridwright/cli.py#L25) runs before every command. It calls `get_settings()` and
    [`configure_logging(level, json)`](../../backend/src/gridwright/core/logging.py#L12).
-2. **`get_settings()`** ([config.py:193](../../backend/src/gridwright/config.py#L193)) is `lru_cache`d. Every caller in
+2. **`get_settings()`** ([config.py:195](../../backend/src/gridwright/config.py#L195)) is `lru_cache`d. Every caller in
    the process gets the same `Settings` instance. `Settings` ([config.py:18](../../backend/src/gridwright/config.py#L18))
    is a `pydantic_settings.BaseSettings` with:
    - `env_prefix="GRIDWRIGHT_"`, so field `database_url` is read from `GRIDWRIGHT_DATABASE_URL`.
@@ -96,15 +96,15 @@ sequenceDiagram
      - `_split_keys` splits the API-key and model lists on commas. These fields are `NoDecode`, so they are not
        parsed as JSON.
      - `_blank_path` treats a blank key-file path as unset.
-   - Model validator [`_load_key_files`](../../backend/src/gridwright/config.py#L146) →
-     [`_merge_key_file`](../../backend/src/gridwright/config.py#L177). It appends the keys from
+   - Model validator [`_load_key_files`](../../backend/src/gridwright/config.py#L303) →
+     [`_merge_key_file`](../../backend/src/gridwright/config.py#L304). It appends the keys from
      `GRIDWRIGHT_OPENROUTER_API_KEYS_FILE` / `GRIDWRIGHT_HUGGINGFACE_API_KEYS_FILE` / `GRIDWRIGHT_GEMINI_API_KEYS_FILE` and
      the `.nahb` encryption keys `GRIDWRIGHT_NAHB_KEYS_FILE` (ADR 0013, entries `<id>:<base64url>`, first = active) to
      the env lists and skips duplicates. These files hold one key per line, `#` starts a comment, and a relative path is resolved from
      `backend/`. A missing file raises `ValueError`, so the process fails at settings load.
    - Derived properties: `database_enabled` (URL set), `llm_enabled` (any OpenRouter or Hugging Face key) and
      `llm_providers` (the configured providers in `GRIDWRIGHT_LLM_PROVIDER_ORDER`, default `openrouter, local, gemini, huggingface`).
-3. **`serve`** ([cli.py:513](../../backend/src/gridwright/cli.py#L513)) calls
+3. **`serve`** ([cli.py:600](../../backend/src/gridwright/cli.py#L600)) calls
    `uvicorn.run("gridwright.main:create_app", factory=True, host=settings.host, port=settings.port, reload=reload)`. The
    app is built by the factory inside Uvicorn. With `--reload`, Uvicorn re-imports the factory on every code change.
 
@@ -165,7 +165,7 @@ synchronously when Uvicorn imports it. It does no I/O apart from checking for th
 
 [`lifespan`](../../backend/src/gridwright/main.py#L45) runs once when Uvicorn starts the app:
 
-1. **[`build_services(settings, store)`](../../backend/src/gridwright/services/container.py#L69)**, the composition root:
+1. **[`build_services(settings, store)`](../../backend/src/gridwright/services/container.py#L89)**, the composition root:
    - Loads the file profile `knowledge_dir/design_profile.json` with
      [`load_profile`](../../backend/src/gridwright/services/container.py#L23). It returns `{}` when the file is missing
      or unreadable.
@@ -174,7 +174,7 @@ synchronously when Uvicorn imports it. It does no I/O apart from checking for th
        then `PostgresStore(engine, session_factory(engine))`. Creating the engine does not connect yet.
      - Workspace mode: `MemoryStore(settings.workspace_file)`. Its constructor reads the `.nahb` file synchronously
        with `read_nahb` when the file exists ([store/memory.py:34](../../backend/src/gridwright/store/memory.py#L34)).
-   - [`_rulebook_service(store)`](../../backend/src/gridwright/services/container.py#L95): with a `PostgresStore` it uses
+   - [`_rulebook_service(store)`](../../backend/src/gridwright/services/container.py#L120): with a `PostgresStore` it uses
      `PostgresRulebookRepository` + `PostgresValidationRunRepository` on `store.sessions`. Otherwise it uses a
      `RulebookService()` backed by in-memory repositories, so validation history is lost on restart in workspace mode.
    - Builds `HierarchyService(store)`, `NetworkService(store, hierarchy, params_from_profile(profile), typical,
@@ -182,7 +182,7 @@ synchronously when Uvicorn imports it. It does no I/O apart from checking for th
      [`params_from_profile`](../../backend/src/gridwright/services/container.py#L33) turns the profile envelope maxima
      (`transformers.max`, `installed_kva.max`, `length_3p_m.max`) into `RuleParams` overrides. `typical` is the
      profile's non-empty `typical` map (default equipment per type).
-   - Returns the [`Services`](../../backend/src/gridwright/services/container.py#L46) dataclass with fields `settings`,
+   - Returns the [`Services`](../../backend/src/gridwright/services/container.py#L53) dataclass with fields `settings`,
      `store`, `profile`, `hierarchy`, `networks`, `equipment`, `rulebook`, and `extras`. `extras` is a dict filled
      later.
 2. **[`prepare_database(services)`](../../backend/src/gridwright/services/database.py#L25)** runs only in database mode
@@ -209,7 +209,7 @@ synchronously when Uvicorn imports it. It does no I/O apart from checking for th
    - On first start that row is absent. The profile is then learned from the networks just imported
      ([`learn_profile`](../../backend/src/gridwright/services/database.py#L35), via `build_design_profile`). If there
      are no networks it falls back to the file profile. The result is stored as `design_profile`.
-   - It calls [`services.apply_profile(profile)`](../../backend/src/gridwright/services/container.py#L56), which
+   - It calls [`services.apply_profile(profile)`](../../backend/src/gridwright/services/container.py#L69), which
      **rebuilds** `NetworkService` and `EquipmentService` with the new rule limits and typical equipment.
 
    This step runs after the CYME seed and before the CIM import, so the learned profile reflects the CYME training
@@ -217,7 +217,7 @@ synchronously when Uvicorn imports it. It does no I/O apart from checking for th
 6. **[`ensure_cim_reference(services)`](../../backend/src/gridwright/services/bootstrap.py#L47)** runs only when
    `seed=True`.
    - It needs `GRIDWRIGHT_AUTO_IMPORT_CIM=true` and the folder `training_data_dir/CIM`.
-   - It is skipped when a circle with code `CIMREF` already exists.
+   - It is skipped when a region with code `CIMREF` already exists.
    - Otherwise [`import_cim_reference`](../../backend/src/gridwright/services/bootstrap.py#L67) runs `import_cim` in a
      thread, saves equipment, hierarchy and networks through the store, and validates every feeder with
      `services.networks.validate(..., trigger="import", actor="cim-import")`. In database mode this records a
@@ -284,7 +284,7 @@ To move a workspace into a database, run `gridwright db import-files`. See [03 �
 **`Settings`** is the only configuration object. Read it in routes through `SettingsDep` or `services.settings`.
 Never call `os.environ` directly.
 
-**`Services`** ([container.py:46](../../backend/src/gridwright/services/container.py#L46)):
+**`Services`** ([container.py:53](../../backend/src/gridwright/services/container.py#L53)):
 
 ```text
 Services(settings, store: Store, profile: dict, hierarchy: HierarchyService, networks: NetworkService,
@@ -379,7 +379,7 @@ defaults below come from the code.
 `GRIDWRIGHT_LLM_MAX_TOKENS` (4096), `GRIDWRIGHT_EMBEDDING_MODEL`, `GRIDWRIGHT_EMBEDDING_BASE_URL`.
 
 **Maps** (see [09](09-geo-routing-and-geocoding.md)): `GRIDWRIGHT_NOMINATIM_URL`, `GRIDWRIGHT_OSRM_URL`,
-`GRIDWRIGHT_OVERPASS_URL`, `GRIDWRIGHT_PHOTON_URL`, `GRIDWRIGHT_OSM_USER_AGENT`, `GRIDWRIGHT_GEO_OFFLINE` (`false`; `true`
+`GRIDWRIGHT_OVERPASS_URL`, `GRIDWRIGHT_PHOTON_URL`, `GRIDWRIGHT_GEOCODE_COUNTRIES` (empty: search everywhere), `GRIDWRIGHT_OSM_USER_AGENT`, `GRIDWRIGHT_GEO_OFFLINE` (`false`; `true`
 never calls public map services), `GRIDWRIGHT_HTTP_TIMEOUT_SECONDS` (20).
 
 **Security** (see [02](02-http-request-pipeline.md)): `GRIDWRIGHT_API_KEYS` (empty, which disables auth) and
@@ -388,6 +388,9 @@ never calls public map services), `GRIDWRIGHT_HTTP_TIMEOUT_SECONDS` (20).
 **Frontend / files / sketches**: `GRIDWRIGHT_STATIC_DIR` (built Angular `browser` folder), `GRIDWRIGHT_MAX_UPLOAD_MB`
 (512, `.nahb` uploads), `GRIDWRIGHT_SKETCH_MAX_FILE_MB` (15), `GRIDWRIGHT_SKETCH_VLM_TILE_PX` (1200),
 `GRIDWRIGHT_SKETCH_VLM_MAX_TOKENS` (16000), `GRIDWRIGHT_SKETCH_VERIFY_PASS` (`false`). See [21](21-sld-sketch-import.md).
+
+**3D view** (see [29](29-3d-view.md)): `GRIDWRIGHT_SCENE_URL` (unset = no 3D view), `GRIDWRIGHT_SCENE_API_KEY` (secret, sent as
+`X-API-Key` to Gridwright 3D), `GRIDWRIGHT_SCENE_TIMEOUT_SECONDS` (60).
 
 **Voice control** (see [28](28-voice-control.md)): `GRIDWRIGHT_VOICE_URL` (unset = the browser's speech API only;
 e.g. `http://localhost:8096`; `start.ps1` sets `http://127.0.0.1:8096` when it started Gridwright Voice),
@@ -444,6 +447,7 @@ GRIDWRIGHT_TEST_DATABASE_URL=... GRIDWRIGHT_TEST_DATABASE_SCHEMA=gridwright_test
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | Settings `GRIDWRIGHT_SCENE_URL`, `GRIDWRIGHT_SCENE_API_KEY`, `GRIDWRIGHT_SCENE_TIMEOUT_SECONDS`; `/meta` says whether there is a 3D view (`scenes`); `start.ps1` starts Gridwright 3D | `config.py`, `api/v1/system.py`, `start.ps1`, `stop.ps1` |
 | 2026-12-20 | Voice review fixes: settings `GRIDWRIGHT_VOICE_NO_SPEECH_MAX` (0.6) and `GRIDWRIGHT_VOICE_LOGPROB_MIN` (-1.0) for the confidence gate; the voice runtime keeps one shared `httpx.AsyncClient` (`trust_env=False`, 1.5 s) for Gridwright Voice's `/health`; `websockets` declared in `pyproject.toml`. Doc: `start.ps1` / `stop.ps1` Gridwright Voice block (port 8096, `-NoVoice`, `-VoicePort`, 180 s wait, `GRIDWRIGHT_VOICE_URL`), the mounted router list (`sld`, `studies`, `voice`) and the WebSocket's own API-key check | `config.py`, `voice/runtime.py`, `services/gridwright_voice_client.py`, `pyproject.toml`, `.env.example`, start.ps1, stop.ps1 |
 | 2026-12-20 | Voice control settings `GRIDWRIGHT_VOICE_URL`, `GRIDWRIGHT_VOICE_API_KEY` (secret), `GRIDWRIGHT_VOICE_TIMEOUT_SECONDS`, `GRIDWRIGHT_VOICE_LANGUAGE`; the `voice` router is mounted with the core routers; the voice runtime is created on first use (no startup work); `start.ps1` also starts Gridwright Voice (optional, port 8096) and `stop.ps1` stops it | `config.py`, `main.py`, `voice/runtime.py`, `.env.example`, start.ps1, stop.ps1 |
 | 2026-12-17 | `start.ps1` `Start-Server` removes variables it set that were not set before instead of restoring them as `''` (PowerShell 7.5+/.NET 9 keeps empty variables): a local-mode start no longer leaks an empty `GRIDWRIGHT_WORKSPACE_FILE` / `GRIDWRIGHT_DATABASE_URL` into the next start in the same shell, which crashed startup with `WindowsPath('.') has an empty name` | start.ps1 |

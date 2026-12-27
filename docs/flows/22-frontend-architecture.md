@@ -27,7 +27,7 @@ dictation, and the screen context sent with every chat message) is section 4.8 h
 | `index.html` loads the bundle | [main.ts:5](../../frontend/src/main.ts#L5) | `bootstrapApplication(App, appConfig)` |
 | Shell created | [app.ts:41](../../frontend/src/app/app.ts#L41) `App.ngOnInit` | `WorkspaceStore.init()` |
 | Chat panel created | [chat-panel.component.ts:114](../../frontend/src/app/features/chat/chat-panel.component.ts#L114) `ngOnInit` | `ChatService.restore()` |
-| Map view rendered | [map-view.component.ts:188](../../frontend/src/app/features/map/map-view.component.ts#L188) `ngAfterViewInit` | lazy `import('maplibre-gl')`, `new Map(...)` |
+| Map view rendered | [map-view.component.ts:189](../../frontend/src/app/features/map/map-view.component.ts#L189) `ngAfterViewInit` | lazy `import('maplibre-gl')`, `new Map(...)` |
 | Mic button, Command / Dictate toggle (composer) | [composer.component.ts](../../frontend/src/app/features/chat/composer/composer.component.ts) | `VoiceService.toggle()` / `setMode()`; the first use loads `VoiceController` (lazy), which streams to `WS /api/v1/voice/stream` (Gridwright Voice) or uses Web Speech + `POST /api/v1/voice/route` (section 4.8) |
 | Build (after every UI change) | `cd frontend && npx ng build` | writes `frontend/dist/gridwright/browser` |
 | Live-reload development (optional) | `npx ng serve` (port 4200) | proxies `/api` and `/health` to port 8010 ([proxy.conf.json](../../frontend/proxy.conf.json)) |
@@ -85,6 +85,9 @@ flowchart LR
   MapView --> Layers[LayersPanelComponent]
   MapView --> Findings[FindingsPanelComponent]
   MapView --> Props[DevicePropertiesComponent]
+  MapView -->|"@defer"| Scene[SceneViewComponent]
+  Scene --> ScenePanel[ScenePanelComponent]
+  ScenePanel --> Clearances[SceneClearancesComponent]
   Tools --> Picker1[EquipmentPickerComponent]
   Props --> Picker2[EquipmentPickerComponent]
 
@@ -104,11 +107,14 @@ flowchart LR
   CS[(ChatService)]
   EC[(EquipmentCatalogue)]
   API[(ApiService)]
+  SA[(SceneApi)]
   VS[(VoiceService)]
   VC[(VoiceController<br/>lazy chunk)]
 
   App -.-> WS
   MapView -.-> WS & API
+  Scene -.-> WS & SA
+  ScenePanel & Clearances -.-> SA
   Layers -.-> WS
   Findings -.-> WS
   Tools -.-> WS & EC
@@ -170,7 +176,7 @@ Presentational components (`ThreadHeader`, `WelcomeScreen`, `UserMessage`, `Assi
    `<app-map-view>` (absolutely positioned to fill it), and conditionally `<app-sketch-review>` when
    `store.sketchJob()` is set and `<app-sketch-upload>` when `store.sketchUploadOpen()` is true. A toast at the
    bottom shows `store.toast()` with tone classes `info` / `error` / `success`.
-4. `App.ngOnInit` calls `WorkspaceStore.init()` ([workspace.store.ts:52](../../frontend/src/app/core/workspace.store.ts#L52)):
+4. `App.ngOnInit` calls `WorkspaceStore.init()` ([workspace.store.ts:54](../../frontend/src/app/core/workspace.store.ts#L54)):
    `GET /api/v1/meta` → `meta` signal (on failure the toast says the API cannot be reached), then
    `refreshTree()` → `GET /hierarchy/tree` → `tree`, then `loadOverview()` → `GET /feeders/overview/geojson` →
    `overview` (`overviewLoading` is true meanwhile). The server sends an ETag; the browser revalidates and gets a
@@ -178,7 +184,7 @@ Presentational components (`ThreadHeader`, `WelcomeScreen`, `UserMessage`, `Assi
 5. `ChatPanelComponent.ngOnInit` calls `ChatService.restore()` ([chat.service.ts:35](../../frontend/src/app/core/chat.service.ts#L35)):
    with a thread id saved under `localStorage['gridplan.thread']` it loads the thread, sets `messages` and `pending`,
    and re-focuses the feeder named by the latest `focus_feeder` action. If loading fails it starts a new chat.
-6. `MapViewComponent.ngAfterViewInit` ([map-view.component.ts:188](../../frontend/src/app/features/map/map-view.component.ts#L188))
+6. `MapViewComponent.ngAfterViewInit` ([map-view.component.ts:189](../../frontend/src/app/features/map/map-view.component.ts#L189))
    imports `maplibre-gl` lazily (its own chunk), creates the map outside Angular (`NgZone.runOutsideAngular`) on a world view
    (it frames the first network data once it arrives), and re-enters (`zone.run`) for `style.load`, `move`, `mousemove`, `click` and `contextmenu`. `NgZone`
    still exists in a zoneless app; here `run` just executes the callback, and the signal writes inside schedule
@@ -196,7 +202,7 @@ Presentational components (`ThreadHeader`, `WelcomeScreen`, `UserMessage`, `Assi
 | [equipment-catalogue.ts](../../frontend/src/app/core/equipment-catalogue.ts) | Equipment lists per catalogue type, fetched once (`GET /equipment?type=…&limit=500`) and shared by the tools rail and properties panel; concurrent requests for a type share one promise. | `load`, `list`, `loaded`, `typical` (ids in `meta.typical_equipment`), `ratings()` |
 | [image.ts](../../frontend/src/app/core/image.ts) | Prepares chat photos before upload. | `IMAGE_TYPES`, `MAX_IMAGE_BYTES` (5 MB), `MAX_PHOTOS` (4), `prepareImage()` (longest side ≤ 2000 px, JPEG 0.88 unless PNG; GIF untouched), `uploadName()` |
 
-`streamMessage()` ([api.service.ts:141](../../frontend/src/app/core/api.service.ts#L141)) is the one call that does not
+`streamMessage()` ([api.service.ts:146](../../frontend/src/app/core/api.service.ts#L146)) is the one call that does not
 use `HttpClient`: it `fetch`es `POST /chat/threads/{id|new}/messages` with `Accept: text/event-stream` and an
 `AbortSignal`, reads the body stream, splits on blank lines, joins the `data: ` lines of each block and passes the
 parsed JSON to `onEvent`. A non-2xx response throws `Chat request failed (<status>)`.
@@ -206,7 +212,7 @@ parsed JSON to `onEvent`. A non-2xx response throws `Chat request failed (<statu
 **map/** — [05](05-map-overview-and-feeder-loading.md), [06](06-network-editing-and-undo.md), [07](07-equipment-library-and-picker.md)
 
 - `MapViewComponent` owns the MapLibre instance. Six `effect()`s in its constructor
-  ([map-view.component.ts:155](../../frontend/src/app/features/map/map-view.component.ts#L155)) push store state into
+  ([map-view.component.ts:156](../../frontend/src/app/features/map/map-view.component.ts#L156)) push store state into
   GeoJSON sources: `activeGeojson` → `gridplan-active`; `overview` and the substations (geo view only) →
   `gridplan-overview`, `gridplan-substations`; `route` → `gridplan-route`; `mapSelection` → layer filters; `mapDetails` → `gridplan-others`;
   the selection → `gridplan-selection`. The map style no longer changes with the view. Each reads the
@@ -223,6 +229,13 @@ parsed JSON to `onEvent`. A non-2xx response throws `Chat request failed (<statu
 - `EquipmentPickerComponent`: searchable list from `EquipmentCatalogue`.
 - `map-styles.ts`: basemaps and `PHASE_COLORS` (`SCHEMATIC_STYLE` and `SCHEMATIC_SCALE` remain but the app no
   longer draws the schematic with MapLibre).
+
+**scene3d/** — [29](29-3d-view.md)
+
+- `SceneViewComponent` (`app-scene-view`): the 3D view on a MapLibre map of its own, in front of the 2D map while
+  `store.threeD()` is on. It answers the same `store.mapCommands` and uses the same selection, ticks and study overlay, and hands
+  its camera back (`look`) when it closes. `engine/` draws the scene and works without Angular.
+- `ScenePanelComponent`, `SceneClearancesComponent`: what is shown, what is assumed, the clicked element, the clearance check.
 
 **sld/** — [24](24-sld-diagram.md)
 
@@ -314,7 +327,7 @@ template re-renders  ←  signal.set()/update()  ←  firstValueFrom(observable)
 
 ### 4.6 Feeder loading and the GeoJSON cache
 
-[`focusFeeder(code, view?, fit = true, fresh = false)`](../../frontend/src/app/core/workspace.store.ts#L90):
+[`focusFeeder(code, view?, fit = true, fresh = false)`](../../frontend/src/app/core/workspace.store.ts#L210):
 
 1. Sets `view` if given; a feeder whose `mode` is `schematic` switches to the schematic view when no view is given.
    In the schematic view it only sets the active feeder, clears `activeGeojson` and (with `fresh`) bumps
@@ -322,7 +335,8 @@ template re-renders  ←  signal.set()/update()  ←  firstValueFrom(observable)
 2. Clears `selected` when the feeder changes, and clears `activeGeojson` at once when the feeder or the view changes
    (geo and schematic coordinates live in different spaces).
 3. Looks up `geojsonCache` (key `code|view`, at most 8 entries, least-recently-used evicted); otherwise
-   `GET /feeders/{code}/geojson?view=…&nodes=true`.
+   `GET /feeders/{code}/geojson?view=…&nodes=true`. The cache keeps the request itself, so a feeder that several ask for at
+   the same time is loaded once (`feederMap()`). The devices of the other ticked feeders are loaded four at a time.
 4. A request counter (`focusRequest`) discards a response when a later click or view switch has started another
    load.
 5. Sets `activeGeojson`, emits `{kind: 'fit', bbox}` on `mapCommands`, and toasts when the feeder has no map
@@ -337,7 +351,7 @@ a spoken "zoom in" does not reload the diagram.
 
 The backend attaches `UiAction`s to chat events and messages. `ChatService.onEvent()`
 ([chat.service.ts:148](../../frontend/src/app/core/chat.service.ts#L148)) passes `action` events and each final
-message's `actions` to [`WorkspaceStore.applyActions()`](../../frontend/src/app/core/workspace.store.ts#L200):
+message's `actions` to [`WorkspaceStore.applyActions()`](../../frontend/src/app/core/workspace.store.ts#L545):
 
 | `UiAction.type` | Effect in the store |
 |---|---|
@@ -348,7 +362,8 @@ message's `actions` to [`WorkspaceStore.applyActions()`](../../frontend/src/app/
 | `show_findings` | `findings.set(findings)` |
 | `download` | `window.open(url, '_blank')` (e.g. a `.nahb` export) |
 | `open_sketch` | `sketchJob.set(sketch)` (opens the review panel) |
-| `set_view` | `setView(view)` (Schematic opens the active feeder's SLD) |
+| `set_view` | `setView(view)` (Schematic opens the active feeder's SLD; `3d` the 3D view) |
+| `show_clearances` | the 3D view with the clearance check open: `mapCommands.next({kind: 'clearances'})` |
 | `zoom` | `zoom('in' \| 'out' \| 'fit' \| n)`: `mapCommands.next({kind: 'zoom', step: ±1})` or `{level: n}`; the map view zooms MapLibre, the SLD view zooms its diagram (step 1.4×, a number is a percentage there); `fit` frames the selected device, else the active feeder, else the ticked feeders (Schematic: `sldFocus`) |
 | `open_panel` | `openPanel(panel)`: `chat` → `chatCollapsed` false; `drawer` → `drawerCollapsed` false; `hierarchy` / `layers` → `openDrawer('hierarchy')` (the Network tab is the layers panel); `properties` → `openDrawer('properties')` (toast when nothing is selected); `search` → `searchOpen`; `findings` → `findingsMinimised` false (toast when there are none); `map_toolbar` → `toolbarCollapsed` false (the toolbar at the bottom of both views, out of its "Tools" tab) |
 | `close_panel` | `closePanel(panel)`: the reverse; `findings` clears them (as the panel's ×); `properties` collapses the drawer when it shows Properties; `all` closes the drawer, search, findings, toolbar and SLD strip but not the assistant (the mic lives there) |
@@ -448,7 +463,7 @@ sequenceDiagram
 
 | TS interface | Backend source | Notes |
 |---|---|---|
-| `TreeNode` | `HierarchyService.tree()` ([hierarchy_service.py:168](../../backend/src/gridwright/services/hierarchy_service.py#L168)) | `level`, `code`, `name`, `children`, optional `mode`, `status`, `location` |
+| `TreeNode` | `HierarchyService.tree()` ([hierarchy_service.py:179](../../backend/src/gridwright/services/hierarchy_service.py#L179)) | `level`, `code`, `name`, `children`, optional `mode`, `status`, `location` |
 | `Meta` | `meta()` ([system.py:67](../../backend/src/gridwright/api/v1/system.py#L67)) | the backend also returns `nahb_format_version` and `llm.providers`, which the TS type omits |
 | `FeatureCollection`, `GeoFeature` | `feeder_to_geojson()`, `overview_collection()` in `services/geojson.py` | `bbox` is null when nothing is drawable; `properties.view` tells which view it is |
 | `Finding` | `Finding` ([rules/base.py:31](../../backend/src/gridwright/rules/base.py#L31)) | `rule_id`, `severity`, `title`, `message`, `feeder_code`, `element_ids`, `suggestion` |
@@ -488,6 +503,7 @@ Browser storage (per viewer, best effort, wrapped in try/catch):
 | `meta` | `/meta` response (typical equipment, enums, LLM status) |
 | `tree` | hierarchy tree; `feeders`, `substations` are computed from it |
 | `view` | `'geo'` or `'schematic'` |
+| `threeD` | the map is shown in 3D: same view (`geo`), feeders and selection |
 | `activeFeeder`, `activeGeojson` | the focused feeder and its FeatureCollection (map view) |
 | `sldVersion` | bumped after edits, undo and agent actions; the SLD view reloads |
 | `overview`, `overviewLoading` | thin lines of every georeferenced feeder |
@@ -616,6 +632,7 @@ steps, its Change history, the [README](README.md) change log.
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | 3D view: `features/scene3d/` (lazy chunk), signal `threeD`, UI action `show_clearances`, view `3d` in `focus_feeder`, `set_view` and `show_overlay`, map commands `look` and `clearances`; feeder maps are requested once and four at a time | `features/scene3d/*`, `features/map/map-view.component.ts`, `core/workspace.store.ts`, `core/models.ts` |
 | 2026-12-27 | `open_panel` / `close_panel` `map_toolbar` fold the toolbar that is on screen (`toolbarCollapsed`), in both views; `mapToolbarOpen`, which no component read, is gone. "What can I say?" gives every command of a section its turn (`groupCommands`) | core/workspace.store.ts, features/voice/screen-context.ts, features/voice/voice-help.component.ts |
 | 2026-12-27 | Voice agent V4.4 ([28](28-voice-control.md) §11): the answer card, "Looking at the screen…", pictures of the map and the diagram. The tooltip of a control that was pressed stays away until the pointer has left it, and a tooltip opens on focus only for the keyboard (`tooltips.spec.ts`) | features/voice, features/map/map-picture.ts, features/sld/sld-view.component.ts, features/chat/composer, core/tooltips.ts, core/workspace.store.ts |
 | 2026-12-20 | Voice review fixes ([28](28-voice-control.md) §11): a `none` decision with `say` (the router's low-confidence "Did you say ...?") shows an info toast and does nothing else, in both modes; `/voice/status` `error` and a server `error` before `ready` explain the fallback ("loading the speech model", "rejected the app's API key", "busy with other sessions", else the code or message); `stop` closes the mic at once and waits for the server's close (`STOP_WAIT_MS` 30 s, was 6 s) applying every final meanwhile, "Finishing…" in the voice line, error toast at the cap; browser speech routed through `/voice/route` in both modes (dictate: only `dictate_off` / `stop` act, the rest typed; local "stop dictation" regex removed; a mode change no longer restarts the recogniser); live writing in dictate mode restored with `live-draft.ts` (`LiveDraft`: typed text + settled phrases awaiting their decision + words in progress, user edits win; Gridwright Voice partials per utterance id); `messageSent()` sends the draft as shown, forgets the live state, stops listening (Gridwright Voice `reset` + `stop`) and drops later finals; `STALE_AFTER_SEND_MS` 1.5 s; `VoiceDecision.low_confidence`, `VoiceStatus.error`; 104 specs in 16 files; initial bundle 1,232 kB with lazy voice chunks (voice-controller 11.4 kB incl. `LiveDraft`, gridwright-voice-session 6.2 kB, voice-help 5.0 kB) | frontend/src/app/features/voice/* (new live-draft.ts), core/models.ts, features/chat/composer/composer.component.ts |

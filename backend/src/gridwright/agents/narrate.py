@@ -35,14 +35,14 @@ def describe(tool: str, args: dict[str, Any]) -> str:
                 f" among {level}s" if level else " in the hierarchy"
             )
         case "hierarchy_overview":
-            return "Reviewing the hierarchy: zones, circles, divisions, substations and feeders"
+            return "Reviewing the hierarchy: regions, sub-regions, substations and feeders"
         case "create_hierarchy_element":
             parent = f" under {_v(a, 'parent_code')}" if _v(a, "parent_code") else ""
             return f"Creating {_v(a, 'level') or 'element'} {_v(a, 'name')}{parent}".replace("  ", " ")
         case "update_hierarchy_element":
             return f"Updating {_v(a, 'level') or 'element'} {_v(a, 'code') or _v(a, 'name')}".strip()
         case "list_feeders":
-            where = _v(a, "substation") or _v(a, "division")
+            where = _v(a, "substation") or _v(a, "sub_region")
             more = f" with at least {a['min_transformers']} DTs" if a.get("min_transformers") else ""
             return f"Listing feeders{' of ' + where if where else ''}{more}"
         case "feeder_summary":
@@ -89,6 +89,8 @@ def describe(tool: str, args: dict[str, Any]) -> str:
             return f"Applying the automatic fixes on {_feeder(a)}"
         case "run_load_flow":
             return f"Running a load flow on {_feeder(a)}: voltage drop, loading, losses"
+        case "check_clearances":
+            return f"Measuring how far the conductors of {_feeder(a)} are from the ground and from buildings"
         case "search_equipment" | "recommend_equipment":
             what = (_v(a, "type") or "equipment").replace("_", " ")
             q = f" matching {_v(a, 'query')}" if _v(a, "query") else ""
@@ -106,8 +108,10 @@ def describe(tool: str, args: dict[str, Any]) -> str:
         case "recall":
             return f"Recalling notes about {_v(a, 'query')}"
         case "change_view":
-            view = "the map" if a.get("view") == "geo" else "the single-line diagram"
-            return f"Showing {_feeder(a)} on {view}"
+            where = {"geo": "on the map", "3d": "in 3D"}.get(
+                a.get("view") or "", "on the single-line diagram"
+            )
+            return f"Showing {_feeder(a)} {where}"
         case "export_nahb":
             what = ", ".join(a.get("feeders") or []) or _v(a, "substation") or "the network"
             return f"Preparing a .nahb file of {what}"
@@ -185,6 +189,8 @@ def summarise(tool: str, output: dict[str, Any]) -> str:
                 f"Max voltage drop {output.get('max_voltage_drop_pct')}%, max current {output.get('max_current_a')} A, "
                 f"losses {output.get('losses_pct')}%"
             )
+        case "check_clearances":
+            return f"{output.get('findings', 0)} places too close, on {output.get('spans_checked', 0)} spans"
         case "create_hierarchy_element":
             created = output.get("created") or {}
             return f"{'Already existed' if output.get('existed') else 'Created'}: {created.get('name') or created.get('code')}"

@@ -29,7 +29,7 @@ TRAINING_DATA_DIR = REPO_ROOT / "training data"
 STATION = Substation(
     code="RVSD",
     name="RIVERSIDE GRID",
-    sub_division_code="UNASSIGNED-HILLTOP",
+    sub_region_code="HILLTOP",
     location=(77.2555, 28.7123),
     source_equipment_ids=("RIVERSIDE GRID_11KV",),
 )
@@ -107,6 +107,7 @@ def test_settings(tmp_path: Path) -> Settings:
         nahb_keys_file=None,
         local_llm_base_url=None,
         local_llm_vision=False,  # backend/.env may enable it for the user's proxy
+        scene_url=None,
         # V1-V3 routing (catalogue, Tier 2, chat); the voice agent's tests turn it on (tests/unit/test_voice_agent.py)
         voice_agent="off",
         # the services a developer runs beside the app; a test that needs one sets its own
