@@ -9,7 +9,8 @@ import { TOOLS, ToolDef } from './symbols';
 export type MapCommand =
   | { kind: 'fit'; bbox: [number, number, number, number] }
   | { kind: 'fly'; lonlat: [number, number]; zoom?: number }
-  | { kind: 'highlight'; ids: string[]; severity?: 'error' | 'warning' | 'info' }
+  /** Outline and frame elements. `quiet` leaves the drawer as it is; the diagram opens the properties otherwise. */
+  | { kind: 'highlight'; ids: string[]; severity?: 'error' | 'warning' | 'info'; quiet?: boolean }
   /** One zoom step in (+1) or out (-1), or an absolute level (map zoom; a percentage in the Schematic view). */
   | { kind: 'zoom'; step?: 1 | -1; level?: number }
   /** Drop the selection and highlights on the map and in the single-line diagram. */
@@ -22,10 +23,10 @@ export interface MapViewport {
   bbox: [number, number, number, number];
 }
 
-/** UI actions that only change what is shown: applying them does not refresh the feeder data or the diagram. */
+/** UI actions that only change what is shown, or refresh what they changed themselves (`network_changed`). */
 const VIEW_ONLY_ACTIONS = new Set<UiAction['type']>([
   'set_view', 'zoom', 'open_panel', 'close_panel', 'clear_selection', 'clear_route',
-  'select_elements', 'zoom_to_element', 'open_properties',
+  'select_elements', 'zoom_to_element', 'open_properties', 'network_changed',
 ]);
 
 /**
@@ -129,6 +130,10 @@ export class WorkspaceStore {
   readonly sketchAutoBuild = signal<string | null>(null);
   /** Device whose properties panel is open (type + id on the active feeder). */
   readonly selected = signal<{ type: string; id: string } | null>(null);
+  /** `selected` was set by voice while drawing or zooming: the properties do not open by themselves (app.ts). */
+  selectedQuietly: { type: string; id: string } | null = null;
+  /** Elements to outline that were named while the diagram editor was still loading; it takes them when it is there. */
+  outlineWaiting: { ids: string[]; quiet?: true } | null = null;
   /** What the SLD view reports for the footer: the feeder being edited and its save state (null outside it). */
   readonly sldStatus = signal<{ feeder: string | null; state: 'saved' | 'pending' | 'saving' | 'error'; label: string } | null>(null);
   /**
@@ -431,6 +436,9 @@ export class WorkspaceStore {
   private focusRequest = 0;
   private detailRequest = 0;
   private detailNoted = false;
+  /** Counts the lists of actions, and the last one whose voice edit is shown: a slow one does not come back over it. */
+  private actionLists = 0;
+  private changeShown = 0;
   private selectionRestored = false;
 
   private remember(key: string, fc: FeatureCollection): void {
@@ -550,6 +558,7 @@ export class WorkspaceStore {
 
   /** Execute UI actions sent by the agents. */
   async applyActions(actions: UiAction[]): Promise<void> {
+    const list = ++this.actionLists;
     // view-only actions (voice: views, panels, zoom) leave the data alone; anything else may follow an agent's edit
     const refresh = actions.some((a) => !VIEW_ONLY_ACTIONS.has(a.type));
     if (refresh) {
@@ -586,8 +595,10 @@ export class WorkspaceStore {
           this.selectElements(action.ids ?? []);
           break;
         case 'zoom_to_element':
-          // framed on the map, or selected and framed in the diagram (the views handle highlights so)
-          if (action.id) this.mapCommands.next({ kind: 'highlight', ids: [action.id], severity: 'info' });
+          if (action.id) this.pointAt([action.id]);
+          break;
+        case 'network_changed':
+          await this.showChange(action.feeder ?? this.activeFeeder(), action.ids ?? [], list);
           break;
         case 'open_properties':
           if (action.id) this.openProperties(action.id);
@@ -737,7 +748,35 @@ export class WorkspaceStore {
     if (!refs.length) return;
     const device = refs.length === 1 ? deviceOfRef(refs[0]) : null;
     if (device) this.selected.set(device);
-    this.mapCommands.next({ kind: 'highlight', ids: refs, severity: 'info' });
+    this.outline(refs);
+  }
+
+  /**
+   * Outline and frame elements without opening the drawer (`zoom_to_element`, and what was drawn by voice). They are
+   * "it" from here on: one device becomes the selected device, and nothing stays selected from before.
+   */
+  private pointAt(refs: string[]): void {
+    this.sldSelected.set([]); // the diagram reports its selection again once it shows them
+    this.selectedQuietly = refs.length === 1 ? deviceOfRef(refs[0]) : null;
+    this.selected.set(this.selectedQuietly);
+    if (refs.length) this.outline(refs, true);
+    else this.mapCommands.next({ kind: 'clear_selection' });
+  }
+
+  private outline(ids: string[], quiet?: true): void {
+    // the diagram is created when the Schematic view opens; until then this waits for it (SldViewComponent)
+    this.outlineWaiting = this.view() === 'schematic' && !this.sldStatus() ? { ids, quiet } : null;
+    this.mapCommands.next({ kind: 'highlight', ids, severity: 'info', ...(quiet && { quiet }) });
+  }
+
+  /** An edit made by voice is stored already: load the feeder again where it is shown, and frame what was drawn. */
+  private async showChange(feeder: string | null, refs: string[], list: number): Promise<void> {
+    if (!feeder) return;
+    this.networkChanged(feeder);
+    if (feeder !== this.activeFeeder() || list < this.changeShown) return; // a later edit is shown, and this one with it
+    this.changeShown = list;
+    await this.focusFeeder(feeder, this.view(), false, true);
+    if (list === this.changeShown && feeder === this.activeFeeder()) this.pointAt(refs); // else: a later one won
   }
 
   /** Select a device and open its properties (the voice agent's `open_properties`). */
@@ -748,7 +787,7 @@ export class WorkspaceStore {
       return;
     }
     this.selected.set(device);
-    this.mapCommands.next({ kind: 'highlight', ids: [ref], severity: 'info' });
+    this.outline([ref]);
     this.openDrawer('properties');
   }
 

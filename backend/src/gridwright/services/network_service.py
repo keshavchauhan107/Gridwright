@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -57,6 +58,8 @@ class NetworkService:
         self.params = params or RuleParams()
         self.defaults = defaults or {}
         self.rulebook = rulebook or RulebookService()
+        #: edits applied per feeder: what is derived from a feeder and kept is out of date once its number moves on
+        self.changes: Counter[str] = Counter()
 
     # ------------------------------------------------------------------ reads
     async def get(self, feeder_code: str) -> FeederNetwork:
@@ -89,6 +92,7 @@ class NetworkService:
         net = await self.store.get_network(feeder_code)
         new_net, inverse = apply_batch(net, cmds)
         await self.store.save_network(new_net)
+        self.changes[feeder_code] += 1
         record = await self.store.append_commands(
             CommandRecord(
                 id=0,
@@ -112,16 +116,27 @@ class NetworkService:
             validation=report.summary() if report else None,
         )
 
-    async def undo(self, feeder_code: str, *, actor: str = "user") -> ChangeResult:
+    async def undoable(self, feeder_code: str) -> CommandRecord:
+        """The change :meth:`undo` would take back; an error when there is none, or when it created the feeder."""
         history = await self.store.history(feeder_code, limit=200)
         record = next((r for r in history if not r.undone and r.actor != "undo"), None)
         if record is None:
             raise NotFoundError(f"Nothing to undo on {feeder_code!r}")
         if record.commands and record.commands[0].get("op") in ("build_feeder", "import_sketch"):
             raise ValidationFailedError("Undoing a feeder creation deletes it; delete the feeder instead")
+        return record
+
+    async def undo(
+        self, feeder_code: str, *, actor: str = "user", validate_after: bool = True
+    ) -> ChangeResult:
+        record = await self.undoable(feeder_code)
         inverse = list(COMMANDS_ADAPTER.validate_python(record.inverse))
         result = await self.apply(
-            feeder_code, inverse, actor="undo", summary=f"Undo #{record.id}: {record.summary}"
+            feeder_code,
+            inverse,
+            actor="undo",
+            summary=f"Undo #{record.id}: {record.summary}",
+            validate_after=validate_after,
         )
         await self.store.mark_undone(record.id)
         return result

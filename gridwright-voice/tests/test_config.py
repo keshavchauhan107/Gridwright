@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
 from pydantic import ValidationError
 
+from gridwright_voice import cli, stt
 from gridwright_voice.config import PROJECT_DIR, Settings, resolve_model, whisper_language
 from gridwright_voice.stt import MAX_HOTWORDS, MAX_PROMPT_CHARS, options_for
 from synth import make_settings
@@ -11,12 +16,52 @@ from synth import make_settings
 def test_defaults_match_the_design() -> None:
     s = Settings(_env_file=None)  # type: ignore[call-arg]
     assert s.port == 8096
-    assert (s.partial_interval_ms, s.silence_ms, s.min_speech_ms, s.max_utterance_s) == (600, 500, 200, 15.0)
+    assert (s.partial_interval_ms, s.silence_ms, s.min_speech_ms, s.max_utterance_s) == (600, 500, 120, 15.0)
     assert s.sample_rate == 16000
     assert s.model == "auto"
     assert s.language == "en"
     # models are large: never inside the repo (OneDrive)
     assert PROJECT_DIR not in s.models_dir.parents
+
+
+@pytest.mark.parametrize(("cores", "logical", "threads"), [(4, 8, 4), (10, 12, 8), (None, 6, 6)])
+def test_one_thread_per_core_at_most_eight(
+    cores: int | None, logical: int, threads: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stt, "physical_cores", lambda: cores)
+    monkeypatch.setattr(os, "cpu_count", lambda: logical)
+    assert (stt.cpu_threads(0), stt.cpu_threads(3)) == (threads, 3)
+
+
+def test_the_cores_of_this_machine() -> None:
+    cores = stt.physical_cores()
+    assert cores is None or 1 <= cores <= (os.cpu_count() or cores)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_the_priority_is_raised() -> None:
+    code = """
+import ctypes
+from gridwright_voice.stt import raise_priority
+kernel = ctypes.windll.kernel32
+print(raise_priority())
+kernel.GetPriorityClass.argtypes = (ctypes.c_void_p,)
+print(kernel.GetPriorityClass(kernel.GetCurrentProcess()))
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # noqa: S603
+    assert done.stdout.split() == ["True", str(0x8000)]
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_serve_raises_the_priority_when_it_may(wanted: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    raised: list[bool] = []
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(stt, "raise_priority", lambda: raised.append(True))
+    monkeypatch.setattr(cli, "get_settings", lambda: make_settings(raise_priority=wanted))
+    cli.serve(port=None, host=None)
+    assert raised == [True] * wanted
 
 
 def test_auto_on_cpu_is_small_int8() -> None:

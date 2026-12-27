@@ -99,6 +99,27 @@ describe('applyDecision (docs/voice-control.md §6)', () => {
     expect(t.notices).toEqual([]);
   });
 
+  it('an edit that could not be stored: an error, and the feeder as it is', () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'network_changed', feeder: 'F1', ids: [] }];
+    const failed = decision({ kind: 'ui', tier: 4, text: 'add a line', actions, say: 'Someone else changed the feeder', failed: true });
+    expect(applyDecision(failed, 'command', t)).toBeNull(); // nothing was recognised and done
+    expect(t.notices).toEqual([{ text: 'Someone else changed the feeder', tone: 'error' }]);
+    expect(t.actions).toEqual([actions]);
+    applyDecision(decision({ kind: 'none', text: 'zoom in', say: 'No answer', failed: true }), 'command', t);
+    expect(t.notices.pop()).toEqual({ text: 'No answer', tone: 'error' });
+  });
+
+  it('an edit that is stored is shown even if dictation was switched on in the meantime', () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'network_changed', feeder: 'F1', ids: ['line:L1'] }];
+    const drawn = decision({ kind: 'ui', tier: 4, text: 'add a line', actions, say: 'Added a line' });
+    expect(typesIntoDraft(drawn, 'dictate')).toBe(false);
+    expect(applyDecision(drawn, 'dictate', t)).toBe('Added a line');
+    expect(t.actions).toEqual([actions]);
+    expect(t.dictated).toEqual([]);
+  });
+
   it('chat: does not send while the assistant is answering', () => {
     const t = new FakeTarget();
     t.busy = true;

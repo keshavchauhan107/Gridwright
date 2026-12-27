@@ -33,8 +33,8 @@ async def status(services: ServicesDep) -> dict[str, Any]:
 @router.get("/commands")
 async def commands(services: ServicesDep) -> dict[str, Any]:
     """The spoken commands for the "What can I say?" help: id, kind, examples and the spoken confirmation."""
-    catalogue = voice_runtime(services).catalogue
-    return {"version": catalogue.version, "commands": [c.help() for c in catalogue.commands]}
+    runtime = voice_runtime(services)
+    return {"version": runtime.catalogue.version, "commands": runtime.help()}
 
 
 @router.post("/route", response_model=VoiceDecision)
@@ -48,6 +48,8 @@ async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
         avg_logprob=body.avg_logprob,
         no_speech_prob=body.no_speech_prob,
         thread_id=body.thread_id,
+        session_id=body.session_id,
+        mode=body.mode,
     )
 
 

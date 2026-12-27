@@ -54,7 +54,7 @@ sequenceDiagram
     C->>VC: import('./voice-controller'), start()
     VC->>P: WS /api/v1/voice/stream + {"type":"start","language","context":{ScreenContext},"thread_id"}
     P->>R: warm() - feeder names load in the background
-    P->>V: WS /v1/stream + {"type":"start","sample_rate":16000,"language","prompt","hotwords"}
+    P->>V: WS /v1/stream + {"type":"start","sample_rate":16000,"language","prompt"}
     V-->>P: {"type":"ready",...}
     P-->>VC: ready (relayed unchanged; the browser waited at most 20 s)
     VC->>VC: getUserMedia -> AudioWorklet (2048 samples) -> Pcm16Downsampler 16 kHz
@@ -107,13 +107,13 @@ sequenceDiagram
     participant E as SttRunner -> faster-whisper
     WS->>S: feed(PCM16 frame) - decode, resample to 16 kHz
     S->>G: push(audio): speech probability per 32 ms frame
-    G-->>S: SpeechStarted (>= 200 ms of speech)
+    G-->>S: SpeechStarted (>= 120 ms of speech)
     S-->>WS: emit speech_start {utterance_id, at_ms}
     G-->>S: PartialDue every 600 ms of speech (only if the engine keeps up with the interval)
     S->>E: run(audio so far, fast options) - one partial at a time
     E-->>S: text -> emit partial
     G-->>S: UtteranceEnded (500 ms silence, 15 s max, or stop)
-    S->>E: run(utterance audio, prompt + hotwords, greedy) - finals chained in utterance order
+    S->>E: run(utterance audio, prompt, at most 24 + 25 tokens per second) - finals chained in utterance order
     E-->>S: Transcription (text, avg_logprob, no_speech_prob)
     S-->>WS: emit final {utterance_id, text, language, audio_ms, latency_ms, avg_logprob, no_speech_prob}
 ```
@@ -205,12 +205,10 @@ sequenceDiagram
 11. It starts `runtime.warm()` (feeder index) and opens the upstream with `GridVoiceClient.open_stream(start)`:
     `websockets` connects to `ws://<host>/v1/stream` (from `GRIDWRIGHT_VOICE_URL`, `https` → `wss`) with `X-API-Key`
     when `GRIDWRIGHT_VOICE_API_KEY` is set, no proxy, no compression, an open timeout of
-    `GRIDWRIGHT_VOICE_TIMEOUT_SECONDS`, and sends `{"type":"start","sample_rate":16000,"language","prompt","hotwords"}`:
+    `GRIDWRIGHT_VOICE_TIMEOUT_SECONDS`, and sends `{"type":"start","sample_rate":16000,"language","prompt"}`:
     - `language`: the browser's choice when it is `en`, `hi` or `auto`, else `GRIDWRIGHT_VOICE_LANGUAGE`;
-    - `prompt`: `Catalogue.prompt([active feeder name, active feeder code])`: "Grid planning terms: ... Commands:
-      switch to schematic, ..." (at most 600 characters; the examples of the control commands and of undo are left
-      out, F1; `PROMPT_SKIP`);
-    - `hotwords`: the catalogue's `vocabulary`.
+    - `prompt`: `Catalogue.prompt([active feeder name, active feeder code])`: "Grid planning terms: ..." (the names and the
+      catalogue's `vocabulary`), then the sentences of `spoken` ("Validate the feeder. ..."), at most 900 characters.
     Not configured or not reachable → `{"type":"error","code":"engine_unavailable","message"}` and close **1013**; the
     browser switches to Web Speech. Any upstream `error` event before `ready` (`unauthorised`, `busy`, ...) is logged
     at warning with its code and message, and the upstream close code is kept in the message (F2). When Gridwright Voice
@@ -231,7 +229,8 @@ sequenceDiagram
       asks the model that hears at once (`runtime.start_agent`); a view change it answers goes to the browser as an
       `agent` event without waiting for Whisper (`_apply_early`). Each `final` is decided in its own task, so partials
       keep flowing, and the finals are still sent in utterance order; a view change already applied is confirmed
-      (`applied`) or corrected. In dictate mode only the catalogue routes (nothing goes to the agent).
+      (`applied`) or taken back, and the answer on the audio goes along as a second reading of the words (`early`, step 18).
+      In dictate mode only the catalogue routes (nothing goes to the agent).
 13. **Stop (F4)**: after the browser's `stop`, the proxy relays until Gridwright Voice has flushed and closed (cap 30 s), then
     closes the browser socket with 1000. When Gridwright Voice breaks off (`DependencyUnavailableError` from `events()` or a
     send), the browser gets `engine_unavailable` and close 1013. When the browser goes away, the upstream is closed.
@@ -251,7 +250,7 @@ sequenceDiagram
 15. **`StreamSession`** ([session.py](../../gridwright-voice/src/gridwright_voice/session.py)): `Pcm16Decoder` → `StreamResampler`
     (any rate → 16 kHz) → `Segmenter`, which runs the VAD (`SileroVad`, the ONNX model bundled with faster-whisper, or
     `EnergyVad`; [vad.py](../../gridwright-voice/src/gridwright_voice/vad.py)) on 32 ms frames with hysteresis. Speech of at least
-    `GRIDWRIGHT_VOICE_MIN_SPEECH_MS` (200) opens an utterance (`speech_start`); `GRIDWRIGHT_VOICE_SILENCE_MS` (500) of silence,
+    `GRIDWRIGHT_VOICE_MIN_SPEECH_MS` (120) opens an utterance (`speech_start`); `GRIDWRIGHT_VOICE_SILENCE_MS` (500) of silence,
     `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S` (15) or `stop` ends it, keeping 200 ms of trailing silence. V4: the end is announced
     at once as `speech_end {utterance_id, start_ms, end_ms}`, before transcription, with where the utterance's audio lies
     on the stream's audio clock; the `final` repeats `start_ms` / `end_ms`.
@@ -259,7 +258,10 @@ sequenceDiagram
     1) for the blocking CTranslate2 calls. Partials run every `GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS` (600) of speech, one at a
     time, only while the engine's recent calls keep up with the interval and never once the speaker pauses; a partial
     whose utterance has ended is dropped. Finals are chained in utterance order; `FasterWhisperStt.transcribe` runs
-    greedy decoding at temperature 0 with the main app's `prompt` as `initial_prompt` and its `hotwords`,
+    at temperature 0 with the main app's `prompt` as `initial_prompt`, no more tokens than can be said in the utterance
+    (`max_new_tokens`; a repeated phrase is cut to one, `without_loop`); a final the quick pass is unsure of (`avg_logprob`
+    under −0.35) is decoded once more with a beam of 5, a single word without the prompt, which would make one of its own
+    sentences of it;
     `vad_filter=False` (Silero already cut the utterance), and faster-whisper's default `no_speech_threshold` /
     `log_prob_threshold` as the first line against hallucinations. The `final` carries `text`, `language`,
     `audio_ms`, `latency_ms`, `avg_logprob` and `no_speech_prob` (both `null` when nothing was recognised).
@@ -282,7 +284,15 @@ sequenceDiagram
     one call to the `voice` role, whose checked tool calls become a tier-4 decision of the usual kinds (`ui`, `chat` with
     the UI actions first, `none` with an answer or a question); the gate applies to it; without an agent, or when it
     fails (timeout, free allowance used up, nothing usable), the catalogue's decision stands, and Tier 2 runs only with
-    `GRIDWRIGHT_VOICE_AGENT=off`. `POST /voice/route` passes `thread_id`, so the agent's recent turns are kept per thread.
+    `GRIDWRIGHT_VOICE_AGENT=off`. V4.3: the recent turns, and what was drawn and asked, are kept per browser tab
+    (`session_id` in `start` and `POST /voice/route`; the thread without one). The answer to an open question and "undo" are
+    read by code first. A number or a name that only the model on the audio caught, or a step that got lost, has the reading
+    model asked once more ([early.py](../../backend/src/gridwright/voice/early.py),
+    [wording.py](../../backend/src/gridwright/voice/drawing/wording.py)); the edits of a reply are checked against the words that were said
+    ([wording.py](../../backend/src/gridwright/voice/drawing/wording.py)), tried on a copy
+    ([toolbox.py](../../backend/src/gridwright/voice/toolbox.py),
+    [draft.py](../../backend/src/gridwright/voice/drawing/draft.py)) and applied as one batch before the decision goes out
+    ([edits.py](../../backend/src/gridwright/voice/drawing/edits.py)), which then carries `network_changed`.
 19. **Normalise** ([normalise.py](../../backend/src/gridwright/voice/normalise.py)): lower case; `%` → ` percent`; `-`,
     `_` and `/` → spaces; punctuation dropped (a `.` only between digits is kept); catalogue `corrections` ("bus bar"
     → busbar, "load flaw" → load flow, "s l d" → sld); `noise` words (uh, um) removed anywhere; `fillers` (please,
@@ -380,7 +390,8 @@ sequenceDiagram
 27. **`startBrowser()`**: without the Web Speech API (Firefox) an error toast says to use Chrome or Edge. Otherwise a
     `VoiceInput` (continuous recognition, `en-IN` fallback locale, restarted after pauses) is created. The browser
     engine behaves like Gridwright Voice in both modes (F7): every settled phrase goes to `VoiceController.route()` →
-    `POST /voice/route {text, context, thread_id}` (no confidence fields, so no gate) and the decision is applied as
+    `POST /voice/route {text, context, thread_id, session_id, mode}`, one phrase after the other (no confidence fields,
+    so no gate; dictated phrases are never the voice agent's), and the decision is applied as
     in 4.6 — in command mode nothing is typed; in dictate mode only `control.dictate_off` and `control.stop` act and
     every other decision's transcript is typed into the draft through `LiveDraft` (interim words live after the typed
     text, the settled phrase kept while it is routed). When `/voice/route` fails (older server) the text is typed (dictate) or sent to the assistant as a
@@ -445,7 +456,7 @@ GET /api/v1/voice/status
 200 {"engine": "browser", "configured": true, "reachable": false, "model": null, "language": "en", "error": null}
 ```
 
-Browser → proxy on the stream: `start {type, language, context, thread_id}`, binary PCM16LE 16 kHz, `context
+Browser → proxy on the stream: `start {type, language, context, thread_id, session_id, mode}`, binary PCM16LE 16 kHz, `context
 {type, context}`, `stop`. Stream events to the browser: Gridwright Voice's `ready`, `speech_start`, `partial`, `error`
 unchanged; `final` plus `decision`; the proxy's own `error` codes `engine_unavailable` (close 1013), `bad_request`
 (close 1008), `bad_message` (stream goes on), `internal_error` (close 1013), `unavailable` (app still starting,
@@ -460,11 +471,11 @@ UI actions a `ui` decision may carry: the ten earlier ones plus `set_view`, `zoo
 (F8, `ACTION_VALUES` in `catalogue.py`): `view` in the known views (`set_view`, `focus_feeder`), `zoom` a known step
 or a slot placeholder, `panel` a known panel (`close_panel` also `all`).
 
-V1 catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.3, 31 commands):
+V1 catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.4, 32 commands):
 
 | Kind | Commands |
 |---|---|
-| ui (17) | `view.schematic`, `view.geo`, `zoom.in`, `zoom.out`, `zoom.fit`, `zoom.level` (geo), `zoom.percent` (Schematic), `panel.close_all`, `panel.open`, `panel.close`, `selection.clear`, `route.clear`, `overlay.clear`, `overlay.clear_named`, `overlay.show`, `feeder.open_view`, `feeder.open` |
+| ui (18) | `view.schematic`, `view.geo`, `zoom.in`, `zoom.out`, `zoom.fit`, `zoom.selected`, `zoom.level` (geo), `zoom.percent` (Schematic), `panel.close_all`, `panel.open`, `panel.close`, `selection.clear`, `route.clear`, `overlay.clear`, `overlay.clear_named`, `overlay.show`, `feeder.open_view`, `feeder.open` |
 | chat (6) | `study.load_flow`, `feeder.validate`, `edit.undo` (the feeder on screen), `study.what_if_load`, `study.what_if_load_drop` (all `builtin::planner`), `study.run` (`{study_model}`: the planner, or the user's model for motor starting, microgrid and DER impact) |
 | control (8) | `control.new_chat`, `control.dictate_on`, `control.dictate_off`, `control.stop`, `control.cancel`, `control.confirm`, `control.reject`, `control.help` |
 
@@ -539,9 +550,8 @@ Backend constants:
   `OVERLAY_NAMES` (display names for `say`; the drawer is "side panel"); `ZOOM_LEVEL_RANGE = (0, 22)`,
   `ZOOM_PERCENT_RANGE = (10, 800)`; `STUDY_TYPES`, `STUDY_WORDS`, `PLANNER_MODEL = "builtin::planner"` (equal to
   `agents.service.BUILTIN_PLANNER`, a test checks); `SLOT_EXTRAS` (derived slots per resolver).
-- catalogue.py: `PROMPT_MAX_CHARS = 600`, `PROMPT_SKIP = {"edit.undo"}` (left out of the Whisper prompt besides the
-  controls; examples that name a feeder or have 3+ digits are skipped too, C4, and the chat commands come first),
-  `ACTION_VALUES` (allowed literal action values per action type and field).
+- catalogue.py: `PROMPT_MAX_CHARS = 900` (long names push out terms, never the sentences of `spoken`), `ACTION_VALUES`
+  (allowed literal action values per action type and field).
 - context.py: `SUMMARY_MAX_CHARS = 600`, `SELECTION_MAX = 50`.
 
 Frontend constants: `RECOGNISED_MS = 2600` (voice.service.ts, how long "✓ command" shows); `CONTEXT_DEBOUNCE_MS = 400`
@@ -553,9 +563,10 @@ tab 32, status 32` (screen-context.ts); `DIAGRAM_ZOOM_STEP = 1.4` (sld-view.comp
 Schematic view). `proxy.conf.json` has `ws: true` so `ng serve` proxies the WebSocket.
 
 Service settings (`gridwright-voice/.env.example`, prefix `GRIDWRIGHT_VOICE_`): `MODEL` (`auto`; `base` recommended on a CPU
-laptop), `DEVICE`, `COMPUTE_TYPE`, `LANGUAGE`, `BEAM_SIZE` 1, `CPU_THREADS` 0 (= up to 8), `STT_WORKERS` 1,
-`MODELS_DIR`, `PRELOAD` true, `VAD` auto, `VAD_THRESHOLD` 0.5, `PARTIAL_INTERVAL_MS` 600, `SILENCE_MS` 500,
-`MIN_SPEECH_MS` 200, `MAX_UTTERANCE_S` 15, `SAMPLE_RATE` 16000, `MAX_SESSIONS` 4, `API_KEY`, `HOST`, `PORT` 8096.
+laptop), `DEVICE`, `COMPUTE_TYPE`, `LANGUAGE`, `BEAM_SIZE` 5, `CPU_THREADS` 0 (= one per core), `RAISE_PRIORITY` true
+(`serve` before ordinary programs, on Windows), `STT_WORKERS` 1, `MODELS_DIR`, `PRELOAD` true, `VAD` auto,
+`VAD_THRESHOLD` 0.5, `PARTIAL_INTERVAL_MS` 600, `SILENCE_MS` 500, `MIN_SPEECH_MS` 120, `MAX_UTTERANCE_S` 15,
+`SAMPLE_RATE` 16000, `MAX_SESSIONS` 4, `API_KEY`, `HOST`, `PORT` 8096.
 
 ## 9. Tests
 
@@ -568,7 +579,7 @@ tests after review round 3 and the coordinator's check (226 before). The whole b
 
 | File | What it covers |
 |---|---|
-| [test_voice_catalogue.py](../../backend/tests/unit/test_voice_catalogue.py) | every catalogue example routes to its own command (one case per example; `zoom.percent` in the Schematic view); every pattern is matched by one of its command's examples (C11, one case per pattern); the prompt names no feeder and has no 3+ digit run, and with the active feeder still holds the chat examples within 600 characters (C4); `STUDY_TYPES` are Gridwright Study ids (all but `powerflow`) and `PLANNER_MODEL` equals `BUILTIN_PLANNER`; a `model` template with an unknown slot is rejected; V1 coverage; catalogue actions ⊆ `UI_ACTION_TYPES`; action field values (`view`, `zoom`, `panel`) validated at load (F8); `UiAction.type` in `models.ts` equals `UI_ACTION_TYPES` (drift); hotwords and prompt (no control or undo examples); help lists every command; invalid catalogues rejected |
+| [test_voice_catalogue.py](../../backend/tests/unit/test_voice_catalogue.py) | every catalogue example routes to its own command (one case per example; `zoom.percent` in the Schematic view); every pattern is matched by one of its command's examples (C11, one case per pattern); the prompt starts with the active feeder and ends with the sentences, however long the names are, names no other feeder (C4) and has no word that acts on its own (F1); `STUDY_TYPES` are Gridwright Study ids (all but `powerflow`) and `PLANNER_MODEL` equals `BUILTIN_PLANNER`; a `model` template with an unknown slot is rejected; V1 coverage; catalogue actions ⊆ `UI_ACTION_TYPES`; action field values (`view`, `zoom`, `panel`) validated at load (F8); `UiAction.type` in `models.ts` equals `UI_ACTION_TYPES` (drift); help lists every command; invalid catalogues rejected |
 | [test_voice_router.py](../../backend/tests/unit/test_voice_router.py) | fillers, punctuation, corrections, noise → none; feeder names (code, name, underscores, spoken digits, number words, misheard), strictness (F5: "ASHB 1" and "ashbrook" unresolved, "RIVERBEND WTP I" and "2LK1 11KV 081899" resolve; a name said exactly resolves, two "STONEBRIDGE" stay unresolved; a prefix is no match; the runner-up must be clearly behind), ambiguous/unknown → chat; "this feeder" → active; word numbers; `zoom.level` as a level and as a percentage; `say` display names; overlays need a study; views and panels; unmatched → tier 3; controls; the confidence gate (F1: `ui` / `dictate` stand, `control` / `chat` → `none` with `low_confidence` and "Did you say"); 5,000-feeder index stays under 50 ms per route. Review round 3 (`TestReviewRound3`): a question never confirms or rejects (C1); zoom per view and unit, other combinations → chat (C2); grammatical numbers and two numbers → chat (C3); the load drop and the planner's 0.9 factor (C5); every study type's id, `say`, chat text and model, checked against the real `RulePlanner.reply` with a recording `run_step` (C6); unknown study names → chat; the common phrasings (C7); Roman numerals and spelled codes (C8); undo names its feeder, none open → chat (C9); the gated `say` and "side panel" (C10) |
 | [test_voice_context.py](../../backend/tests/unit/test_voice_context.py) | old `UiContext` body valid; unknown fields dropped; caps; summary order, rounding, 600-character cap with valid JSON; the agent sees the `Screen:` line; only `active_feeder` stored |
 | [test_voice_api.py](../../backend/tests/unit/test_voice_api.py) | `/voice/route` (with and without the confidence fields), `/voice/status` (unconfigured, healthy and cached, down, `loaded: false` → `error: "loading"`, `auth: "invalid"` → `error: "unauthorised"`, `degraded` → `error: "degraded"`, the key sent on `/health`, one shared HTTP client per runtime), `/voice/commands`, chat message with a full screen context; stream proxy with a fake Gridwright Voice: relay, latest context in the decision, confidence passed to the router, audio forwarded, `stop` relays until the upstream closes then 1000 (F4); not configured / unreachable / broken off → `engine_unavailable` + 1013; upstream `unauthorised` / `busy` logged and the status cached (F2); a refusal while opening gives the upstream `error` then `engine_unavailable`; no start → 1008; API key; `GridVoiceClient` against a real `websockets` server (API key header, start, audio, final, close 1000) and with nothing listening |
@@ -608,7 +619,7 @@ findings became fixes: "open feeder ashbrook" heard as "ASHB 1" opened `MAPL-11K
 - **New spoken command**: add it to `catalogue.yaml` (id, kind, patterns, slots, examples, actions / chat / control,
   say with display names), keep the examples realistic (they are test cases and the help text), and bump `version`.
   A `ui` command may only use `UI_ACTION_TYPES` and known action values (the load-time validation fails otherwise).
-  Control commands and `edit.undo` (`PROMPT_SKIP`) are kept out of the Whisper prompt on purpose.
+  The Whisper prompt has sentences of its own (`spoken`); words that act on their own stay out of it on purpose.
 - **New UI action**: add it to `VOICE_UI_ACTION_TYPES` in `voice/actions.py`, to `UiAction` in
   `frontend/src/app/core/models.ts` and to `WorkspaceStore.applyActions` (and `workspace.store.spec.ts`), and to
   docs/voice-control.md section 6.1; the drift test fails until both lists match.
@@ -637,6 +648,8 @@ findings became fixes: "open feeder ashbrook" heard as "ASHB 1" opened `MAPL-11K
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | The prompt for Whisper: the vocabulary as a list, then the plain sentences of `spoken`; no `hotwords` in `start` (step 12, 8, 10). A final the quick pass is unsure of is decoded again with a beam of 5, a single word without the prompt; a transcript has at most as many tokens as can be said in the clip, and what a stuck model repeats is cut (step 16). Speech counts from 120 ms, so that a quick "no" is heard (step 15), and `serve` raises its priority on Windows: on a busy machine a command took up to a minute without it. The answer on the audio and the transcript are held against each other (step 18, [voice-agent.md](../voice-agent.md) section 4). |
+| 2026-12-26 | V4.3 ([voice-agent.md](../voice-agent.md)): drawing by voice (step 18), one voice session per browser tab, the open question with Yes / No buttons in the composer, phrases of browser speech routed one after the other with their mode, catalogue 2026.12.4 (8). |
 | 2026-12-25 | V4.2 ([voice-agent.md](../voice-agent.md), ADR 0016): Gridwright Voice's `speech_end` (step 15); the proxy's audio ring, early agent call and per-final decision tasks, the browser's `mode` (step 12); `VoiceRuntime.decide` and the voice agent (step 18); the new UI actions `select_elements`, `zoom_to_element`, `open_properties`, a `chat` decision's actions applied first, and "Working…" in the voice line on `speech_end` (frontend). |
 | 2026-12-20 | Coordinator check after round 3: `overlay.clear_named` uses the resolver `overlay_named`, which refuses "remove" and the bare network words in `AMBIGUOUS_OVERLAY_WORDS` (load, fault, dip, loss, placement), so "remove the load" goes to the chat (step 21, 8); 518 voice tests (9). |
 | 2026-12-20 | **Review round 3** (two reviewers ran the router on ~320 transcripts): step 20 (a "?" skips confirm / reject, C1; `study.run`'s model per study type), step 21 (`study_type`, strict `number`, `zoom_level` / `zoom_percent`, Roman numerals and spelled codes in feeder names), step 22 (more unresolved cases), step 24 (the gated `say` without end punctuation); catalogue 2026.12.3 with 31 commands (`zoom.percent`, `overlay.clear_named`, `study.what_if_load_drop`; undo names its feeder; common phrasings; an example per pattern) (5); constants (8); 513 voice tests, the unit suite 983 passed, 1 failed (9). The rule planner reads "decreases", "reduces", "drops", "falls", "goes down" as a load decrease (`rules_planner._study_intent`). |

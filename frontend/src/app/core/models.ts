@@ -90,13 +90,14 @@ export interface StudyOverlay {
 export type UiPanel = 'chat' | 'drawer' | 'hierarchy' | 'layers' | 'search' | 'findings' | 'properties' | 'map_toolbar';
 
 export interface UiAction {
-  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties';
+  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties' | 'network_changed';
   /** Panel to open (open_panel) or close (close_panel, which also takes "all"). */
   panel?: UiPanel | 'all';
   /**
    * The voice agent's element actions (docs/voice-agent.md §12) name elements by ref, as validation findings do:
    * `<device type>:<id>` (transformer:TR-7), `node:<id>`, `section:<id>`. select_elements: `ids`;
-   * zoom_to_element and open_properties: `id`.
+   * zoom_to_element and open_properties: `id`. network_changed (an edit made by voice, already stored): the
+   * `feeder` to load again and the `ids` that were drawn or changed.
    */
   ids?: string[];
   id?: string;
@@ -185,6 +186,14 @@ export interface VoiceDecision {
   low_confidence?: boolean;
   /** Already carried out from the stream's `agent` event, before the transcript was there: shown, not done again. */
   applied?: boolean;
+  /**
+   * The app's open question: `confirm` is answered by yes or no (said, or the buttons, which send the word), `answer`
+   * by anything else ("75 kVA"). It may be an earlier decision's question, still open after a look around.
+   */
+  ask?: 'confirm' | 'answer' | null;
+  question?: string | null;
+  /** An edit could not be stored: `say` tells why. */
+  failed?: boolean;
 }
 
 export interface ChatMessage {

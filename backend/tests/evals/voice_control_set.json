@@ -37,7 +37,6 @@
     {"said": "show the voltages on the map", "screen": {"last_study_id": "st_1"}, "expect": [{"actions": [{"type": "show_overlay", "study_id": "st_1", "overlay": "voltage"}]}]},
     {"said": "hide the results", "screen": {"overlay": {"study_id": "st_1", "name": "voltage"}, "last_study_id": "st_1"}, "expect": [{"actions": [{"type": "clear_overlay"}]}]},
     {"said": "run a load flow", "expect": [{"kind": "chat"}]},
-    {"said": "add a 250 kVA transformer below the selected breaker", "screen": {"selected": {"type": "breaker", "id": "BRK-1"}}, "expect": [{"kind": "chat"}]},
     {"said": "what if the load grows by twenty percent", "expect": [{"kind": "chat"}]},
     {"said": "select the 250 kVA transformer", "expect": [{"kind": "none", "say_contains": "Which one"}]},
     {"said": "which feeder am I looking at", "expect": [{"kind": "none", "say_contains": "FEEDER ONE"}, {"kind": "none", "say_contains": "Feeder One"}, {"kind": "none", "say_contains": "RVSD"}]},
@@ -69,13 +68,12 @@
     {"said": "colour the map by loading", "screen": {"last_study_id": "st_1"}, "expect": [{"actions": [{"type": "show_overlay", "study_id": "st_1", "overlay": "loading"}]}]},
     {"said": "take the study colours off the map", "screen": {"overlay": {"study_id": "st_1", "name": "voltage"}, "last_study_id": "st_1"}, "expect": [{"actions": [{"type": "clear_overlay"}]}]},
     {"said": "check this feeder for problems", "expect": [{"kind": "chat"}]},
-    {"said": "put a fuse before TR 2", "expect": [{"kind": "chat"}]},
-    {"said": "change the rating of TR 7 to 1000 kVA", "expect": [{"kind": "chat"}]},
     {"said": "how much solar can this feeder take", "expect": [{"kind": "chat"}]},
     {"said": "go to the 250 kVA transformer", "expect": [{"kind": "none", "say_contains": "Which one"}]},
     {"said": "am I on the map or the schematic", "expect": [{"kind": "none", "say_contains": "map"}, {"kind": "none", "say_contains": "Map"}]},
     {"said": "select the recloser", "expect": [{"kind": "none", "say_contains": "There is no recloser"}]},
     {"said": "open the Lakeside feeder", "expect": [{"kind": "none", "say_contains": "could not find"}, {"kind": "none", "say_contains": "?"}]},
-    {"said": "approve it", "expect": [{"kind": "control"}, {"kind": "none"}]}
+    {"said": "approve it", "expect": [{"kind": "control"}, {"kind": "none"}]},
+    {"said": "where is the breaker", "expect": [{"actions": [{"type": "zoom_to_element", "id": "breaker:BRK-1"}]}, {"actions": [{"type": "select_elements", "ids": ["breaker:BRK-1"]}]}]}
   ]
 }

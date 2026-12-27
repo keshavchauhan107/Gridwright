@@ -358,8 +358,7 @@ def test_stream_relays_events_and_adds_the_decision(
     assert decision["chat_text"] == "Run a load flow on feeder HLTP-11KV-000002"
     upstream = upstreams[0]
     assert upstream.start["sample_rate"] == 16000 and upstream.start["language"] == "en"
-    assert "busbar" in upstream.start["hotwords"] and "FEEDER ONE" in upstream.start["prompt"]
-    assert len(upstream.start["prompt"]) <= 600
+    assert upstream.start["prompt"].startswith("Grid planning terms: FEEDER ONE, ")
     assert bytes(upstream.audio) == b"\x01\x00" * 320 + b"\x02\x00" * 160
     assert upstream.messages == [{"type": "stop"}] and upstream.closed
 

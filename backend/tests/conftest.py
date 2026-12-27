@@ -107,6 +107,10 @@ def test_settings(tmp_path: Path) -> Settings:
         local_llm_vision=False,  # backend/.env may enable it for the user's proxy
         # V1-V3 routing (catalogue, Tier 2, chat); the voice agent's tests turn it on (tests/unit/test_voice_agent.py)
         voice_agent="off",
+        # the services a developer runs beside the app; a test that needs one sets its own
+        vision_url=None,
+        study_url=None,
+        voice_url=None,
         static_dir=tmp_path / "no-frontend",
         rate_limit_per_minute=0,
     )

@@ -46,8 +46,8 @@ from gridwright.sld.document import (
     wire_id,
 )
 from gridwright.sld.geometry import BusHint, ElementHint, GeometryHints, diagram_from_geometry
-from gridwright.sld.layout import COLUMN
-from gridwright.sld.render import from_legacy, load_document
+from gridwright.sld.layout import COLUMN, auto_layout
+from gridwright.sld.render import bar_directions, from_legacy, load_document
 from gridwright.store.memory import MemoryStore
 
 REPO = Path(__file__).resolve().parents[3]
@@ -111,6 +111,25 @@ def _orthogonal_on_grid(d: DiagramFile) -> None:
             )
             if "." in end:
                 assert at[0] % GRID == 0 and at[1] % GRID == 0, (w.id, end, at)
+
+
+def _crossings(d: DiagramFile) -> list[tuple[str, str]]:
+    """Wires that cross or run over each other anywhere but in a shared end."""
+    lines = [
+        (w.id, tuple(sorted((a, b))))
+        for w in d.wires
+        for a, b in zip(w.path or [], (w.path or [])[1:], strict=False)
+    ]
+    out = []
+    for i, (one, (a, b)) in enumerate(lines):
+        for other, (c, e) in lines[i + 1 :]:
+            low = (max(a[0], c[0]), max(a[1], c[1]))
+            high = (min(b[0], e[0]), min(b[1], e[1]))
+            if one == other or low[0] > high[0] or low[1] > high[1]:
+                continue
+            if low != high or not (low in (a, b) and low in (c, e)):
+                out.append((one, other))
+    return out
 
 
 def _saved(net: FeederNetwork, edited: DiagramFile) -> tuple[FeederNetwork, DiagramFile, list[str]]:
@@ -243,6 +262,142 @@ class TestRender:
         at = result.layout[added.id].at
         assert abs(at[0] - upstream[0]) <= COLUMN and 0 < at[1] - upstream[1] <= 300
         assert not plan(edited, result).commands
+
+
+class TestVerticalBusbars:
+    def net(self) -> FeederNetwork:
+        """A - BUS 1 with three branches: a transformer, a line to a second busbar, a load."""
+        nodes = {"B": "BUS 1", "D": "BUS 2"}
+        ends = ("AB", "BC", "BD", "BE", "DF", "DG")
+        return FeederNetwork(
+            feeder_code="V",
+            head_node_id="A",
+            source=Source(id="SRC", node_id="A"),
+            nodes=[Node(id=n, label=nodes.get(n)) for n in "ABCDEFG"],
+            sections=[Section(id=s, from_node=s[0], to_node=s[1]) for s in ends],
+            devices=[
+                Device(id="CB", type=DeviceType.BREAKER, section_id="AB"),
+                Device(id="T1", type=DeviceType.TRANSFORMER, section_id="BC", location=DeviceLocation.TO),
+                Device(id="BD", type=DeviceType.CABLE, section_id="BD", length_m=100),
+                Device(id="L1", type=DeviceType.SPOT_LOAD, section_id="BE", location=DeviceLocation.TO),
+            ],
+        )
+
+    def test_branches_leave_it_sideways_and_do_not_cross(self) -> None:
+        net = self.net()
+        d = auto_layout(net, vertical={"B"})
+        assert bar_directions(d) == {"B": "vertical", "D": "horizontal"}
+        bus = next(b for b in d.buses if b.ref == "node:B")
+        bar = bus.layout
+        assert bar is not None
+        anchors = d.node_anchors()
+        assert (
+            min(anchors[n][0] for n in "CDEFG") >= bar.at[0] + COLUMN
+        )  # everything it feeds is to its right
+        taps = {}
+        for w in d.wires:
+            assert w.path is not None
+            if w.ref in ("section:BC", "section:BD", "section:BE") and w.path[0][0] == bar.at[0]:
+                assert w.path[1][1] == w.path[0][1] and w.path[1][0] > w.path[0][0]  # leaves it to the right
+                taps[w.ref] = w.path[0][1]
+        assert taps["section:BC"] > taps["section:BD"] > taps["section:BE"]  # the nearest branch lowest
+        top, bottom = bar.at[1] - bar.span / 2, bar.at[1] + bar.span / 2
+        assert all(top < y < bottom for y in taps.values())
+        supply = next(w for w in d.wires if w.ref == "section:AB" and bus.id in w.ends)
+        assert supply.path is not None and supply.path[-1] == (bar.at[0], top)
+        assert _crossings(d) == [] and d.reference_errors() == []
+        _orthogonal_on_grid(d)
+        assert not plan(net, d).commands
+
+    def test_a_bar_without_branches_and_one_at_the_head(self) -> None:
+        net = FeederNetwork(
+            feeder_code="V",
+            head_node_id="A",
+            source=Source(id="SRC", node_id="A"),
+            nodes=[Node(id="A", label="BUS 1"), Node(id="B", label="BUS 2")],
+            sections=[Section(id="AB", from_node="A", to_node="B")],
+        )
+        d = auto_layout(net, vertical={"A", "B"})
+        assert bar_directions(d) == {"A": "vertical", "B": "vertical"}
+        assert all(b.layout is not None and b.layout.span > 0 for b in d.buses)
+        assert _crossings(d) == []
+        _orthogonal_on_grid(d)
+
+    def test_any_busbar_of_a_feeder_can_stand_upright(self, built: BuildResult) -> None:
+        net = built.network
+        buses = set(bar_directions(render(net)))
+        assert len(buses) > 3
+        for upright in ({n} for n in sorted(buses)):
+            assert _crossings(auto_layout(net, vertical=upright)) == []
+        d = auto_layout(net, vertical=buses)
+        assert set(bar_directions(d).values()) == {"vertical"} and _crossings(d) == []
+        _orthogonal_on_grid(d)
+        at = [place.at for place in d.layout.values()]
+        assert len(set(at)) == len(at) and not plan(net, d).commands
+
+    def test_loops_and_loads_at_the_bar_itself(self) -> None:
+        net = self.net()
+        net.sections.append(Section(id="CG", from_node="C", to_node="G"))
+        net.sections.append(Section(id="BG", from_node="B", to_node="G"))
+        net.devices.append(
+            Device(id="L2", type=DeviceType.SPOT_LOAD, section_id="AB", location=DeviceLocation.TO)
+        )
+        net.devices.append(Device(id="T", type=DeviceType.SWITCH, section_id="BG", state=SwitchState.OPEN))
+        d = auto_layout(net, vertical={"B", "G"})
+        assert d.reference_errors() == []
+        _orthogonal_on_grid(d)
+        assert not plan(net, d).commands
+
+    def test_the_automatic_layout_keeps_it_upright(self) -> None:
+        net = self.net()
+        d = auto_layout(net, vertical={"B"})
+        assert render(net, d).dump() == d.dump()
+        load = Device(id="L9", type=DeviceType.SPOT_LOAD, section_id="DF", location=DeviceLocation.TO)
+        edited, _ = apply_batch(net, [AddDevice(device=load)])
+        assert bar_directions(render(edited, d))["B"] == "vertical"
+        # laid out afresh, a diagram somebody arranged by hand is drawn the usual way
+        placed = d.model_copy(deep=True).stamp(source=SldSource.USER)
+        assert bar_directions(render(edited, placed))["B"] == "vertical"
+        assert bar_directions(relayout(net, placed))["B"] == "horizontal"
+
+    async def test_the_service_turns_bars_and_says_how_they_were(self, services: Services) -> None:
+        assert services.sld is not None
+        view = await services.sld.get(CODE)
+        node = next(iter(bar_directions(view.diagram)))
+        assert await services.sld.draw_bars(CODE, {node: "vertical", "gone": "vertical"}) == {
+            node: "horizontal",
+            "gone": None,
+        }
+        after = await services.sld.get(CODE)
+        assert bar_directions(after.diagram)[node] == "vertical" and after.revision == view.revision + 1
+        await services.sld.draw_bars(CODE, {node: "vertical"})  # it is already: not stored again
+        assert (await services.sld.get(CODE)).revision == after.revision
+        await services.sld.draw_bars(CODE, {node: "horizontal"})  # taken back
+        assert (await services.sld.get(CODE)).diagram.dump()["buses"] == view.diagram.dump()["buses"]
+
+    async def test_in_a_placed_diagram_it_turns_where_it_is(self, services: Services) -> None:
+        assert services.sld is not None
+        view = await services.sld.get(CODE)
+        placed = view.diagram.model_copy(deep=True).stamp(source=SldSource.USER)
+        await services.store.save_diagram(placed)
+        node = next(iter(bar_directions(placed)))
+        bar = next(b for b in placed.buses if b.ref == f"node:{node}")
+        joint = next(
+            j for j in placed.junctions if j.ref and len([w for w in placed.wires if j.id in w.ends]) == 2
+        )
+        assert joint.ref is not None and joint.layout is not None and bar.layout is not None
+        end = joint.ref.split(":", 1)[1]
+        assert await services.sld.draw_bars(CODE, {node: "vertical", end: None}) == {
+            node: "horizontal",
+            end: None,
+        }
+        doc = (await services.sld.get(CODE)).diagram
+        turned = next(b for b in doc.buses if b.ref == bar.ref)
+        assert turned.layout is not None and turned.layout.rot == 90 and turned.layout.at == bar.layout.at
+        new = next(b for b in doc.buses if b.ref == joint.ref)  # the junction is a busbar now
+        assert new.layout is not None and new.layout.at == joint.layout.at and not new.layout.rot
+        assert doc.source is SldSource.USER and doc.layout == placed.layout and doc.reference_errors() == []
+        assert not plan(await services.networks.get(CODE), doc).commands
 
 
 # ------------------------------------------------------------------------------------------ sync

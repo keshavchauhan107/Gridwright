@@ -42,9 +42,9 @@ export interface SessionOptions {
   url: string;
   /**
    * The `start` message's fields besides `type`. `mode`: in dictate mode the server sends nothing to the voice
-   * agent (docs/voice-agent.md §12).
+   * agent; `session_id`: the browser tab, whose drawing goes on after the microphone was off (docs/voice-agent.md §12).
    */
-  start: { language?: string; context: ScreenContext; thread_id?: string | null; mode?: 'command' | 'dictate' };
+  start: { language?: string; context: ScreenContext; thread_id?: string | null; session_id?: string; mode?: 'command' | 'dictate' };
   onEvent: (event: StreamEvent) => void;
   /** The socket closed after it was ready. */
   onClosed: (info: ClosedInfo) => void;

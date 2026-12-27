@@ -16,7 +16,7 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
         ├── agents/   LangGraph turn graph ─▶ supervisor + specialists (LLM gateway)  or  rule planner
         │             tools · skills · threads (per-chat memory) · approvals · genui (OpenUI cards)
         ├── voice/    screen context (what is on screen, sent with every message) · command catalogue · router ·
-        │             WebSocket proxy to Gridwright Voice                                           (ADR 0014)
+        │             WebSocket proxy to Gridwright Voice · voice agent (an LLM with view and drawing tools)  (ADR 0014, 0016)
         ├── services/ hierarchy · network (commands, undo, build, validate, load flow) · equipment · geojson ·
         │             clients for the standalone services (gridwright-study, gridwright-vision, gridwright-voice)
         ├── design/   FeederDesignSpec ─▶ deterministic builder
@@ -64,12 +64,15 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 1. The composer's mic streams 16 kHz PCM over `WS /api/v1/voice/stream`; the main app proxies it to Gridwright Voice,
    which returns `final` transcripts with their confidence. Without Gridwright Voice the browser's Web Speech API
    transcribes and the browser posts the text to `POST /api/v1/voice/route`.
-2. The **voice router** matches the normalised text against the YAML command catalogue (28 commands, deterministic,
-   about 0.1 ms) with the screen context filling the slots ("run a load flow" → the active feeder). Unmatched or
-   unresolved text goes to the chat turn as typed text; an unreliable transcript may not confirm, cancel or chat
-   ("Did you say ...?").
+2. The **voice agent** ([voice-agent.md](voice-agent.md)) answers every utterance: a model hears the audio at the end of
+   speech, a second one reads the transcript, and both can only call checked tools, for the view (show, select, zoom,
+   properties) and for drawing (add, connect, change, remove, undo). A drawing step is a batch of network commands and
+   one history record; a change to existing equipment is read back first.
+   The **voice router** matches the text against the YAML command catalogue (32 commands, deterministic, about 0.1 ms).
+   It decides alone when no model is configured, and before the model for exact commands in `cost_saver`. Requests for
+   the planner go to the chat turn as typed text; an unreliable transcript may not confirm, cancel or chat.
 3. The browser applies the decision: UI actions at once (views, panels, zoom, overlays), chat requests through the
-   normal turn (so drawing, edits and studies keep steps, approvals and undo), controls (stop, cancel, confirm,
+   normal turn (so planning and studies keep steps, approvals and undo), controls (stop, cancel, confirm,
    reject, dictation, new chat, help). Details: [voice-control.md](voice-control.md), [flow 28](flows/28-voice-control.md).
 
 ## Key decisions
@@ -91,6 +94,7 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | [0013](adr/0013-sealed-nahb-files.md) | `.nahb` files are sealed with AES-256-GCM under a server key; plain ZIPs are refused; `gridwright nahb keygen/seal/unpack` |
 | [0014](adr/0014-voice-control-gridwright-voice.md) | Voice control through a separate speech service (Gridwright Voice: Silero VAD + faster-whisper, no language model) and a deterministic command catalogue in the main app; a structured screen context instead of screenshots; mutations always through the chat turn; the browser's Web Speech API as fallback |
 | [0015](adr/0015-sqlite-default-database.md) | SQLite is the default database (`backend/var/gridwright.db`, nothing to install); PostgreSQL stays supported with the same models and queries; new migrations must run on both |
+| [0016](adr/0016-llm-voice-agent.md) | A language model in front of every spoken request, on free models; the command catalogue is its fallback and saves requests; single drawing steps change the network directly, with read-back and undo |
 
 ## Phase status
 
@@ -107,7 +111,8 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | 9. Hand-drawn SLD import | Done (2026-10-15): preprocessing, vision-model symbols + traced wires, IR with confirmed/proposed connections, review panel, SKETCH rules, CIM RDF/XML, migration 0004. Accuracy on real drawings not yet measured |
 | 8. Hardening | Partly done: API keys, rate limiting, security headers, request ids, structured logs, agent evals, browser e2e. Not done: RBAC/JWT, OpenTelemetry, chat threads and memories in PostgreSQL |
 | Gridwright Study | Done (2026-12-13, flow 27): OpenDSS studies and what-if scenarios through the engineer specialist and the built-in planner |
-| Voice control V1 | Done and verified (2026-12-20, ADR 0014, flow 28): Gridwright Voice service, `gridwright.voice`, screen context on every message, frontend voice feature; review fixes F1–F10 (confidence gate, status `error`, stop flush, strict feeder resolver). V2 drawing by voice and V3 spoken replies not started |
+| Voice control V1 | Done and verified (2026-12-20, ADR 0014, flow 28): Gridwright Voice service, `gridwright.voice`, screen context on every message, frontend voice feature; review fixes F1–F10 (confidence gate, status `error`, stop flush, strict feeder resolver). |
+| Voice agent V4 | V4.1 gateway, V4.2 app control and V4.3 drawing by voice done (2026-12-27, ADR 0016, [voice-agent.md](voice-agent.md) with the measured accuracy). Not started: multi-step loop and screen pictures, camera, spoken replies |
 
 ## Known limitations
 

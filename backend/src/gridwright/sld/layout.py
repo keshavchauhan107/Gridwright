@@ -4,8 +4,9 @@ The network is walked breadth first from the head node (the source end); every s
 string of symbols below its upstream node, in CYME order (from-end devices, body devices, to-end devices).
 A node feeding two or more branches, or labelled as a bus, becomes a horizontal busbar spanning its
 branches; every other node is a junction. Leaves get consecutive columns and a parent is centred over its
-children (a tidy tree), so wires are straight vertical drops and busbar taps. Loads and capacitors hang
-below their node. Sections that close a loop (ties between two branches) are drawn horizontally below the
+children (a tidy tree), so wires are straight vertical drops and busbar taps. A busbar that is to be vertical stands in
+a column of its own, with its branches in the columns to its right: each leaves the bar sideways and then goes down, the
+nearest one lowest, so that they do not cross. Loads and capacitors hang below their node. Sections that close a loop (ties between two branches) are drawn horizontally below the
 lower end and routed orthogonally; parts not reached from the head (islands) are laid out to the right.
 
 Conductors (cables, overhead lines) are not symbols: they are the wires of their section. Positions are
@@ -16,6 +17,7 @@ explicit orthogonal ``path`` and the ``ref`` of its section.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -55,6 +57,7 @@ COLUMN = 160.0  # horizontal distance between leaf columns (room for labels)
 BARE_SECTION = 80.0  # a section without symbols (a plain conductor span)
 LEAD = 20.0  # wire between a node and the first/last pin of a string
 BUS_MARGIN = 40.0
+TAP_STEP = 80.0  # distance between the branches of a vertical busbar
 SHUNT_DROP = 40.0  # a load or capacitor hangs this far below its node
 SHUNT_STEP = 60.0  # distance between symbols hanging from one node
 LOOP_DROP = 80.0  # a loop-closing section runs this far below its lower end
@@ -113,8 +116,11 @@ def _spanning_tree(net: FeederNetwork, sections: list[Section]) -> _Tree:
 
 
 class _Builder:
-    def __init__(self, net: FeederNetwork, library: EquipmentLibrary | None) -> None:
+    def __init__(
+        self, net: FeederNetwork, library: EquipmentLibrary | None, vertical: Collection[str] = ()
+    ) -> None:
         self.net = net
+        self.vertical = frozenset(vertical)  # nodes whose busbar stands upright
         self.drawn = Drawn(net)
         self.content = Content(net, library)
         self.ids = IdAllocator()
@@ -161,6 +167,9 @@ class _Builder:
     def is_bus(self, node: str, kids: int) -> bool:
         return kids >= 2 or "BUS" in (self.nodes[node].label or "").upper()
 
+    def is_vertical(self, node: str, kids: int) -> bool:
+        return node in self.vertical and self.is_bus(node, kids)
+
     def string_length(self, section_id: str) -> float:
         series = self.drawn.series.get(section_id)
         if not series:
@@ -173,6 +182,12 @@ class _Builder:
         tree = _spanning_tree(net, list(self.drawn.sections.values()))
         x: dict[str, float] = {}
         y: dict[str, float] = {}
+        foot: dict[
+            str, float
+        ] = {}  # node -> where its lower side is: the lower end of a vertical busbar, else its row
+        taps: dict[
+            str, float
+        ] = {}  # branch of a vertical busbar (its downstream node) -> the row it leaves the bar in
         downstream: dict[str, str] = {}  # tree section -> its downstream node
         next_column = 0.0
         for root in tree.roots:
@@ -185,6 +200,10 @@ class _Builder:
                 if not kids:
                     x[node] = next_column
                     next_column += COLUMN
+                elif self.is_vertical(node, len(kids)):
+                    x[node] = next_column
+                    next_column += COLUMN
+                    stack.extend((k, False) for k in reversed(kids))
                 elif expanded:
                     x[node] = x[kids[0]] if len(kids) == 1 else snap((x[kids[0]] + x[kids[-1]]) / 2)
                 else:
@@ -195,8 +214,14 @@ class _Builder:
             queue = deque([root])
             while queue:
                 node = queue.popleft()
-                for s, child in tree.children.get(node, []):
-                    y[child] = y[node] + self.string_length(s.id)
+                branches = tree.children.get(node, [])
+                foot[node] = y[node]
+                if self.is_vertical(node, len(branches)):
+                    for k, (_, child) in enumerate(reversed(branches)):
+                        taps[child] = y[node] + BUS_MARGIN + k * TAP_STEP
+                    foot[node] += 2 * BUS_MARGIN + max(0, len(branches) - 1) * TAP_STEP
+                for s, child in branches:
+                    y[child] = taps.get(child, y[node]) + self.string_length(s.id)
                     downstream[s.id] = child
                     queue.append(child)
             if next_column == first_column:
@@ -209,7 +234,14 @@ class _Builder:
             if node not in x or node in self.buses or node in self.junctions:
                 continue
             branches = tree.children.get(node, [])
-            if self.is_bus(node, len(branches)):
+            if self.is_vertical(node, len(branches)):
+                self.buses[node] = Bus(
+                    id=self.ids.take(f"bus_{safe_id(node)}"), ref=node_ref(node), name=node_name(n),
+                    layout=BusLayout(
+                        at=(x[node], (y[node] + foot[node]) / 2), span=foot[node] - y[node], rot=90
+                    ),
+                )  # fmt: skip
+            elif self.is_bus(node, len(branches)):
                 xs = [x[c] for _, c in branches] + [x[node]]
                 lo, hi = min(xs) - BUS_MARGIN, max(xs) + BUS_MARGIN
                 self.buses[node] = Bus(
@@ -228,10 +260,12 @@ class _Builder:
             while queue:
                 node = queue.popleft()
                 for s, child in tree.children.get(node, []):
-                    self.vertical_string(s, node, child, x[child], y[node], y[child])
+                    tap = (x[node], taps[child]) if child in taps else None
+                    top = taps.get(child, y[node])
+                    self.vertical_string(s, node, child, x[child], top, y[child], tap)
                     queue.append(child)
         for s in tree.extra:
-            self.loop_string(s, x, y)
+            self.loop_string(s, x, foot)
 
         # one-pin devices hang below their node (beside it when the node continues downwards)
         for s in self.drawn.sections.values():
@@ -239,11 +273,12 @@ class _Builder:
             if not shunts:
                 continue
             node = downstream.get(s.id, s.to_node)
-            first = 1 if tree.children.get(node) else 0
+            branches = tree.children.get(node, [])
+            first = 1 if branches and not self.is_vertical(node, len(branches)) else 0
             for d in shunts:
                 slot = self.hanging[node]
                 self.hanging[node] += 1
-                self.hang(d, s.id, node, (x[node], y[node]), (slot + first) * SHUNT_STEP)
+                self.hang(d, s.id, node, (x[node], foot[node]), (slot + first) * SHUNT_STEP)
 
         # the source above the head
         if net.source and net.head_node_id in x:
@@ -282,6 +317,7 @@ class _Builder:
         elif (
             bus is not None
             and bus.layout is not None
+            and not bus.layout.rot
             and abs(pin[0] - bus.layout.at[0]) <= bus.layout.span / 2
         ):
             path = [(pin[0], anchor[1]), pin]  # a straight tap of the busbar
@@ -291,12 +327,21 @@ class _Builder:
         self.wire(self.anchor(node), f"{eid}.{pin_name}", section_id, path)
 
     def vertical_string(
-        self, s: Section, upstream: str, downstream: str, column: float, top: float, bottom: float
+        self,
+        s: Section,
+        upstream: str,
+        downstream: str,
+        column: float,
+        top: float,
+        bottom: float,
+        tap: XY | None = None,
     ) -> None:
+        """A section down one column; ``tap``: the point of a vertical busbar it leaves sideways."""
         series = list(self.drawn.series.get(s.id, ()))
         if s.from_node != upstream:
             series.reverse()  # drawn in the direction of supply
-        previous, previous_point = self.anchor(upstream), (column, top)
+        previous = self.anchor(upstream)
+        lead: list[XY] = [tap, (column, top)] if tap else [(column, top)]
         cursor = top
         for d in series:
             kind = self.kind(d)
@@ -305,10 +350,10 @@ class _Builder:
             start = (column, cursor + LEAD)
             end = (column, start[1] + series_length(kind))
             eid = self.place(d, (start[0] - off[0], start[1] - off[1]))
-            self.wire(previous, f"{eid}.{pin_in}", s.id, [previous_point, start])
-            previous, previous_point = f"{eid}.{pin_out}", end
+            self.wire(previous, f"{eid}.{pin_in}", s.id, [*lead, start])
+            previous, lead = f"{eid}.{pin_out}", [end]
             cursor = end[1] + LEAD
-        self.wire(previous, self.anchor(downstream), s.id, [previous_point, (column, bottom)])
+        self.wire(previous, self.anchor(downstream), s.id, [*lead, (column, bottom)])
 
     def loop_string(self, s: Section, x: dict[str, float], y: dict[str, float]) -> None:
         """A section closing a loop: horizontal below the lower end, orthogonally routed."""
@@ -357,6 +402,8 @@ def _tidy(path: list[XY]) -> list[XY]:
     return out if len(out) >= 2 else [path[0], path[-1]]
 
 
-def auto_layout(net: FeederNetwork, library: EquipmentLibrary | None = None) -> DiagramFile:
-    """A complete diagram of ``net`` laid out from its topology."""
-    return _Builder(net, library).run()
+def auto_layout(
+    net: FeederNetwork, library: EquipmentLibrary | None = None, vertical: Collection[str] = ()
+) -> DiagramFile:
+    """A complete diagram of ``net`` laid out from its topology; ``vertical``: nodes whose busbar stands upright."""
+    return _Builder(net, library, vertical).run()

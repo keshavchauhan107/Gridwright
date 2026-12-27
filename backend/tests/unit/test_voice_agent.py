@@ -1,5 +1,6 @@
-"""The voice agent, V4.2 (docs/voice-agent.md): the utterance audio, targets resolved by code, the decisions the
-checked tool calls become, what never goes to the model, the fallbacks, and the stream that starts it on speech_end."""
+"""The voice agent (docs/voice-agent.md): the utterance audio, targets resolved by code, the decisions the checked tool
+calls become, what never goes to the model, the fallbacks, and the stream that starts it on speech_end. Drawing by voice is
+tested in test_voice_drawing.py (the core) and test_voice_drawing_session.py (whole conversations)."""
 
 from __future__ import annotations
 
@@ -27,13 +28,14 @@ from gridwright.main import create_app
 from gridwright.services.container import Services
 from gridwright.services.gridwright_voice_client import GridVoiceClient
 from gridwright.store.memory import MemoryStore
-from gridwright.voice.agent import TurnMemory
 from gridwright.voice.context import parse_context
+from gridwright.voice.drawing.state import Pending
+from gridwright.voice.early import view_only
 from gridwright.voice.media import PcmRing, wav
 from gridwright.voice.models import VoiceDecision
-from gridwright.voice.runtime import ALLOWANCE_NOTICE, VoiceRuntime, view_only, voice_runtime
+from gridwright.voice.runtime import ALLOWANCE_NOTICE, Session, VoiceRuntime, voice_runtime
 from gridwright.voice.selectors import Element, Target, elements, parse_target, resolve
-from gridwright.voice.slots import FeederIndex
+from gridwright.voice.slots import FeederIndex, FeederName
 from gridwright.voice.tools import TOOL_NAMES, TOOLS
 from tests.unit.test_voice_router import FEEDERS
 
@@ -189,6 +191,20 @@ class TestSelectors:
         assert resolve(Target(label="school"), ELEMENTS, screen).refs == ["transformer:TR-1"]
         assert resolve(Target(kind="line"), ELEMENTS, screen).refs == ["section:S9"]  # a cable is a line
         assert resolve(Target(kind="busbar"), ELEMENTS, screen).refs == ["node:N1"]
+        for name in ("breaker", "the breaker"):  # a kind given as an id or a name
+            assert resolve(Target(id=name), ELEMENTS, screen).refs == ["breaker:BRK-1"]
+            assert resolve(Target(kind="breaker", label=name), ELEMENTS, screen).refs == ["breaker:BRK-1"]
+
+    def test_misheard_letters_with_the_right_kind_and_number(self) -> None:
+        screen = parse_context(SCREEN)
+
+        def refs(kind: str | None, name: str) -> list[str]:
+            return resolve(Target(kind=kind, id=name), ELEMENTS, screen).refs
+
+        assert refs("transformer", "DR 7") == ["transformer:TR-7"]
+        assert refs("breaker", "PRK 1") == ["breaker:BRK-1"]  # not TR-1
+        assert refs("transformer", "TR 70") == refs("breaker", "BRK 7") == refs(None, "DR 7") == []
+        assert refs("transformer", "TR 7-2") == []  # two numbers: which of them is it?
 
     def test_nothing_is_guessed(self) -> None:
         screen = parse_context(SCREEN)
@@ -290,6 +306,17 @@ class TestDecisions:
         missing = await rt.decide("show nowhere road", SCREEN)
         assert (missing.kind, missing.say) == ("none", 'I could not find a feeder called "nowhere road"')
 
+    async def test_a_feeder_whose_name_has_the_word_feeder_in_it(self, services: Services) -> None:
+        """For "open feeder one" the model passes "1", and a second feeder has a 1 in its name."""
+        llm = FakeLLM(*(calls(("show_feeder", {"feeder": said})) for said in ("1", "one", "feeder 1", "2")))
+        rt = runtime_for(services, llm)
+        rt.router.feeders = FeederIndex.build([*FEEDERS, FeederName("MAPL-11KV-027403", "ASHBOURNE -1")])
+        assert rt.router.feeders.match("1") is None
+        for _ in range(3):
+            opened = await rt.decide("open feeder one", SCREEN)
+            assert opened.actions == [{"type": "focus_feeder", "feeder": "RVSD-11KV-000001"}]
+        assert (await rt.decide("open feeder two", SCREEN)).say == 'I could not find a feeder called "2"'
+
     async def test_targets_are_resolved_by_code(self, services: Services) -> None:
         llm = FakeLLM(
             calls(
@@ -356,19 +383,48 @@ class TestDecisions:
     async def test_an_ambiguous_target_is_a_question_and_the_next_turn_sees_it(
         self, services: Services
     ) -> None:
+        target = {"kind": "transformer", "rating_kva": 250}
         llm = FakeLLM(
-            calls(("select", {"target": {"kind": "transformer", "rating_kva": 250}})),
-            calls(("select", {"target": {"kind": "transformer", "rating_kva": 250, "ordinal": 2}})),
+            calls(("zoom", {"step": "in"}), ("select", {"target": target}), ("zoom", {"step": "fit"})),
+            calls(("select", {"target": {**target, "ordinal": 2}})),
         )
         rt = runtime_for(services, llm)
-        memory = TurnMemory(4)
-        asked = await rt.decide("select the 250 kVA transformer", SCREEN, memory=memory)
-        assert (asked.kind, asked.say, asked.actions) == ("none", "Which one: School road or TR-2?", [])
-        picked = await rt.decide("the second one", SCREEN, memory=memory)
-        assert picked.actions == [{"type": "select_elements", "ids": ["transformer:TR-2"]}]
+        session = rt.session()
+        asked = await rt.decide("zoom in, select the 250 kVA transformer and fit it", SCREEN, session=session)
+        assert (asked.kind, asked.ask) == ("ui", "answer")
+        assert asked.actions == [{"type": "zoom", "zoom": "in"}]  # what came before the question is done
+        assert asked.say == "Zoomed in · Which one: School road or TR-2?"
+        picked = await rt.decide("the one that is not at the school", SCREEN, session=session)
+        assert picked.actions == [
+            {"type": "select_elements", "ids": ["transformer:TR-2"]},
+            {"type": "zoom", "zoom": "fit"},  # and what came after it goes on
+        ]
+        told = llm.user_text()
         assert (
-            'Recent: [{"heard": "select the 250 kVA transformer", "did": "asked: Which one' in llm.user_text()
+            'Recent: [{"heard": "zoom in, select the 250 kVA transformer and fit it", "did": "Zoomed in'
+            in told
         )
+        assert (
+            '"app_asked": "Which one: School road or TR-2?"' in told and '"about": {"tool": "select"' in told
+        )
+
+    async def test_a_short_answer_needs_no_model(self, services: Services) -> None:
+        llm = FakeLLM(calls(("select", {"target": {"kind": "transformer", "rating_kva": 250}})))
+        rt = runtime_for(services, llm)
+        session = rt.session()
+        await rt.decide("select the 250 kVA transformer", SCREEN, session=session)
+        picked = await rt.decide("the second one", SCREEN, session=session)
+        assert picked.actions == [{"type": "select_elements", "ids": ["transformer:TR-2"]}]
+        assert len(llm.calls) == 1 and not session.drawing.asking
+
+    async def test_a_session_belongs_to_a_browser_tab(self, services: Services) -> None:
+        rt = runtime_for(services, FakeLLM())
+        first = rt.session("tab-1", "thread-1")
+        assert rt.session("tab-1") is first and first.thread_id == "thread-1"
+        assert rt.session("tab-2") is not first and rt.session() is not rt.session()
+        for n in range(70):  # the oldest tabs are forgotten
+            rt.session(f"other-{n}")
+        assert rt.session("tab-1") is not first
 
     async def test_planning_work_goes_to_the_chat_after_the_ui_actions(self, services: Services) -> None:
         request = "Run a load flow on feeder HLTW_11KV_000310"
@@ -428,6 +484,9 @@ class TestDecisions:
         assert not may("ui", {"type": "focus_feeder", "feeder": SCREEN["active_feeder"]})  # already on screen
         assert not may("ui", {"type": "download"}) and not may("ui")
         assert not may("chat", {"type": "zoom", "zoom": "in"}) and not may("none")
+        assert not may("ui", {"type": "network_changed", "feeder": "F"})
+        asks = VoiceDecision(kind="ui", actions=[{"type": "zoom", "zoom": "in"}], ask="answer")
+        assert not view_only(asks, screen)  # its question is remembered with the transcript's decision
 
     async def test_failures_fall_back_to_the_catalogue(self, services: Services) -> None:
         llm = FakeLLM(
@@ -449,10 +508,45 @@ class TestDecisions:
         assert (
             d.actions == [{"type": "zoom", "zoom": "in"}] and len(llm.calls) == 2
         )  # the second request answered
+        third = FakeLLM(stalled, stalled, quick)
+        d = await runtime_for(services, third).decide("zoom in", SCREEN)
+        assert d.actions == [{"type": "zoom", "zoom": "in"}] and len(third.calls) == 3
+        assert [c["role"] for c in third.calls] == ["voice_text", "voice", "voice_text"]
         services.settings.voice_agent_hedge_seconds = 0.0
         one = FakeLLM(calls(("zoom", {"step": "in"})))
         await runtime_for(services, one).decide("zoom in", SCREEN)
         assert len(one.calls) == 1  # hedging off: one request
+
+    async def test_a_sentence_with_more_steps_than_the_answer_is_asked_again(
+        self, services: Services
+    ) -> None:
+        said, one = "go to the schematic and zoom in", calls(("set_view", {"view": "schematic"}))
+        both = calls(("set_view", {"view": "schematic"}), ("zoom", {"step": "in"}))
+        first, second = {"type": "set_view", "view": "schematic"}, {"type": "zoom", "zoom": "in"}
+        llm = FakeLLM(one, both)
+        assert (await runtime_for(services, llm).decide(said, SCREEN)).actions == [first, second]
+        assert [c["role"] for c in llm.calls] == ["voice_text", "voice_text"]
+        parts = llm.calls[1]["messages"][1]["content"]
+        assert parts[:-1] == llm.calls[0]["messages"][1]["content"]
+        assert "only set_view" in parts[-1]["text"]
+        # no better the second time, or no second answer: what there is counts
+        used_up = FreeAllowanceError("free-model allowance for today is used up")
+        for again in (one, LLMResponse(content="Done"), used_up):
+            assert (await runtime_for(services, FakeLLM(one, again)).decide(said, SCREEN)).actions == [first]
+        # nothing missing, or no time left: one request
+        full = FakeLLM(both)
+        await runtime_for(services, full).decide(said, SCREEN)
+        services.settings.voice_agent_timeout_seconds = 1.5
+        late = FakeLLM(one, both)
+        await runtime_for(services, late).decide(said, SCREEN)
+        assert len(full.calls) == len(late.calls) == 1
+
+    async def test_the_transcript_is_read_with_the_units_as_they_are_written(
+        self, services: Services
+    ) -> None:
+        llm = FakeLLM(calls(("ask_user", {"question": "Where?"})))
+        d = await runtime_for(services, llm).decide("Add a 100 kV-a-transformer.", SCREEN)
+        assert d.text == "Add a 100 kVA transformer." and "100 kVA transformer" in llm.user_text()
 
     async def test_a_used_up_allowance_is_said_once_a_minute(self, services: Services) -> None:
         used_up = FreeAllowanceError("free-model allowance for today is used up")
@@ -483,7 +577,7 @@ class TestAudio:
     ) -> None:
         llm = FakeLLM(calls(("zoom", {"step": "in"})), calls(("zoom", {"step": "in"})))
         rt = runtime_for(services, llm)
-        task = rt.start_agent(self.AUDIO, parse_context(SCREEN), None)
+        task = rt.start_agent(self.AUDIO, parse_context(SCREEN), rt.session())
         assert task is not None and (await task).decision is not None
         assert (
             llm.calls[0]["role"] == "voice" and llm.audio() == self.AUDIO and "Heard" not in llm.user_text()
@@ -495,17 +589,28 @@ class TestAudio:
         self, services: Services
     ) -> None:
         screen = parse_context(SCREEN)
-        assert runtime_for(services, FakeLLM(hears=False)).start_agent(self.AUDIO, screen, None) is None
+
+        def starts(llm: FakeLLM, session: Session | None = None) -> bool:
+            rt = runtime_for(services, llm)
+            task = rt.start_agent(self.AUDIO, screen, session or rt.session())
+            if task is not None:
+                task.cancel()
+            return task is not None
+
+        assert starts(FakeLLM()) and not starts(FakeLLM(hears=False))
         for setting in ("voice_agent_send_audio", "voice_agent_early"):
             setattr(services.settings, setting, False)
-            assert runtime_for(services, FakeLLM()).start_agent(self.AUDIO, screen, None) is None
+            assert not starts(FakeLLM())
             setattr(services.settings, setting, True)
+        session = runtime_for(services, FakeLLM()).session()
+        session.drawing.on(SCREEN["active_feeder"]).asks(Pending("Remove TR-1?", undo=1))
+        assert not starts(FakeLLM(), session)  # most likely a yes or a no: that needs the transcript
 
     async def test_an_early_call_that_was_not_applied_is_dropped(self, services: Services) -> None:
         llm = FakeLLM((5.0, calls(("zoom", {"step": "out"}))), calls(("zoom", {"step": "in"})))
         rt = runtime_for(services, llm)
         for said in ("a little closer", "confirm"):
-            task = rt.start_agent(self.AUDIO, parse_context(SCREEN), None)
+            task = rt.start_agent(self.AUDIO, parse_context(SCREEN), rt.session())
             assert task is not None
             await asyncio.sleep(0)
             d = await rt.decide(said, SCREEN, early=task)
@@ -615,14 +720,14 @@ class TestAppliedBeforeTheTranscript:
         assert final["applied"] and final["actions"] == early["actions"]  # shown, not done again
         assert final["text"] == "could I have the one line drawing"
 
-    def test_an_exact_command_corrects_a_wrong_answer(self, slow: Any) -> None:
+    def test_an_exact_command_takes_a_wrong_answer_back(self, slow: Any) -> None:
         client = slow("zoom in")
         _wire(client, FakeLLM(calls(("zoom", {"step": "out"}))))
         final = self._events(client)[-1]["decision"]
         assert (final["tier"], final["applied"], final["actions"]) == (
             1,
             False,
-            [{"type": "zoom", "zoom": "in"}],
+            [{"type": "zoom", "zoom": "in"}] * 2,  # back in, then in
         )
 
     def test_the_same_exact_command_is_not_done_twice(self, slow: Any) -> None:

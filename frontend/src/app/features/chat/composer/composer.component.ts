@@ -78,6 +78,18 @@ export interface ComposerSubmit {
       @if (voice.helpOpen()) {
         @defer (on immediate) { <app-voice-help /> }
       }
+      @if (voice.question(); as q) {
+        <!-- what the voice agent wants to know before it goes on; it can be answered by voice as well -->
+        <div class="voice-ask" role="group" aria-label="Question from the voice agent" data-testid="voice-question">
+          <span class="text" aria-live="polite">{{ q.text }}</span>
+          @if (q.confirm) {
+            <button type="button" class="yes" data-testid="voice-yes" (click)="voice.answer('yes')">Yes</button>
+            <button type="button" data-testid="voice-no" (click)="voice.answer('no')">No</button>
+          } @else {
+            <button type="button" data-testid="voice-no" title="Leave it as it is" (click)="voice.answer('no')">Never mind</button>
+          }
+        </div>
+      }
       @if (voice.connecting() || voice.listening() || voice.finishing() || voice.recognised()) {
         <!-- what the voice hears (live), then the command it carried out -->
         <div class="voice-line" aria-live="polite" data-testid="voice-line">

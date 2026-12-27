@@ -7,7 +7,8 @@ cross-part review of the three builds led to the fixes F1–F10 recorded in the 
 the behaviour with those fixes.
 
 > **V4 accepted (2026-12-25):** an LLM voice agent in front of every spoken request, with this page's
-> catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway) and V4.2 (the agent for app control) are built.
+> catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway), V4.2 (the agent for app
+> control) and V4.3 (drawing by voice) are built.
 
 You can drive Gridwright by speaking: navigate the app, draw the network, start studies and ask
 questions. This page is the single source of truth for the design. The contracts in sections 4–7 are binding for
@@ -91,8 +92,8 @@ loading, or the service rejected the app's API key), so the toast says so before
 Rules:
 
 1. **Gridwright Voice only does speech.** It turns audio into text (and, from V3, text into audio). It has no language model,
-   no knowledge of grids and no imports from `gridwright`. The command vocabulary it's biased with (`prompt`,
-   `hotwords`) is sent by the main app at the start of each stream.
+   no knowledge of grids and no imports from `gridwright`. What it may expect to hear (`prompt`) is sent by the main
+   app at the start of each stream.
 2. **The main app decides what a sentence means.** The catalogue, the screen context, the router and the tool calls
    all live in `gridwright.voice`, because they need tools, threads, approvals, undo and the database.
 3. **Deterministic first.** Most spoken commands are matched by the catalogue. An LLM is used only when the catalogue
@@ -162,14 +163,15 @@ stored in the thread; the rest is per turn.
 ## 5. Voice command catalogue (`backend/src/gridwright/voice/catalogue.yaml`)
 
 The single source of the spoken vocabulary, structured like `rules/rulebook.yaml`. One file generates the matcher,
-the "What can I say?" help (`GET /api/v1/voice/commands`), the `hotwords` and `prompt` sent to Gridwright Voice, and the
+the "What can I say?" help (`GET /api/v1/voice/commands`), the `prompt` sent to Gridwright Voice, and the
 test cases (every `examples` entry must route to its own command, and every pattern must be matched by at least one
 of its command's examples; tests enforce both, C11).
 
 ```yaml
-version: "2026.12.3"
+version: "2026.12.4"
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, load flow, hosting capacity, overlay]
+spoken: [Validate the feeder., Zoom in., Add a 160 kVA transformer to S2., ...]
 corrections: {"bus bar": busbar, "bass bar": busbar, "sea tea": CT, "load flaw": load flow}
 fillers: [please, now, then, okay, ok, "can you", "could you", "i want to", "let's", just]   # removed at both ends
 noise: [uh, um, er, hmm]                                          # removed anywhere; nothing else left = kind "none"
@@ -315,22 +317,29 @@ The catalogue is validated when it loads (F8): ids unique, controls known, `ui` 
 known views (`set_view`, `focus_feeder`), `zoom` a known step or a slot placeholder, `panel` a known panel
 (`close_panel` also `all`). A typo in the YAML fails the tests, not a user's command.
 
-The Whisper `prompt` built from the catalogue (`Catalogue.prompt()`, at most 600 characters) carries the vocabulary
-and one example per `ui` and `chat` command except `edit.undo`, plus the active feeder's name and code; the **control
-commands' and undo's examples are left out** (F1; `PROMPT_SKIP` in `catalogue.py`), because "confirm", "cancel",
-"yes", "stop" or "undo" in the prompt would bias short noises towards the very words that confirm, cancel or undo
-things. **No feeder names either** (C4): a command's example is skipped when its feeder slot names a feeder ("open
-feeder ASHB 8261"; "validate the feeder" and "run a load flow" name none) or when it has a run of three or more
-digits, so the prompt names only the active feeder. The chat commands' examples come first, so with the active
-feeder added the prompt still holds "run a load flow", "validate the feeder" and "what if load grows 20 percent"
-within 600 characters (584 with a typical name and code; the cut drops UI examples). `hotwords` are unchanged.
+The Whisper `prompt` (`Catalogue.prompt()`) is the active feeder's name and code, the `vocabulary`, and then the sentences in
+`spoken`: "Grid planning terms: FEEDER ONE, …, busbar, feeder, …. Validate the feeder. … Add a 160 kVA transformer to
+S2. …". Whisper goes on in the **style** of its prompt. After the comma-separated list of commands it got until 2026-12-26,
+short commands ended in endless repetition ("zoom in, zoom in, zoom in, …") and "no" came out as "Now"; after sentences it
+writes "TR 7" and "100 kVA" the way the app reads them (measured in
+[gridwright-voice/docs/models.md](../gridwright-voice/docs/models.md), "The form of the prompt"). Three things stay out, and tests check it:
+**words that act on their own** (F1: "yes", "confirm", "cancel", "stop", "undo"), since the words of a prompt turn up in the
+transcripts of short noises; **feeder names** other than the active one (C4), which it would then hear in others (listing
+every feeder's name was tried and helped with none); and **"kWh"**, which it would then write for "kilowatts". Names that are
+too long for Whisper's 223 tokens push out terms, never the sentences.
+
+`units_written` (`voice/normalise.py`) then puts right how sizes come out: "100 kV-a", "100 kV ADT" ("100 kVA DT"), "the 250
+kVa1" ("the 250 kVA one"), "the rating of TR 7-1000 kVA" ("TR 7 to 1000 kVA"); and what a quickly said "undo" turns into:
+"On do that" ("Undo that"), and "and do." or "on you." where they are everything that was heard ("Undo.").
 
 The V1 catalogue covers at least: views (geo, schematic), open feeder, zoom in/out/to fit/to a level or percentage,
 open/close each panel, the drawer tabs, clear selection, show/clear overlay (by name), clear the route; as chat
 commands: run a load flow, validate the feeder, undo the last change, run a study of type X, what if load grows N
 percent; and as controls: new chat, stop listening, cancel, confirm/reject the pending approval, dictate mode
 on/off ("start dictation" / "stop dictation"), and "what can I say" (control `help`, which opens the help popover).
-31 commands in version 2026.12.3: 17 `ui`, 6 `chat`, 8 `control`.
+32 commands in version 2026.12.4: 18 `ui`, 6 `chat`, 8 `control`. The newest, `zoom.selected` ("zoom to it", "fit the
+selection"), goes to the one selected element through the resolver `selected`, which needs exactly one. With the voice agent
+on, `GET /voice/commands` starts with an entry on how to draw (`draw.agent`), which is no catalogue command.
 
 ## 6. Voice decision contract (`VoiceDecision`)
 
@@ -349,7 +358,11 @@ on/off ("start dictation" / "stop dictation"), and "what can I say" (control `he
   "control": "stop" | "cancel" | "confirm" | "reject" | "dictate_on" | "dictate_off" | "new_chat" | "help",
   "say": "Schematic view",              // short confirmation for a toast or text to speech
   "slots": { "feeder": "ASHB_11KV_008261", "feeder_name": "Ashbrook 8261" },
-  "low_confidence": false               // true when the gate below downgraded the decision
+  "low_confidence": false,              // true when the gate below downgraded the decision
+  "applied": false,                     // V4: carried out already, from the stream's `agent` event
+  "ask": "confirm" | "answer" | null,   // V4.3: the app's open question, and what it wants
+  "question": "Remove DT3?" | null,
+  "failed": false                       // V4.3: an edit could not be stored; `say` tells why
 }
 ```
 
@@ -387,6 +400,7 @@ available to the chat agents and to director mode (`?uiHook=1`).
 | `close_panel` | `panel` as above, or `"all"` | Close it (`findings` clears the findings, as the panel's close button); `all` closes everything except the assistant, where the mic and its state are shown |
 | `clear_selection` | – | Empty the map and SLD selection, close the properties panel |
 | `clear_route` | – | Remove the drawn route |
+| `select_elements`, `zoom_to_element`, `open_properties`, `network_changed` | `ids`, `id`, `id`, `feeder` + `ids` | The voice agent's (V4), by ref: see [voice-agent.md §12](voice-agent.md). `zoom_to_element` also selects a device, without opening the drawer |
 
 The backend validates action types against this list (`gridwright.voice.actions.UI_ACTION_TYPES`), and a test checks
 that the list matches `models.ts`.
@@ -397,9 +411,10 @@ that the list matches `models.ts`.
 
 Client → server:
 
-- Text `{"type":"start","language":"en","context":{ScreenContext},"thread_id":"...","mode":"command"}`, first (the
-  browser takes `language` from `/voice/status`; V4: `mode` is `command` or `dictate`, and in dictate mode nothing goes to
-  the voice agent, [voice-agent.md](voice-agent.md)).
+- Text `{"type":"start","language":"en","context":{ScreenContext},"thread_id":"...","session_id":"...","mode":"command"}`,
+  first (the browser takes `language` from `/voice/status`; V4: `mode` is `command` or `dictate`, and in dictate mode
+  nothing goes to the voice agent, [voice-agent.md](voice-agent.md); `session_id` is the browser tab, for which the agent
+  keeps what was drawn and asked). `POST /voice/route` takes `thread_id`, `session_id` and `mode` as well.
 - Binary frames: PCM 16-bit little-endian, mono, 16 000 Hz. Any frame size; 20–100 ms is typical (the browser sends
   frames of 2048 captured samples, about 43 ms at 48 kHz).
 - Text `{"type":"context","context":{...},"mode":"command"}` whenever the screen or the voice mode changes (the latest
@@ -462,7 +477,8 @@ connection refused) keep the generic "Gridwright Voice is not available; using b
 
 Client → service:
 
-- Text `{"type":"start","sample_rate":16000,"language":"en","prompt":"...","hotwords":["busbar",...]}`.
+- Text `{"type":"start","sample_rate":16000,"language":"en","prompt":"..."}` (`hotwords`, a list of words, is optional; the
+  main app has sent none since V4.3).
 - Binary PCM16LE mono frames.
 - Text `{"type":"stop"}` (flush and close) or `{"type":"reset"}` (drop the current utterance).
 
@@ -547,3 +563,5 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | 2026-12-21 | **Tier 2 built** (`gridwright.voice.intent`, section 3): the fast model maps unmatched words to a catalogue command, checked by the Tier 1 resolvers; never `confirm` / `reject`; gated; settings `GRIDWRIGHT_VOICE_INTENT_MODEL`, `_TIMEOUT_SECONDS`, `_MAX_WORDS`. `VoiceRouter.gate` and `VoiceRouter.env` split out for it. Panel words "chatbot" and "chat bot" added (5). |
 | 2026-12-25 | V4 proposed, then accepted: [voice-agent.md](voice-agent.md), ADR 0016 (status note above, phase row in section 9). V4.1 (gateway: voice role, free-only guard, free allowance, capability registry) built; V4.2 (the agent for app control) built 2026-12-26. |
 | 2026-12-25 | V4.2 built ([voice-agent.md](voice-agent.md)): Gridwright Voice's `speech_end {utterance_id, start_ms, end_ms}` and the final's `start_ms` / `end_ms` (7.2); the browser's optional `mode` in `start` and `context`, `speech_end` relayed, tier-4 decisions from the voice agent (7.1). 2026-12-26: a new `agent {utterance_id, decision}` event may come before the `final` (a view change of the voice agent; the final's decision then says `applied`), and `VoiceDecision.applied`. |
+| 2026-12-26 | **V4.3** ([voice-agent.md](voice-agent.md)): catalogue 2026.12.4 with `zoom.selected`, 32 commands (5); `ask`, `question` and `failed` in the decision (6); the action `network_changed`, and `zoom_to_element` selects what it frames (6.1); `session_id` in `start` and in `POST /voice/route`, which also takes `mode`, so dictated words never reach the voice agent (7.1). |
+| 2026-12-27 | The hint for Whisper ends in plain sentences (catalogue key `spoken`) instead of the commands' examples in a list, and `start` carries no `hotwords` any more (5, 7.2): far fewer short commands misheard, and no repetition loops (measured in `gridwright-voice/docs/models.md`). `units_written` also reads the dash in "TR 7-1000 kVA" as "to", and a lone "and do." or "on you." as "Undo." (5). |

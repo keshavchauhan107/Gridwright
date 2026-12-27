@@ -1,16 +1,16 @@
 import { HttpClient } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Observable, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from '../../core/api.service';
 import { ChatService } from '../../core/chat.service';
-import type { PendingAction, VoiceDecision } from '../../core/models';
+import type { PendingAction, ScreenContext, VoiceDecision } from '../../core/models';
 import { WorkspaceStore } from '../../core/workspace.store';
 import { ClosedInfo, EngineUnavailable, SessionOptions, StreamEvent } from './gridwright-voice-session';
 import { GRID_VOICE_SESSION, STALE_AFTER_SEND_MS, VoiceSession } from './voice-controller';
-import { VoiceService, VoiceStatus } from './voice.service';
+import { QUESTION_MS, VoiceService, VoiceStatus } from './voice.service';
 
 /** A Gridwright Voice stream session the test drives (events in, stop/close observed). */
 class FakeSession implements VoiceSession {
@@ -82,13 +82,33 @@ const catalogue = (body: { text: string }): Observable<VoiceDecision> => {
   return of(chat(body.text));
 };
 const flush = async () => {
-  for (let i = 0; i < 6; i++) await Promise.resolve();
+  for (let i = 0; i < 12; i++) await Promise.resolve();
 };
+/** What POST /voice/route gets. */
+interface Routed {
+  text: string;
+  context: ScreenContext;
+  session_id: string;
+  mode: string;
+}
+/** An answer of the router that comes when the test says so. */
+function held(): { answer: Observable<VoiceDecision>; give: (d: VoiceDecision) => Promise<void> } {
+  const answer = new Subject<VoiceDecision>();
+  return {
+    answer,
+    give: async (d) => {
+      answer.next(d);
+      answer.complete();
+      await flush();
+    },
+  };
+}
 
 describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
   let status: VoiceStatus;
   let router: (body: { text: string }) => Observable<VoiceDecision>;
   let routed: string[];
+  let bodies: Routed[];
   let makeSession: (o: SessionOptions) => FakeSession;
   const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t) };
   const chatService = {
@@ -112,8 +132,9 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
           provide: HttpClient,
           useValue: {
             get: () => of(status),
-            post: (_url: string, body: { text: string }) => {
+            post: (_url: string, body: Routed) => {
               routed.push(body.text);
+              bodies.push(body);
               return router(body);
             },
           },
@@ -140,6 +161,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
     FakeRecognition.last = null;
     composer.text = '';
     routed = [];
+    bodies = [];
     router = catalogue;
     makeSession = (o) => new FakeSession(o);
     chatService.pending.set([]);
@@ -299,6 +321,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
         };
       });
       rec.hear('the last words');
+      await flush();
       expect(answer).not.toBeNull();
       expect(composer.text).toBe('the last words'); // shown (and so part of the message that is sent)
       voice.messageSent(); // Enter while /voice/route is in flight
@@ -332,6 +355,151 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       expect(composer.text).toBe('Note: hello world');
       voice.stop(); // words still in progress stay as typed
       expect(composer.text).toBe('Note: hello world');
+    });
+  });
+
+  describe('drawing by voice (docs/voice-agent.md §8)', () => {
+    const asks = (question: string, ask: 'confirm' | 'answer' = 'confirm'): VoiceDecision =>
+      ({ kind: 'none', tier: 4, text: 'x', say: question, ask, question });
+    const settled = (say: string): VoiceDecision => ({ kind: 'none', tier: 4, text: 'x', say, ask: null, question: null });
+
+    it('the stream and the routes name the same browser tab, so that "then two lines" goes on', async () => {
+      const { voice } = setup({ status: GRID_VOICE });
+      await voice.start();
+      const session = FakeSession.all[0];
+      const tab = session.opts.start.session_id;
+      expect(tab).toMatch(/^[\w-]{8,64}$/);
+      voice.stop();
+      session.serverClose();
+      await voice.start(); // the microphone off and on again
+      expect(FakeSession.all[1].opts.start.session_id).toBe(tab);
+      await voice.answer('yes');
+      expect(bodies.map((b) => [b.text, b.session_id, b.mode])).toEqual([['yes', tab, 'command']]);
+    });
+
+    it('browser engine: a sentence waits for the one before and is sent with the screen that one left', async () => {
+      const { voice, store } = setup({ status: BROWSER });
+      vi.spyOn(store, 'focusFeeder').mockImplementation(async (code) => store.activeFeeder.set(code));
+      await voice.start();
+      const first = held();
+      router = () => first.answer;
+      FakeRecognition.last!.hear('open the riverside feeder');
+      FakeRecognition.last!.hear('add a line');
+      await flush();
+      expect(routed).toEqual(['open the riverside feeder']);
+      router = catalogue;
+      await first.give({ kind: 'ui', text: 'x', actions: [{ type: 'focus_feeder', feeder: 'F1' }], say: 'Riverside' });
+      expect(routed).toEqual(['open the riverside feeder', 'add a line']);
+      expect(bodies.map((b) => b.context.active_feeder)).toEqual([undefined, 'F1']);
+    });
+
+    it('a sentence that fails or gets no answer does not hold up the next; the assistant is not asked to do it again', async () => {
+      const { voice, store, commands } = setup({ status: BROWSER });
+      await voice.start();
+      vi.useFakeTimers();
+      try {
+        router = () => NEVER;
+        FakeRecognition.last!.hear('add a line');
+        await vi.advanceTimersByTimeAsync(44_000);
+        FakeRecognition.last!.hear('zoom in');
+        router = catalogue;
+        expect(store.toast()).toBeNull();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(chatService.send).not.toHaveBeenCalled();
+        expect(commands).toEqual([{ kind: 'zoom', step: 1 }]);
+        vi.spyOn(store, 'applyActions').mockImplementationOnce(() => {
+          throw new Error('broken');
+        });
+        await expect(voice.answer('yes')).resolves.toBeUndefined(); // "yes" goes to the chat router here
+        router = () => throwError(() => new Error('500'));
+        FakeRecognition.last!.hear('how many feeders are there');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(chatService.send).toHaveBeenLastCalledWith('how many feeders are there', [], { model: null });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the open question is shown until a decision says otherwise', async () => {
+      const { voice, store } = setup({ status: GRID_VOICE });
+      await voice.start();
+      const session = FakeSession.all[0];
+      session.emit({ type: 'final', text: 'remove TR 7', decision: asks('Remove TR 7 with load LD 1?') });
+      expect(voice.question()).toEqual({ text: 'Remove TR 7 with load LD 1?', confirm: true });
+      expect(store.toast()).toEqual({ text: 'Remove TR 7 with load LD 1?', tone: 'info' });
+      // a look around leaves it open: the decision carries it along
+      session.emit({ type: 'final', text: 'zoom in', decision: { ...ui('zoom in', 'Zoom in'), ask: 'confirm', question: 'Remove TR 7 with load LD 1?' } });
+      expect(voice.question()?.confirm).toBe(true);
+      session.emit({ type: 'final', text: 'no', decision: settled('Okay, left as it is') });
+      expect(voice.question()).toBeNull();
+      session.emit({ type: 'final', text: 'add a transformer', decision: asks('How many kVA?', 'answer') });
+      expect(voice.question()).toEqual({ text: 'How many kVA?', confirm: false });
+      voice.setMode('dictate'); // dictated words are no answer
+      session.emit({ type: 'final', text: 'hello', decision: { ...chat('hello'), ask: null, question: null } });
+      expect(voice.question()?.text).toBe('How many kVA?');
+    });
+
+    it('a question goes away after the time the server keeps it, counted from when it was asked', async () => {
+      const { voice } = setup({ status: GRID_VOICE });
+      vi.useFakeTimers();
+      try {
+        voice.asks({ ask: 'confirm', question: 'Remove TR 7?' });
+        await vi.advanceTimersByTimeAsync(QUESTION_MS - 1000);
+        voice.asks({ ask: 'confirm', question: 'Remove TR 7?' }); // still the same one
+        expect(voice.question()).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(voice.question()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the Yes button answers in either mode, once, and with the microphone off', async () => {
+      const { voice, store } = setup({ status: GRID_VOICE, mode: 'dictate' });
+      vi.spyOn(store, 'applyActions').mockResolvedValue();
+      voice.asks({ ask: 'confirm', question: 'Remove TR 7?' });
+      const answer = held();
+      router = () => answer.answer;
+      const done = voice.answer('yes');
+      expect(voice.question()).toBeNull(); // a second click has nothing to press
+      await vi.waitFor(() => expect(routed).toEqual(['yes']));
+      expect(bodies[0].mode).toBe('command');
+      await answer.give({ kind: 'ui', tier: 4, text: 'yes', actions: [{ type: 'network_changed', feeder: 'F1', ids: [] }], say: 'Removed TR 7', question: null });
+      await done;
+      expect(store.toast()).toEqual({ text: 'Removed TR 7', tone: 'success' });
+      expect(composer.text).toBe(''); // not typed
+    });
+
+    it('a button never approves something else when its question is no longer open', async () => {
+      const { voice, store } = setup({ status: GRID_VOICE });
+      chatService.pending.set([{ id: 'a1' } as PendingAction]);
+      router = (body) => of(control(body.text, 'confirm')); // the server has forgotten the question
+      await voice.answer('yes');
+      expect(chatService.decide).not.toHaveBeenCalled();
+      expect(store.toast()?.text).toBe('That question is no longer open. Say again what you want');
+    });
+
+    it('browser engine: dictated words are marked as such', async () => {
+      const { voice } = setup({ status: BROWSER, mode: 'dictate' });
+      await voice.start();
+      FakeRecognition.last!.hear('add a line');
+      await flush();
+      expect(bodies.map((b) => b.mode)).toEqual(['dictate']);
+      expect(composer.text).toBe('add a line');
+    });
+
+    it('a sentence is carried out in the mode it was said in', async () => {
+      const { voice, store } = setup({ status: BROWSER, mode: 'dictate' });
+      await voice.start();
+      const slow = held();
+      router = () => slow.answer;
+      FakeRecognition.last!.hear('hello there');
+      await flush();
+      voice.setMode('command'); // while /voice/route is in flight
+      await slow.give(chat('hello there'));
+      expect(composer.text).toBe('hello there');
+      expect(chatService.send).not.toHaveBeenCalled();
+      expect(store.toast()).toBeNull();
     });
   });
 

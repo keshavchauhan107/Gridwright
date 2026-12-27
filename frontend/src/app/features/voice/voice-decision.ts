@@ -30,12 +30,17 @@ function isDictateControl(decision: VoiceDecision): boolean {
   return decision.kind === 'control' && DICTATE_CONTROLS.has(decision.control ?? '');
 }
 
+/** The voice agent changed the network: the words were said in command mode, just before dictation was switched on. */
+function isStored(decision: VoiceDecision): boolean {
+  return !!decision.actions?.some((a) => a.type === 'network_changed');
+}
+
 /**
  * True when carrying out the decision in this mode would write into the composer's draft: in dictate mode anything
  * but "stop dictation" / "stop listening" (and noise), in command mode a `dictate` decision ("type hello").
  */
 export function typesIntoDraft(decision: VoiceDecision, mode: VoiceMode): boolean {
-  if (mode === 'dictate') return decision.kind !== 'none' && !isDictateControl(decision);
+  if (mode === 'dictate') return decision.kind !== 'none' && !isDictateControl(decision) && !isStored(decision);
   return decision.kind === 'dictate';
 }
 
@@ -43,16 +48,17 @@ export function typesIntoDraft(decision: VoiceDecision, mode: VoiceMode): boolea
  * Carry out a voice decision (docs/voice-control.md §3 and §6). Returns the label to show as recognised
  * ("Schematic view"), or null when nothing was done. In dictate mode the transcript goes into the draft, except
  * "stop dictation" and "stop listening". A `none` decision with a `say` (an unreliable transcript: 'Did you say
- * "..."?') is only shown as an info toast, in either mode.
+ * "..."?') is only shown as an info toast, in either mode. An edit of the network is stored already when its decision
+ * arrives, so it is shown in either mode too.
  */
 export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: VoiceTarget): string | null {
   const heard = (decision.text ?? '').trim();
   if (decision.kind === 'none') {
     const say = decision.say?.trim();
-    if (say) target.notify(say, 'info');
+    if (say) target.notify(say, decision.failed ? 'error' : 'info');
     return null;
   }
-  if (mode === 'dictate' && !isDictateControl(decision)) {
+  if (mode === 'dictate' && !isDictateControl(decision) && !isStored(decision)) {
     if (!heard) return null;
     target.dictate(heard);
     return null;
@@ -63,9 +69,10 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
       if (!actions.length) return null;
       if (decision.applied) return decision.say?.trim() || heard || null; // done from the `agent` event already
       const say = decision.say?.trim() || heard;
-      if (say) target.notify(say, 'success'); // before the actions: a notice they raise themselves wins
+      // before the actions: a notice they raise themselves wins
+      if (say) target.notify(say, decision.failed ? 'error' : 'success');
       void target.applyActions(actions);
-      return say || null;
+      return decision.failed ? null : say || null;
     }
     case 'chat': {
       const text = (decision.chat_text ?? '').trim() || heard;

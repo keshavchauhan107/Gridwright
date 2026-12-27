@@ -377,8 +377,9 @@ export class SldViewComponent implements SldSession, OnDestroy {
 
   private api: SldEditorApi | null = null;
   private readonly viewerApis = new Map<string, SldViewerApi>();
-  /** Feeder whose document is in the editor. */
+  /** Feeder whose document is in the editor, and that document's revision: what an edit of it is based on. */
   private inEditor: string | null = null;
+  private base = 0;
   /** Set while the component itself writes into the editor (its diagramChange is not a user edit). */
   private applying = false;
   private dirty = false;
@@ -388,6 +389,8 @@ export class SldViewComponent implements SldSession, OnDestroy {
   private loadedVersion = -1;
   private loadRequest = 0;
   private focusPending: string | null = null;
+  /** Elements to select and frame once the diagram that draws them is in the editor. */
+  private outlineLater: { ids: string[]; quiet?: boolean } | null = null;
   private readonly inflight = new Map<string, Promise<SldView | null>>();
   private destroyed = false;
 
@@ -401,11 +404,13 @@ export class SldViewComponent implements SldSession, OnDestroy {
     // a validation finding clicked while the SLD is shown: select and frame what it names in the diagram
     const offFindings = this.store.mapCommands.subscribe((cmd) => {
       if (this.store.view() !== 'schematic') return;
-      if (cmd.kind === 'highlight') this.showRefs(findingRefs(cmd.ids));
+      if (cmd.kind === 'highlight') this.showRefs(findingRefs(cmd.ids), cmd.quiet);
       else if (cmd.kind === 'zoom') this.zoomDiagram(cmd.step, cmd.level);
       else if (cmd.kind === 'clear_selection') this.clearEditorSelection();
     });
     inject(DestroyRef).onDestroy(() => offFindings.unsubscribe());
+    this.outlineLater = this.store.outlineWaiting; // named while this component was still being loaded
+    this.store.outlineWaiting = null;
     // Information only (feeder, save state, revision) goes to the app's footer status line.
     effect(() => this.store.sldStatus.set({ feeder: this.editing(), state: this.save(), label: this.saveLabel() }));
     inject(DestroyRef).onDestroy(() => {
@@ -523,10 +528,12 @@ export class SldViewComponent implements SldSession, OnDestroy {
     this.inEditor = code;
     if (code) this.viewerApis.delete(code); // its viewer pane is gone
     const view = code ? this.views().get(code) : null;
+    this.base = view?.revision ?? 0;
     this.put(view?.diagram ?? emptyDocument(code ?? ''), { fit: true });
     this.loaded.set(!!view);
     this.save.set('saved');
     this.problems.set([]);
+    this.showOutline();
   }
 
   /** Write a document into the editor (not a user edit). `keep` keeps the viewport and remaps the selection. */
@@ -572,10 +579,34 @@ export class SldViewComponent implements SldSession, OnDestroy {
     else if (!device && current) this.store.selected.set(null);
   }
 
-  /** Select the drawn items with these refs and frame them (validation findings). */
-  private showRefs(refs: string[]): void {
+  /** The editor holds the diagram of the feeder on screen as the network is now. */
+  private current(): boolean {
+    const code = this.editing();
+    if (!code || code !== this.inEditor || !this.loaded() || this.loadedVersion !== this.store.sldVersion()) return false;
+    return this.views().get(code)?.revision === this.base;
+  }
+
+  /** Show what was named before its diagram was loaded. */
+  private showOutline(): void {
+    const later = this.outlineLater;
+    if (!later || !this.current()) return;
+    this.outlineLater = null;
+    this.showRefs(findingRefs(later.ids), later.quiet);
+  }
+
+  /**
+   * Select the drawn items with these refs and frame them (validation findings, voice). `quiet`: the drawer does not
+   * open for them. While the diagram is being loaded they wait for it.
+   */
+  private showRefs(refs: string[], quiet = false): void {
+    if (!refs.length) return;
+    this.outlineLater = null;
+    if (!this.current()) {
+      this.outlineLater = { ids: refs, quiet };
+      return;
+    }
     const api = this.api;
-    if (!api || !refs.length) return;
+    if (!api) return;
     const doc = api.getDiagram();
     const ids = new Set(idsOfRefs(doc, refs));
     if (!ids.size) {
@@ -585,15 +616,25 @@ export class SldViewComponent implements SldSession, OnDestroy {
     const wires = (doc.wires ?? []).filter((w) => ids.has(w.id));
     const items = [...ids].filter((id) => !wires.some((w) => w.id === id));
     const state = api.store.getState() as unknown as { setSelectedWire?: (id: string | null) => void };
-    if (items.length) api.setSelection(items);
-    else if (wires.length) state.setSelectedWire?.(wires[0].id);
+    this.syncingSelection = quiet; // else onSelection opens the properties
+    try {
+      if (items.length) api.setSelection(items);
+      else if (wires.length) state.setSelectedWire?.(wires[0].id);
+    } finally {
+      this.syncingSelection = false;
+    }
     // frame them: placements, bus spans and wire paths
     const pts: [number, number][] = [];
     for (const id of items) {
       const at = doc.layout?.[id]?.at;
       if (at) pts.push(at);
       const bus = (doc.buses ?? []).find((b) => b.id === id)?.layout;
-      if (bus) pts.push([bus.at[0] - bus.span / 2, bus.at[1]], [bus.at[0] + bus.span / 2, bus.at[1]]);
+      if (bus) {
+        const [x, y] = bus.at;
+        const half = bus.span / 2;
+        if ((bus.rot ?? 0) % 180) pts.push([x, y - half], [x, y + half]);
+        else pts.push([x - half, y], [x + half, y]);
+      }
       const j = (doc.junctions ?? []).find((x) => x.id === id)?.layout;
       if (j) pts.push(j.at);
     }
@@ -688,6 +729,7 @@ export class SldViewComponent implements SldSession, OnDestroy {
           this.focusPending = null;
           this.api?.fit();
         }
+        this.showOutline(); // after the fit: what was named is framed
       })));
     } finally {
       if (request === this.loadRequest) this.loading.set(false);
@@ -696,8 +738,9 @@ export class SldViewComponent implements SldSession, OnDestroy {
 
   /** The editing feeder's document arrived: show it unless the user has unsaved edits in the editor. */
   private arrived(view: SldView): void {
-    if (this.dirty) return; // never clobber edits; the save that follows reconciles them
+    if (this.dirty) return; // never clobber edits; the save that follows is refused (older revision) and reloads
     const first = !this.loaded();
+    this.base = view.revision;
     this.put(view.diagram, { fit: first, keepSelection: !first });
     this.loaded.set(true);
   }
@@ -731,11 +774,11 @@ export class SldViewComponent implements SldSession, OnDestroy {
     const api = this.api;
     if (!this.dirty || !code || !api) return;
     const sent = api.getDiagram();
-    const base = this.views().get(code)?.revision ?? 0;
     this.dirty = false;
     this.save.set('saving');
-    this.saving = this.send(code, sent, base).finally(() => (this.saving = null));
+    this.saving = this.send(code, sent, this.base).finally(() => (this.saving = null));
     await this.saving;
+    this.showOutline();
     if (this.dirty && !this.destroyed) this.schedule();
   }
 
@@ -749,6 +792,7 @@ export class SldViewComponent implements SldSession, OnDestroy {
         revision: outcome.revision,
         diagram: outcome.replaceWith ?? sent,
       }));
+      if (this.inEditor === code) this.base = outcome.revision;
       if (outcome.replaceWith && this.inEditor === code) this.put(outcome.replaceWith, { fit: false, keepSelection: true });
       if (outcome.stillDirty) this.dirty = true;
       this.save.set(this.dirty ? 'pending' : 'saved');
@@ -764,7 +808,10 @@ export class SldViewComponent implements SldSession, OnDestroy {
         const fresh = await firstValueFrom(this.http.sld(code)).catch(() => null);
         if (fresh) {
           this.views.set(new Map(this.views()).set(code, fresh));
-          if (this.inEditor === code) this.put(fresh.diagram, { fit: false, keepSelection: true });
+          if (this.inEditor === code) {
+            this.base = fresh.revision;
+            this.put(fresh.diagram, { fit: false, keepSelection: true });
+          }
           this.save.set('saved');
         }
       } else if (failure.kind === 'invalid') {
@@ -795,7 +842,10 @@ export class SldViewComponent implements SldSession, OnDestroy {
     try {
       const view = await firstValueFrom(this.http.sldLayout(code));
       this.views.set(new Map(this.views()).set(code, view));
-      if (this.inEditor === code) this.put(view.diagram, { fit: true });
+      if (this.inEditor === code) {
+        this.base = view.revision;
+        this.put(view.diagram, { fit: true });
+      }
       this.loaded.set(true);
       this.save.set('saved');
       this.store.notify(`Diagram of ${code} laid out automatically`, 'success');

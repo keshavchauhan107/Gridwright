@@ -1,14 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Subject, of } from 'rxjs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from './api.service';
 import type { FeatureCollection, UiAction } from './models';
 import { MapCommand, WorkspaceStore } from './workspace.store';
 
-function setup(): { store: WorkspaceStore; commands: MapCommand[]; focus: string[] } {
+function setup(api: unknown = {}): { store: WorkspaceStore; commands: MapCommand[]; focus: string[] } {
   globalThis.localStorage?.clear(); // absent in some test environments (Node 26 without a storage file)
   TestBed.resetTestingModule();
-  TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: {} }] });
+  TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }] });
   const store = TestBed.inject(WorkspaceStore);
   const commands: MapCommand[] = [];
   const focus: string[] = [];
@@ -171,10 +172,25 @@ describe('WorkspaceStore.applyActions: the voice agent element actions (docs/voi
     expect(store.sldVersion()).toBe(version); // view only: no reload
   });
 
-  it('zoom_to_element frames the element without changing the selection', async () => {
-    await store.applyActions([{ type: 'zoom_to_element', id: 'node:N4' }]);
-    expect(commands).toEqual([{ kind: 'highlight', ids: ['node:N4'], severity: 'info' }]);
+  it('zoom_to_element frames the element and makes it "it", without opening its properties', async () => {
+    store.sldSelected.set([{ type: 'fuse', id: 'F9' }]);
+    await store.applyActions([{ type: 'zoom_to_element', id: 'transformer:TR-7' }]);
+    expect(commands.pop()).toEqual({ kind: 'highlight', ids: ['transformer:TR-7'], severity: 'info', quiet: true });
+    expect(store.selected()).toEqual({ type: 'transformer', id: 'TR-7' });
+    expect(store.selectedQuietly).toBe(store.selected()); // app.ts leaves the drawer closed for it
+    expect(store.sldSelected()).toEqual([]);
+    await store.applyActions([{ type: 'zoom_to_element', id: 'node:N4' }]); // no device: nothing stays selected
+    expect(commands.pop()).toEqual({ kind: 'highlight', ids: ['node:N4'], severity: 'info', quiet: true });
     expect(store.selected()).toBeNull();
+  });
+
+  it('elements named while the diagram editor is still loading wait for it', async () => {
+    store.view.set('schematic');
+    await store.applyActions([{ type: 'zoom_to_element', id: 'fuse:F1' }]);
+    expect(store.outlineWaiting).toEqual({ ids: ['fuse:F1'], quiet: true });
+    store.sldStatus.set({ feeder: 'F1', state: 'saved', label: '' }); // the editor is there
+    await store.applyActions([{ type: 'select_elements', ids: ['fuse:F2'] }]);
+    expect(store.outlineWaiting).toBeNull();
   });
 
   it('open_properties selects the device and opens its properties; a node has none', async () => {
@@ -184,5 +200,83 @@ describe('WorkspaceStore.applyActions: the voice agent element actions (docs/voi
     await store.applyActions([{ type: 'open_properties', id: 'node:N4' }]);
     expect(store.selected()).toEqual({ type: 'breaker', id: 'BRK-1' });
     expect(store.toast()?.text).toBe('Only devices have a properties panel');
+  });
+});
+
+describe('WorkspaceStore.applyActions: an edit made by voice (network_changed, docs/voice-agent.md §12)', () => {
+  let answers: Subject<FeatureCollection>[];
+  const api = { geojson: vi.fn() };
+  let store: WorkspaceStore;
+  let commands: MapCommand[];
+  const changed = (feeder: string, ...ids: string[]): UiAction => ({ type: 'network_changed', feeder, ids });
+  const outlined = () => commands.filter((c) => c.kind !== 'fit');
+  const answer = async (request: number) => {
+    answers[request].next(geojson([1, 2, 3, 4]));
+    answers[request].complete();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  beforeEach(() => {
+    answers = [];
+    api.geojson.mockReset().mockImplementation(() => {
+      answers.push(new Subject());
+      return answers[answers.length - 1];
+    });
+    ({ store, commands } = setup(api));
+    store.activeFeeder.set('F1');
+  });
+
+  it('loads the feeder again where it is shown, then selects what was drawn without opening the drawer', async () => {
+    const [network, diagram] = [store.networkVersion(), store.sldVersion()];
+    const done = store.applyActions([changed('F1', 'transformer:T1')]);
+    expect(api.geojson).toHaveBeenCalledWith('F1', 'geo');
+    expect(outlined()).toEqual([]); // not before the map draws it
+    await answer(0);
+    await done;
+    expect(store.networkVersion()).toBe(network + 1); // the properties panel reloads
+    expect(store.selected()).toEqual({ type: 'transformer', id: 'T1' });
+    expect(store.selectedQuietly).toBe(store.selected());
+    expect(commands).toEqual([{ kind: 'highlight', ids: ['transformer:T1'], severity: 'info', quiet: true }]); // no fit
+    expect(store.sldVersion()).toBe(diagram); // the Schematic view loads its diagram when it opens
+  });
+
+  it('several elements are outlined together; an undo that drew nothing clears the selection', async () => {
+    api.geojson.mockImplementation(() => of(geojson([1, 2, 3, 4])));
+    store.selected.set({ type: 'fuse', id: 'F9' });
+    await store.applyActions([changed('F1', 'section:S1', 'section:S2')]);
+    expect(store.selected()).toBeNull();
+    expect(commands.pop()).toEqual({ kind: 'highlight', ids: ['section:S1', 'section:S2'], severity: 'info', quiet: true });
+    store.selected.set({ type: 'fuse', id: 'F9' });
+    await store.applyActions([changed('F1')]);
+    expect(store.selected()).toBeNull();
+    expect(commands.pop()).toEqual({ kind: 'clear_selection' });
+  });
+
+  it('in the Schematic view the diagram is loaded again', async () => {
+    store.view.set('schematic');
+    const diagram = store.sldVersion();
+    await store.applyActions([changed('F1', 'node:N4')]);
+    expect(store.sldVersion()).toBe(diagram + 1);
+    expect(api.geojson).not.toHaveBeenCalled();
+    expect(commands).toEqual([{ kind: 'highlight', ids: ['node:N4'], severity: 'info', quiet: true }]);
+  });
+
+  it('a feeder that is not on screen is only marked as changed', async () => {
+    store.selected.set({ type: 'fuse', id: 'F9' });
+    await store.applyActions([changed('F2', 'transformer:T1')]);
+    expect(api.geojson).not.toHaveBeenCalled();
+    expect(store.selected()).toEqual({ type: 'fuse', id: 'F9' });
+    expect(commands).toEqual([]);
+  });
+
+  it('of two edits in a row the later one stays selected, whichever is loaded first', async () => {
+    const first = store.applyActions([{ type: 'focus_feeder', feeder: 'F2' }, changed('F2', 'fuse:A')]);
+    const second = store.applyActions([changed('F2', 'fuse:B')]);
+    await answer(1);
+    expect(store.selected()).toEqual({ type: 'fuse', id: 'B' });
+    await answer(0); // only now does the first list get to its edit
+    await Promise.all([first, second]);
+    expect(store.selected()).toEqual({ type: 'fuse', id: 'B' });
+    expect(api.geojson).toHaveBeenCalledTimes(2);
   });
 });

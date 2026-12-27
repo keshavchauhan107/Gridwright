@@ -176,7 +176,7 @@ class GridVoiceClient:
         return await client.get(f"{self.base}/health", headers=self.headers)
 
     async def open_stream(self, start: dict[str, Any]) -> GridVoiceStream:
-        """Connect to ``WS /v1/stream`` and send the ``start`` message (sample rate, language, prompt, hotwords)."""
+        """Connect to ``WS /v1/stream`` and send the ``start`` message (sample rate, language, prompt)."""
         try:
             connection = await connect(
                 self.stream_url,

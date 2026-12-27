@@ -33,7 +33,7 @@ No language model runs here: understanding is the main app's job (catalogue firs
 |---|---|---|
 | `compute_type` (`auto`) | `int8` | `float16` |
 | Default model (`auto`) | `small` | `large-v3-turbo` |
-| Threads | `GRIDWRIGHT_VOICE_CPU_THREADS` (0 = up to 8; CTranslate2's own default of 4 was ~30 % slower here) | n/a |
+| Threads | `GRIDWRIGHT_VOICE_CPU_THREADS` (0 = one per core, at most 8; section 6) | n/a |
 | Needs | nothing beyond the `stt` extra | an NVIDIA GPU with CUDA 12 and cuDNN 9 libraries on the path (CTranslate2 4.x) |
 | On this machine | the tested path | **not available** (no NVIDIA GPU) |
 
@@ -66,8 +66,10 @@ prints whether the files were found locally before it loads them. Offline machin
 | Setting | Value | Why |
 |---|---|---|
 | Temperature | 0, no fallback | The fallback re-decodes low-confidence audio up to 3 more times: one command went from 2.2 s to 4.5 s. Confidence goes to the main app as `avg_logprob` and `no_speech_prob` instead. |
-| Beam | 1 (`GRIDWRIGHT_VOICE_BEAM_SIZE`) for finals; always 1 for partials | Commands are short; beam search costs time for little gain here |
+| Passes | a quick one (greedy); a final whose `avg_logprob` is under −0.35 (`stt.UNSURE`) is decoded once more with a beam of 5 (`GRIDWRIGHT_VOICE_BEAM_SIZE`; 1 = never), a single word (at most 1.2 s, `stt.WORD_S`) without the client's hints; partials are always quick | The quick pass knows when it is guessing, and what it guesses then comes from the hint: see "The second pass" below |
+| Shortest speech | 120 ms (`GRIDWRIGHT_VOICE_MIN_SPEECH_MS`) | A "no" is 220–320 ms of speech in a recording, and 190–260 ms after a browser's noise suppression. With 200 ms, the setting until 2026-12-27, one of 30 short commands played through Chrome's microphone was lost (a "no"); with 120 ms none, and synthetic clicks, knocks, typing, beeps, hiss and breath still start nothing |
 | `condition_on_previous_text` | off | Each utterance is a separate command; carrying text over makes Whisper repeat the last one |
+| `max_new_tokens` | 24 + 25 per second of audio, at most what the vocabulary hint leaves of Whisper's 448 | `base` can fall into a repetition loop on a very short command ("zoom in, zoom in, …", 500 characters): 6–19 s for one second of speech, and every later utterance waits. Bounded, it takes about a second, and `without_loop` cuts the text to one phrase when it has more words than can be said in the clip |
 | Whisper's own VAD | off | The stream is already cut by Silero |
 | `initial_prompt`, `hotwords` | from the client's `start` (or the upload form) | The vocabulary bias; see the measurements below |
 
@@ -123,10 +125,70 @@ Loading takes 2–4 s for each of the three models.
 Cost of the vocabulary bias (`tools/ab_bias.py`, the two arms interleaved in one process): `tiny` 392 → 416 ms,
 `base` 1045 → 1198 ms, `small` 3581 → 3755 ms (medians, during a busy period); about 0–15 % more.
 
+### The second pass (2026-12-27)
+
+`base` with the prompt below, on 155 clips in synthetic voices: the 77 of 230 commands in which some variant of the prompt had
+made a mistake, and 78 short commands. "Wrong" is any difference from what was said, spelling included.
+
+| | Wrong | Decoded twice |
+|---|---|---|
+| quick pass only | 35 | – |
+| **the wider search where `avg_logprob` < −0.35** | **32** | 15 % |
+| the wider search always | 30 | all |
+
+What it puts right are names the prompt does not know ("ouch brook" → "Ashbrook", 3 of 3) and mumbled words ("NU." → "No.").
+
+A single word is another matter: with the prompt, an unsure "no" became "Change the rating of TR 4.", a sentence of the prompt.
+Short commands as the stream cuts them, 78 recorded and 30 as Chrome's microphone sent them:
+
+| | Wrong of 108 | "no" wrong, of 6 |
+|---|---|---|
+| quick pass only | 16 | 4 |
+| second pass (39 of them) with the prompt | 15 | 4 |
+| **second pass without it** | **8** | **0** |
+
+The eight: "redo" (3), "undo" (3: "and do", "on you"; the main app reads these as "undo"), "closed" and "delete it".
+
+### A busy machine (2026-12-27)
+
+Another laptop than the one above, an Intel Core i5-10310U (4 cores, 8 threads), with file sync and other work keeping its
+processor at 98–100 %. `base`, 25 commands, the variants in rotation in one process; seconds, median / mean / longest:
+
+| Quick pass | 4 threads (one per core) | 8 threads |
+|---|---|---|
+| normal priority | 3.7 / 4.0 / 7.5 | 3.8 / 4.5 / 8.9 |
+| above normal | **2.1 / 2.1 / 2.6** | 1.7 / 1.7 / 1.9 |
+
+In the running service, at normal priority, single commands took 39 and 68 s under this load: the threads of a
+transcription wait for each other in thousands of small steps, and each wait lasts until the scheduler gets round to the
+last of them. So `serve` raises its priority (`GRIDWRIGHT_VOICE_RAISE_PRIORITY`). That needs no rights on Windows, and the
+work is a few seconds per command. Eight threads would save another 0.4 s, but would leave the browser and the main app
+nothing of the processor for that time. The wide pass, at normal priority: 3.2 s with 4 threads, 4.1 s with 8.
+
+### The form of the prompt (2026-12-27)
+
+`base` on 78 short commands (26 words such as "no", "undo", "zoom in", "delete it" in three synthetic voices):
+
+| `prompt` | `hotwords` | Wrong | Repetition loops |
+|---|---|---|---|
+| none | none | 12 | 0 |
+| terms and commands as one comma-separated list, as the main app sent it until now | the terms | 12 ("no" → "Now", "New") | 3 ("zoom in", all three voices) |
+| commands as plain sentences ("Zoom in. Open the breaker.") | the terms | 4 | 1, cut short |
+| **the terms as a list, then commands as plain sentences** (what the main app sends now) | none | 5 ("closed" → "Close", all three voices; "stop" → "Start"; "no" → "NU") | 0 |
+
+Whisper goes on in the style of its prompt: after a list it writes a list, and after "a 160 kVA transformer to S2" it writes
+units and names that way ("kVA", not "kV-a"; "TR 7", not "TR7"). That works in both directions: with "a battery of 25 kW and
+50 kWh" as its last sentence, "kilowatts" came out as "kWh" in 3 of 5 sentences; with "put 30 kW of solar on S2" instead, in
+none (but "a hundred kilowatt hours" as "100 kW"). The sentence that stands in the prompt itself comes out perfect, so a
+prompt must not be judged on its own examples. Names of the shape "BT14" were right in 30 of 30 commands with it (29 of 30
+before). The names of all feeders as `hotwords` put none right that was wrong before. What stays: numbers that run together
+("three 20 kVA loads" → "320 kVA loads"), "to" as a dash ("TR 7-1000 kVA"), and some names it does not know; the main app
+deals with these.
+
 ### What this means
 
 - The vocabulary bias from the main app matters more than the model size: without it every model mangles "busbar";
-  with it even `tiny` got all ten right. The main app must always send `prompt` and `hotwords`.
+  with it even `tiny` got all ten right. The main app must always send a `prompt`, with sentences as they are said.
 - `small` on this CPU makes the user wait ~3 s after each command, and live partials are off. `base` was as accurate
   on these commands and answers in ~1.3 s. **Recommendation:** keep `auto` (`small`) as the design says for
   accuracy on real voices, but set `GRIDWRIGHT_VOICE_MODEL=base` on this laptop if the wait feels long, and re-check with
@@ -155,3 +217,4 @@ GRIDWRIGHT_VOICE_TEST_REAL=1 GRIDWRIGHT_VOICE_TEST_MODEL=small uv run pytest -q 
 |---|---|
 | 2026-12-20 | First version with the V1 measurements (`tiny`, `base`, `small` on CPU; `large-v3-turbo` not downloaded: no GPU) |
 | 2026-12-20 | Review fix (F10): a cached model loads with no request to Hugging Face (`local_files_only` first, download only when missing or incomplete); `models pull` still asks the hub; `check` reports where the files were found |
+| 2026-12-27 | Transcripts bounded by the length of the clip (`max_new_tokens`), repetition loops cut to one phrase, a mark repeated over and over cut off; the form of the prompt measured on short commands; finals the quick pass is unsure of decoded once more with a beam of 5, single words without the prompt; one thread per core; `serve` at a raised priority on Windows, measured on a busy machine; speech counts from 120 ms |

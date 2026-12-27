@@ -29,7 +29,6 @@
     {"said": "go to feeder Hilltop 310", "expect": [{"actions": [{"type": "focus_feeder", "feeder": "HLTW_11KV_000310"}]}, {"actions": [{"type": "focus_feeder", "feeder": "HLTW_11KV_000310", "view": "geo"}]}]},
     {"said": "can you open Ashbrook 8262 in the schematic", "expect": [{"actions": [{"type": "focus_feeder", "feeder": "ASHB_11KV_008262", "view": "schematic"}]}, {"actions": [{"type": "focus_feeder", "feeder": "ASHB_11KV_008262"}, {"type": "set_view", "view": "schematic"}]}]},
     {"said": "select the transformer called school road", "expect": [{"actions": [{"type": "select_elements", "ids": ["transformer:TR-1"]}]}]},
-    {"said": "where is the breaker", "expect": [{"actions": [{"type": "zoom_to_element", "id": "breaker:BRK-1"}]}, {"actions": [{"type": "select_elements", "ids": ["breaker:BRK-1"]}]}]},
     {"said": "show me TR 2 up close", "expect": [{"actions": [{"type": "zoom_to_element", "id": "transformer:TR-2"}]}]},
     {"said": "what is selected right now", "screen": {"selected": {"type": "breaker", "id": "BRK-1"}}, "expect": [{"kind": "none", "say_contains": "BRK-1"}]},
     {"said": "open the breaker's properties", "expect": [{"actions": [{"type": "open_properties", "id": "breaker:BRK-1"}]}]},
@@ -49,18 +48,13 @@
     {"said": "open Hilltop 310 and zoom out", "expect": [{"actions": [{"type": "focus_feeder", "feeder": "HLTW_11KV_000310"}, {"type": "zoom", "zoom": "out"}]}, {"actions": [{"type": "focus_feeder", "feeder": "HLTW_11KV_000310", "view": "geo"}, {"type": "zoom", "zoom": "out"}]}]},
     {"said": "show the diagram and hide the chat", "expect": [{"actions": [{"type": "set_view", "view": "schematic"}, {"type": "close_panel", "panel": "chat"}]}]},
     {"said": "validate this feeder", "expect": [{"kind": "chat"}]},
-    {"said": "connect a load of 100 kW at the end of the cable", "expect": [{"kind": "chat"}]},
-    {"said": "delete the breaker", "expect": [{"kind": "chat"}]},
-    {"said": "add two more transformers", "expect": [{"kind": "chat"}]},
     {"said": "what happens if this cable fails", "expect": [{"kind": "chat"}]},
     {"said": "what is the total load here", "expect": [{"kind": "chat"}]},
-    {"said": "rename TR 2 to Market Square", "expect": [{"kind": "chat"}]},
-    {"said": "draw a vertical busbar and then two lines", "expect": [{"kind": "chat"}]},
-    {"said": "open the breaker", "expect": [{"kind": "chat"}, {"kind": "none", "say_contains": "?"}]},
     {"said": "select the generator", "expect": [{"kind": "none", "say_contains": "There is no generator"}]},
     {"said": "zoom to the transformer", "expect": [{"kind": "none", "say_contains": "Which one"}]},
     {"said": "open the feeder Kingfisher", "expect": [{"kind": "none", "say_contains": "could not find"}, {"kind": "none", "say_contains": "?"}]},
     {"said": "hmm never mind", "expect": [{"kind": "control"}, {"kind": "none"}]},
-    {"said": "yes do that", "expect": [{"kind": "control"}, {"kind": "none"}]}
+    {"said": "yes do that", "expect": [{"kind": "control"}, {"kind": "none"}]},
+    {"said": "find TR 1 for me", "expect": [{"actions": [{"type": "zoom_to_element", "id": "transformer:TR-1"}]}, {"actions": [{"type": "select_elements", "ids": ["transformer:TR-1"]}]}]}
   ]
 }

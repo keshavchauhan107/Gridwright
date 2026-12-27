@@ -1,12 +1,13 @@
 """The voice command catalogue (``catalogue.yaml``): loaded, validated and compiled once.
 
 Commands are data, matching is code, like the rule book (``gridwright.rules.rulebook``). The same file gives the help
-list (``GET /api/v1/voice/commands``) and the ``prompt`` and ``hotwords`` that bias Gridwright Voice's speech recognition.
+list (``GET /api/v1/voice/commands``) and the ``prompt`` that tells Gridwright Voice's speech recognition what to expect.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
@@ -17,16 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from gridwright.voice.actions import PANELS, UI_ACTION_TYPES, VIEWS, ZOOM_STEPS
 from gridwright.voice.models import CONTROLS
 from gridwright.voice.normalise import Normaliser
-from gridwright.voice.slots import FEEDER_POINTERS, FEEDER_RESOLVERS, RESOLVERS, SLOT_EXTRAS
+from gridwright.voice.slots import RESOLVERS, SLOT_EXTRAS
 
 CATALOGUE_FILE = Path(__file__).with_name("catalogue.yaml")
 CommandKind = Literal["ui", "chat", "control", "dictate"]
 _PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 _WHOLE_PLACEHOLDER = re.compile(r"^\{[a-z_][a-z0-9_]*\}$")
-PROMPT_MAX_CHARS = 600
-# Besides every control command, no examples of these in the Whisper prompt (F1): they act on their own.
-PROMPT_SKIP = frozenset({"edit.undo"})
-_LONG_DIGITS = re.compile(r"\d{3,}")
+PROMPT_MAX_CHARS = 900  # Whisper keeps the last 223 tokens of its prompt, about 900 characters
 # The values a literal action field may take, per action type and field (a "{slot}" is checked by its resolver).
 ACTION_VALUES: dict[tuple[str, str], frozenset[str]] = {
     ("set_view", "view"): frozenset(VIEWS),
@@ -114,6 +112,7 @@ class Catalogue(BaseModel):
 
     version: str
     vocabulary: tuple[str, ...] = ()
+    spoken: tuple[str, ...] = ()  # sentences as they are said, for the prompt
     corrections: dict[str, str] = Field(default_factory=dict)
     fillers: tuple[str, ...] = ()
     noise: tuple[str, ...] = ()
@@ -141,43 +140,14 @@ class Catalogue(BaseModel):
     def action_types(self) -> set[str]:
         return {str(a.get("type")) for c in self.commands for a in c.actions}
 
-    def hotwords(self) -> list[str]:
-        """Terms Gridwright Voice should favour (faster-whisper ``hotwords``)."""
-        return list(dict.fromkeys(self.vocabulary))
-
-    def prompt(self, extra_terms: list[str] | None = None) -> str:
-        """A short prompt in the style of the expected speech (faster-whisper ``initial_prompt``).
-
-        The examples of the commands that act on their own (the controls, and undo) are left out: prompt words leak
-        into the transcripts of very short noises, and these are the words that confirm, cancel or undo things.
-        No feeder names either (C4): an example that names a feeder, or has a run of three or more digits, would bias
-        the recogniser towards that feeder; the active feeder comes in ``extra_terms`` instead. The chat commands'
-        examples come first, so a long list of extra terms cuts the UI examples, not "validate the feeder".
-        """
-        terms = list(dict.fromkeys([*(t for t in extra_terms or [] if t), *self.vocabulary]))
-        ordered = [c for c in self.commands if c.kind == "chat"] + [
-            c for c in self.commands if c.kind != "chat"
-        ]
-        phrases = [p for c in ordered if (p := self._prompt_example(c))]
-        text = "Grid planning terms: " + ", ".join(terms) + ". Commands: " + ", ".join(phrases) + "."
-        return text if len(text) <= PROMPT_MAX_CHARS else text[: PROMPT_MAX_CHARS - 1].rsplit(",", 1)[0] + "."
-
-    def _prompt_example(self, command: Command) -> str | None:
-        """The command's first example fit for the Whisper prompt, or ``None``."""
-        if command.kind == "control" or command.id in PROMPT_SKIP:
-            return None
-        feeder_slots = [n for n, r in command.slots.items() if r in FEEDER_RESOLVERS]
-        for example in command.examples:
-            if _LONG_DIGITS.search(example):
-                continue
-            normalised = self.normalise(example)
-            match = next((m for p in command.compiled if (m := p.fullmatch(normalised))), None)
-            named = match is not None and any(
-                (match.groupdict().get(n) or "").strip() not in FEEDER_POINTERS for n in feeder_slots
-            )
-            if not named:
-                return example
-        return None
+    def prompt(self, extra_terms: Iterable[str] = ()) -> str:
+        """What speech recognition is told to expect (Whisper's ``initial_prompt``): the terms, with the names on screen
+        (``extra_terms``), and the sentences in :attr:`spoken`, whose style it goes on in."""
+        terms = dict.fromkeys([*(t for t in extra_terms if t), *self.vocabulary])
+        said = " ".join(self.spoken)
+        room = PROMPT_MAX_CHARS - len(said)
+        text = "Grid planning terms: " + ", ".join(terms)
+        return f"{text if len(text) < room else text[: room - 2].rsplit(',', 1)[0]}. {said}".strip()
 
 
 def parse_catalogue(data: dict[str, Any]) -> Catalogue:

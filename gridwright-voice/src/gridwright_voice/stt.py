@@ -7,12 +7,16 @@ the stream and the HTTP API are tested without a model, a GPU or the network.
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
+import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
@@ -26,6 +30,16 @@ log = get_logger("gridwright_voice.stt")
 SAMPLE_RATE = 16000
 MAX_HOTWORDS = 64
 MAX_PROMPT_CHARS = 1000
+# Room for what can be said in a clip, and not much more: a repetition loop ("zoom in, zoom in, zoom in, ...") otherwise
+# runs to Whisper's own limit, which took 6 to 19 s for one second of speech. English needs about 6 tokens a second,
+# Hindi up to 20.
+TOKENS_PER_S = 25
+TOKENS_MIN = 24
+WINDOW_S = 30.0  # Whisper decodes at most this much at a time
+WORDS_PER_S_MAX = 6  # nobody speaks faster than this
+UNSURE = -0.35  # a final whose quick transcript has a lower avg_logprob is searched again, wider (docs/models.md)
+WORD_S = 1.2  # one word, as the stream cuts it: with half a second around it
+_RULED = re.compile(r"\s*([^\w\s]|_)\1{4,}")  # a mark over and over: "a load on each ________"
 
 # Names faster-whisper resolves to Hugging Face repos; used when faster-whisper is not installed.
 KNOWN_MODELS = (
@@ -84,8 +98,8 @@ class TranscribeOptions:
     language: str | None = None  # Whisper code, None = detect
     prompt: str | None = None
     hotwords: tuple[str, ...] = ()
-    beam_size: int = 1
-    fast: bool = False  # partials: greedy, no temperature fallback
+    beam_size: int = 1  # of the second pass, for what the first one (greedy) was not sure of
+    fast: bool = False  # partials: the first pass only
 
 
 @runtime_checkable
@@ -109,6 +123,24 @@ class SpeechToText(Protocol):
     def transcribe(self, audio: np.ndarray, options: TranscribeOptions) -> Transcription: ...
 
 
+def without_loop(text: str, seconds: float) -> str:
+    """The text without what a stuck model repeats to its end: a mark ("on each ________") goes, and of a phrase one is
+    left ("zoom in, zoom in, zoom in, ..." from one second of speech is "zoom in"). What someone really says three times
+    takes longer, and stays."""
+    text = _RULED.sub("", text)
+    words = text.split()
+    if len(words) <= WORDS_PER_S_MAX * seconds:
+        return text
+    plain = [w.strip(".,;:!?").lower() for w in words]
+    for phrase in range(1, len(words) // 3 + 1):
+        start = len(words) - phrase
+        while start > 0 and plain[start - 1] == plain[start - 1 + phrase]:
+            start -= 1
+        if len(words) - start >= 3 * phrase:
+            return " ".join(words[: start + phrase]).rstrip(" ,;:")
+    return text
+
+
 def cuda_device_count() -> int:
     try:
         import ctranslate2
@@ -121,8 +153,38 @@ def cuda_device_count() -> int:
 
 
 def cpu_threads(setting: int) -> int:
-    """``0`` means up to 8 threads: CTranslate2's own default of 4 was 30 % slower on a 12-thread laptop CPU."""
-    return setting if setting > 0 else min(8, os.cpu_count() or 4)
+    """``0`` means one thread per core, at most 8. The second thread of each core is left to the browser and the app: it
+    saves little, and on a busy machine it costs time (docs/models.md, section 6)."""
+    return setting if setting > 0 else min(8, physical_cores() or os.cpu_count() or 4)
+
+
+def physical_cores() -> int | None:
+    """The processor's cores, however many threads each of them runs; ``None`` where the system does not say."""
+    if sys.platform == "win32":
+
+        class Info(ctypes.Structure):  # SYSTEM_LOGICAL_PROCESSOR_INFORMATION
+            _fields_ = (("mask", ctypes.c_size_t), ("relationship", ctypes.c_int), ("rest", ctypes.c_uint64 * 2))
+
+        ask, size = ctypes.windll.kernel32.GetLogicalProcessorInformation, ctypes.c_ulong(0)
+        ask(None, ctypes.byref(size))
+        found = (Info * (size.value // ctypes.sizeof(Info)))()
+        cores = sum(i.relationship == 0 for i in found) if ask(found, ctypes.byref(size)) else 0
+    else:
+        topology = Path("/sys/devices/system/cpu").glob("cpu[0-9]*/topology/thread_siblings_list")
+        cores = len({siblings.read_text() for siblings in topology})
+    return cores or None
+
+
+def raise_priority() -> bool:
+    """Have Windows run this process before ordinary ones, for as long as it lives. A transcription is thousands of
+    small steps whose threads wait for each other: beside a file sync that keeps the processor busy it took twice as
+    long, and now and then a minute (docs/models.md, section 6). Other systems only let an administrator do this."""
+    if sys.platform != "win32":
+        return False
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    return bool(kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x8000))  # ABOVE_NORMAL_PRIORITY_CLASS
 
 
 def faster_whisper_installed() -> bool:
@@ -233,9 +295,12 @@ class FasterWhisperStt:
 
     No Whisper-side VAD: the stream has already cut the utterance, and files are short commands or OpenAI-style
     uploads where the caller expects every word. ``condition_on_previous_text`` is off because each utterance is a
-    separate command; carrying text over makes Whisper repeat the previous one. Decoding is greedy at temperature 0
-    with no fallback: the fallback re-decodes low-confidence audio up to three more times (measured: 2.2 s became
+    separate command; carrying text over makes Whisper repeat the previous one. The text is bounded by the length of the
+    clip, and a phrase repeated over and over is cut to one (``without_loop``). Decoding is at temperature 0 with no
+    fallback: the fallback re-decodes low-confidence audio up to three more times (measured: 2.2 s became
     4.5 s for one command on CPU), and the main app judges confidence from ``avg_logprob`` / ``no_speech_prob``.
+    Instead, a final the quick (greedy) pass is unsure of (``UNSURE``) is decoded once more with ``beam_size``; a single
+    word without the client's hints, which would make one of their own sentences of it ("no" → "Zoom to TR 4.").
     """
 
     def __init__(self, settings: Settings, choice: ModelChoice | None = None) -> None:
@@ -297,22 +362,33 @@ class FasterWhisperStt:
 
     def transcribe(self, audio: np.ndarray, options: TranscribeOptions) -> Transcription:
         self.load()
-        duration = len(audio) / SAMPLE_RATE
         if len(audio) == 0:
             return Transcription(text="", language=options.language or "", duration_s=0.0)
-        hotwords = ", ".join(options.hotwords[:MAX_HOTWORDS]) or None
         t0 = time.perf_counter()
+        result = self._decode(audio, options, 1)
+        unsure = result.avg_logprob is not None and result.avg_logprob < UNSURE
+        if unsure and options.beam_size > 1 and not options.fast:
+            if len(audio) <= WORD_S * SAMPLE_RATE:
+                options = replace(options, prompt=None, hotwords=())
+            result = self._decode(audio, options, options.beam_size)
+        return replace(result, inference_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+    def _decode(self, audio: np.ndarray, options: TranscribeOptions, beam_size: int) -> Transcription:
+        duration = len(audio) / SAMPLE_RATE
+        hotwords = ", ".join(options.hotwords[:MAX_HOTWORDS]) or None
+        limit = self._token_limit(duration, hotwords, options.prompt)
         try:
             segments, info = self._model.transcribe(
                 audio,
                 language=options.language,
-                beam_size=1 if options.fast else options.beam_size,
+                beam_size=beam_size,
                 temperature=0.0,
                 initial_prompt=(options.prompt or None),
                 hotwords=hotwords,
                 condition_on_previous_text=False,
                 without_timestamps=True,
                 vad_filter=False,
+                max_new_tokens=limit,
             )
             segs = tuple(
                 Segment(
@@ -329,12 +405,20 @@ class FasterWhisperStt:
             raise TranscriptionFailed(f"Transcription failed: {exc}") from exc
         text = " ".join(s.text.strip() for s in segs if s.text.strip())
         return Transcription(
-            text=text,
+            text=without_loop(text, duration),
             language=str(info.language),
             duration_s=round(duration, 3),
             segments=segs,
-            inference_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
+
+    def _token_limit(self, seconds: float, *hints: str | None) -> int:
+        """How many tokens the text of a clip may have. The vocabulary hints share Whisper's context with it, each cut
+        to half of that (as faster-whisper does), beside at most five marks."""
+        context = int(self._model.max_length)
+        encode = self._model.hf_tokenizer.encode
+        hint = sum(min(len(encode(f" {h}", add_special_tokens=False).ids), context // 2 - 1) for h in hints if h)
+        room = max(1, context - hint - 5)
+        return min(room, round(TOKENS_MIN + TOKENS_PER_S * min(seconds, WINDOW_S)))
 
 
 @dataclass
