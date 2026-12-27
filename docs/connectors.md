@@ -12,6 +12,7 @@ app says so in plain words.
 | Gridwright Study | [`gridwright-study/`](../gridwright-study/) | 8095 | OpenDSS studies: power flow, what-if scenarios, hosting capacity, capacitor placement, protection, contingency, losses | `GRIDWRIGHT_STUDY_URL` | Study tools answer that the service is not available; everything else works |
 | Gridwright Vision | [`gridwright-vision/`](../gridwright-vision/) | 8090 | Exact, model-free reading of single-line diagrams that Gridwright exported (PNG/SVG) | `GRIDWRIGHT_VISION_URL` | Every drawing goes through the AI vision-model import instead |
 | Gridwright Voice | [`gridwright-voice/`](../gridwright-voice/) | 8096 | Local speech-to-text (Whisper) for voice commands and dictation; `speech_end` tells the app where each utterance's audio lies, so the voice agent can hear it (V4, [voice-agent.md](voice-agent.md)) | `GRIDWRIGHT_VOICE_URL` | The browser's own speech recognition is used; voice commands still work |
+| Gridwright 3D | [`gridwright-3d/`](../gridwright-3d/) | 8097 | 3D scenes of feeders, poles and substations on real ground, and the check of how far conductors are from the ground, streets and buildings | `GRIDWRIGHT_SCENE_URL` | There is no "3D" button; the assistant says that the 3D view is not available |
 
 AI model providers (OpenRouter, Gemini, Hugging Face, a self-hosted server) and web search (Tavily) follow the same
 rule: without a key the app falls back (to the built-in rule-based planner, or a "not configured" answer) instead of
@@ -35,7 +36,8 @@ Every connector follows the same five rules:
 
 1. **Own project.** It has its own folder, `pyproject.toml`, Python environment, tests, README and release pace.
 2. **No shared code.** It never imports `gridwright` (the main app) and the main app never imports it
-   (`gridwright-voice/tests/test_rules.py` enforces this for Voice; new connectors should have the same test).
+   (`gridwright-voice/tests/test_rules.py` and `gridwright-3d/tests/test_contract.py` enforce this; new connectors should
+   have the same test).
 3. **Contracts are files.** Requests and results are described by JSON Schemas in the connector's `docs/contracts/`
    or `schema/` folder; network data uses the platform's `docs/nahb-schema/network.schema.json`.
 4. **Found through one setting.** The main app reads `GRIDWRIGHT_<NAME>_URL` (plus an optional
@@ -54,13 +56,14 @@ connector, and the chat command `/status` shows which connectors are connected.
 | Study | `study_url`, `study_api_key`, `study_sync_wait`, `study_timeout_seconds` | `services/gridwright_study_client.py` | `agents/tools.py` (`run_study`, `what_if`, ...), study API routes |
 | Vision | `vision_url`, `vision_timeout_seconds` | `sketch/vision.py` | the drawing import (`sketch/`) |
 | Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language`; the voice agent (in the app, not the connector): `voice_agent`, `voice_agent_send_audio`, `voice_agent_timeout_seconds`, `voice_agent_recent_turns` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `voice/stream.py`, `voice/agent.py`, `/api/v1/voice/*` |
+| 3D | `scene_url`, `scene_api_key`, `scene_timeout_seconds` | `services/gridwright_3d_client.py` | `/api/v1/scenes/*`, `/api/v1/terrain`, `agents/tools.py` (`check_clearances`) ([flow 29](flows/29-3d-view.md)) |
 
 ## Run a connector
 
 Each connector's README has the details. In short:
 
 ```bash
-cd gridwright-study            # or gridwright-vision, gridwright-voice
+cd gridwright-study            # or gridwright-vision, gridwright-voice, gridwright-3d
 uv sync --extra api            # see the README for optional extras
 uv run gridwright-study serve --port 8095
 ```

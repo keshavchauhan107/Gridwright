@@ -11,14 +11,14 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
  Angular UI (MapLibre map + SLD editor · chat + OpenUI cards · mic: voice control)      External MCP clients
         │  REST + Server-Sent Events + one WebSocket (voice)                            │ MCP (stdio / HTTP)
         ▼                                                                               ▼
- FastAPI ── api/v1 (system, hierarchy, feeders, equipment, files, rules, sld, studies, voice; chat, geo, knowledge, sketches)
+ FastAPI ── api/v1 (system, hierarchy, feeders, equipment, files, rules, sld, studies, scenes, voice; chat, geo, knowledge, sketches)
         │
         ├── agents/   LangGraph turn graph ─▶ supervisor + specialists (LLM gateway)  or  rule planner
         │             tools · skills · threads (per-chat memory) · approvals · genui (OpenUI cards)
         ├── voice/    screen context (what is on screen, sent with every message) · command catalogue · router ·
         │             WebSocket proxy to Gridwright Voice                                           (ADR 0014)
         ├── services/ hierarchy · network (commands, undo, build, validate, load flow) · equipment · geojson ·
-        │             clients for the standalone services (gridwright-study, gridwright-vision, gridwright-voice)
+        │             clients for the standalone services (gridwright-study, -vision, -voice, -3d)
         ├── design/   FeederDesignSpec ─▶ deterministic builder
         ├── rules/    rule book (rulebook.yaml ─▶ DB) · rule engine (engineering, CIM, CIM-practice rules) ── analysis/ load flow
         ├── sld/      single-line diagram document (the editor's DiagramFile), rendered from the network      (ADR 0012)
@@ -35,6 +35,8 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
    gridwright-vision/ :8090  exact reading of platform SLD drawings, optional               (flow 23)
    gridwright-voice/ :8096  speech to text for voice control (Silero VAD + faster-whisper), optional; without it the
                       browser's Web Speech API is used                                 (flow 28, ADR 0014)
+   gridwright-3d/ :8097  3D Tiles scenes of feeders, poles and substations on real ground, clearance check, optional;
+                      without it there is no 3D view                                   (flow 29, ADR 0019)
 
  Command-line tool (own folder and virtualenv, uses the backend as a library; the app never calls it):
    gridwright-etl/          reads, checks and loads network data: BDGD, CYME, CIM, .nahb     (flow 18, ADR 0018)
@@ -42,7 +44,7 @@ SLD image (gridwright-vision or the sketch import) to every part of the platform
 
 Dependencies point inwards. The domain layer has no I/O; agents only act through typed tools; every
 network change is an edit command with an inverse, so it is auditable and undoable. The standalone services only
-compute (studies, image reading, speech); what a result or a sentence means is decided in the main app.
+compute (studies, image reading, speech, 3D scenes); what a result or a sentence means is decided in the main app.
 
 ## A chat turn
 
@@ -97,6 +99,7 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | [0015](adr/0015-sqlite-default-database.md) | SQLite is the default database (`backend/var/gridwright.db`, nothing to install); PostgreSQL stays supported with the same models and queries; new migrations must run on both |
 | [0017](adr/0017-cim-grid-model-and-bdgd-import.md) | The hierarchy uses the CIM levels region > sub-region > substation > feeder; the grid around the feeders is stored as its own records; networks come from the open BDGD |
 | [0018](adr/0018-gridwright-etl.md) | Imports are a package of their own, `gridwright-etl`: one adapter per source, shared checks and loading; the platform is its library |
+| [0019](adr/0019-3d-view-own-layer-in-maplibre.md) | The 3D view is an own WebGL layer in MapLibre; a separate service turns the network into 3D Tiles and lists what it assumed |
 
 ## Phase status
 
@@ -113,7 +116,7 @@ compute (studies, image reading, speech); what a result or a sentence means is d
 | 9. Hand-drawn SLD import | Done (2026-10-15): preprocessing, vision-model symbols + traced wires, IR with confirmed/proposed connections, review panel, SKETCH rules, CIM RDF/XML, migration 0004. Accuracy on real drawings not yet measured |
 | 8. Hardening | Partly done: API keys, rate limiting, security headers, request ids, structured logs, agent evals, browser e2e. Not done: RBAC/JWT, OpenTelemetry, chat threads and memories in PostgreSQL |
 | CIM grid model and BDGD import | Done (2026-12-26, ADR 0017, [guide](../gridwright-etl/docs/bdgd.md)): hierarchy by CIM levels, substations, HV and LV network, poles, loads and curves; `gridwright-etl` (ADR 0018) with one pipeline for every source |
-| 3D view | Planned: [gridwright-3d-plan.md](gridwright-3d-plan.md) |
+| 3D view | Done (2026-12-27, ADR 0019, flow 29): scenes of feeders, low voltage, high-voltage lines and the substation on real ground, study colours, planned feeders, clearance check. Open: Gaussian splats of real places ([plan](gridwright-3d-plan.md), phase 5) |
 | Gridwright Study | Done (2026-12-13, flow 27): OpenDSS studies and what-if scenarios through the engineer specialist and the built-in planner |
 | Voice control V1 | Done and verified (2026-12-20, ADR 0014, flow 28): Gridwright Voice service, `gridwright.voice`, screen context on every message, frontend voice feature; review fixes F1–F10 (confidence gate, status `error`, stop flush, strict feeder resolver). V2 drawing by voice and V3 spoken replies not started |
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
@@ -50,6 +51,11 @@ class Store(Protocol):
         """Feeder code -> (nodes, nodes with map coordinates); feeders without nodes are left out."""
         ...
 
+    async def revision(self) -> str:
+        """Changes whenever a network, the grid or the equipment library changes. The same revision means the same
+        data, also after a restart, so what was made from the data can be kept under it."""
+        ...
+
     async def get_diagram(self, feeder_code: str) -> DiagramFile | None:
         """The stored single-line diagram of a feeder, or None when none was stored yet."""
         ...
@@ -64,6 +70,15 @@ class Store(Protocol):
     async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
         """The grid at a feeder (LV network, structures, curves) or a substation (transformers, switchgear,
         HV lines); without either, the grid above all feeders."""
+        ...
+
+    async def surroundings(self, feeders: Sequence[str]) -> tuple[list[FeederNetwork], GridModel]:
+        """Some feeders and what stands around them (:meth:`GridModel.around`), for the 3D view. For reading only: a
+        store may hand out its own records."""
+        ...
+
+    async def sharing_poles(self, feeder_code: str) -> list[str]:
+        """The other feeders with lines, also of low voltage, on poles of this one."""
         ...
 
     async def full_grid(self) -> GridModel: ...

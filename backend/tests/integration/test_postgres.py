@@ -30,8 +30,10 @@ from gridwright.db import repository as repo
 from gridwright.db.models import NAMING_CONVENTION, Base
 from gridwright.db.session import create_engine, migrate, session_factory, transaction
 from gridwright.domain.enums import DeviceType, EquipmentType, Phase, SwitchState
+from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.grid import GridModel
 from gridwright.domain.hierarchy import Feeder
-from gridwright.domain.network import Device
+from gridwright.domain.network import Device, FeederNetwork, Node
 from gridwright.importers.cyme import CymeImportResult
 from gridwright.knowledge.embedding import HashingEmbedder
 from gridwright.knowledge.repository import PostgresKnowledgeRepository
@@ -47,6 +49,7 @@ from gridwright.services.import_service import persist_import
 from gridwright.services.rulebook_service import RulebookService
 from gridwright.sld.document import Placement
 from gridwright.store.base import hierarchy_entities
+from gridwright.store.memory import MemoryStore
 from gridwright.store.postgres import PostgresStore
 from gridwright.store.postgres_attachments import PostgresAttachmentStore
 from gridwright.store.postgres_rules import PostgresLlmCallLog, PostgresRulebookRepository
@@ -515,6 +518,68 @@ async def test_grid_round_trip(settings: Settings) -> None:
         assert len(await store.load_profiles([FEEDER])) == 2
         await store.delete_entity(Feeder, FEEDER)
         assert not (await store.full_grid()).lv_segments
+    finally:
+        await engine.dispose()
+
+
+async def test_surroundings_and_revision(settings: Settings) -> None:
+    """The 3D view reads the same from the database as from a workspace file, and learns of every change."""
+    from tests.unit.test_grid_model import FEEDER, grid, hierarchy
+
+    engine = create_engine(settings)
+    store = PostgresStore(engine, session_factory(engine))
+    try:
+        for entity in hierarchy_entities(hierarchy()):
+            await store.save_entity(entity)
+        await store.save_grid(grid())
+        nodes = [
+            Node(id="N1", lonlat=(-48.001, -15.8), structure_id="UNUSED"),
+            Node(id="N2", lonlat=(-48.0, -15.8)),
+        ]
+        await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id="N1", nodes=nodes))
+        (network,), around = await store.surroundings([FEEDER])
+        assert network.nodes == nodes
+        expected = grid().around({FEEDER: [(n.lonlat, n.structure_id) for n in nodes]}, {"RVS"})
+        assert around == expected and around.hv_segments and around.lv_segments
+
+        # The same revision after a restart; another one after each kind of change
+        seen = [await store.revision()]
+        assert await PostgresStore(engine, session_factory(engine)).revision() == seen[0]
+        far = [Node(id="N1", lonlat=(-49.0, -15.8))]
+        await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id="N1", nodes=far))
+        seen.append(await store.revision())
+        assert not (await store.surroundings([FEEDER]))[1].hv_segments
+        await store.save_grid(GridModel(structures=grid().structures))
+        seen.append(await store.revision())
+        await store.save_equipment(EquipmentLibrary(items=(await store.library()).items[:1]))
+        seen.append(await store.revision())
+        assert len(set(seen)) == 4
+        with pytest.raises(NotFoundError):
+            await store.surroundings(["NO-SUCH"])
+    finally:
+        await engine.dispose()
+
+
+async def test_feeders_on_the_same_poles(settings: Settings) -> None:
+    from tests.unit.test_grid_model import FEEDER, grid, hierarchy
+
+    engine = create_engine(settings)
+    try:
+        for store in (PostgresStore(engine, session_factory(engine)), MemoryStore()):
+            for entity in hierarchy_entities(hierarchy()):
+                await store.save_entity(entity)
+            await store.save_network(FeederNetwork(feeder_code=FEEDER, head_node_id=""))
+            for code, pole in (("MV-THERE", "P1"), ("LV-THERE", None), ("ELSEWHERE", "UNUSED")):
+                await store.save_entity(Feeder(code=code, name=code, substation_code="RVS"))
+                node = Node(id="N1", lonlat=(-48.0, -15.8), structure_id=pole)
+                await store.save_network(FeederNetwork(feeder_code=code, head_node_id="N1", nodes=[node]))
+            (line,) = grid().lv_segments  # from P1 to P2
+            other = line.model_copy(update={"id": "S2", "feeder_code": "LV-THERE", "from_structure": None})
+            await store.save_grid(GridModel(structures=grid().structures, lv_segments=[line, other]))
+            assert await store.sharing_poles(FEEDER) == ["LV-THERE", "MV-THERE"]
+            assert await store.sharing_poles("LV-THERE") == [FEEDER]  # at P2
+            assert await store.sharing_poles("MV-THERE") == [FEEDER]  # at P1
+            assert await store.sharing_poles("ELSEWHERE") == []
     finally:
         await engine.dispose()
 

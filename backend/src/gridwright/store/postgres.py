@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -88,6 +89,10 @@ class PostgresStore:
             index.setdefault(feeder_code, set()).add(node_id)
         return index
 
+    async def revision(self) -> str:
+        async with self.sessions() as session:
+            return await repo.network_fingerprint(session)
+
     async def network_extent(self) -> dict[str, tuple[int, int]]:
         """One grouped statement for every feeder (per-feeder round trips are too slow on a remote server)."""
         async with self.sessions() as session:
@@ -111,6 +116,15 @@ class PostgresStore:
     async def grid(self, *, substation: str | None = None, feeder: str | None = None) -> GridModel:
         async with self.sessions() as session:
             return await grid_repository.load_grid(session, substation, feeder)
+
+    async def surroundings(self, feeders: Sequence[str]) -> tuple[list[FeederNetwork], GridModel]:
+        async with self.sessions() as session:
+            networks = [await repo.load_network(session, code) for code in feeders]
+            return networks, await grid_repository.load_surroundings(session, feeders)
+
+    async def sharing_poles(self, feeder_code: str) -> list[str]:
+        async with self.sessions() as session:
+            return await grid_repository.sharing_poles(session, feeder_code)
 
     async def full_grid(self) -> GridModel:
         async with self.sessions() as session:

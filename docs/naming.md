@@ -5,19 +5,20 @@ The project was renamed to **Gridwright** on 2026-12-25 (it was called "Grid Pla
 
 ## The pattern
 
-| | Main app | Study connector | Vision connector | Voice connector |
-|---|---|---|---|---|
-| Name in the UI and docs | **Gridwright** | **Gridwright Study** | **Gridwright Vision** | **Gridwright Voice** |
-| Folder | `backend/`, `frontend/` | `gridwright-study/` | `gridwright-vision/` | `gridwright-voice/` |
-| Python distribution | `gridwright` | `gridwright-study` | `gridwright-vision` | `gridwright-voice` |
-| Python package (import) | `gridwright` | `gridwright_study` | `gridwright_vision` | `gridwright_voice` |
-| CLI command | `gridwright` | `gridwright-study` | `gridwright-vision` | `gridwright-voice` |
-| Settings prefix | `GRIDWRIGHT_` | `GRIDWRIGHT_STUDY_` | — | `GRIDWRIGHT_VOICE_` |
-| Default port | 8010 | 8095 | 8090 | 8096 |
-| Python environment used by `start.ps1` | `~/.venvs/gridwright` | `~/.venvs/gridwright-study` | `~/.venvs/gridwright-vision` | `~/.venvs/gridwright-voice` |
+| | Main app | Study connector | Vision connector | Voice connector | 3D connector |
+|---|---|---|---|---|---|
+| Name in the UI and docs | **Gridwright** | **Gridwright Study** | **Gridwright Vision** | **Gridwright Voice** | **Gridwright 3D** |
+| Folder | `backend/`, `frontend/` | `gridwright-study/` | `gridwright-vision/` | `gridwright-voice/` | `gridwright-3d/` |
+| Python distribution | `gridwright` | `gridwright-study` | `gridwright-vision` | `gridwright-voice` | `gridwright-3d` |
+| Python package (import) | `gridwright` | `gridwright_study` | `gridwright_vision` | `gridwright_voice` | `gridwright_3d` |
+| CLI command | `gridwright` | `gridwright-study` | `gridwright-vision` | `gridwright-voice` | `gridwright-3d` |
+| Settings prefix | `GRIDWRIGHT_` | `GRIDWRIGHT_STUDY_` | — | `GRIDWRIGHT_VOICE_` | `GRIDWRIGHT_3D_` |
+| Default port | 8010 | 8095 | 8090 | 8096 | 8097 |
+| Python environment used by `start.ps1` | `~/.venvs/gridwright` | `~/.venvs/gridwright-study` | `~/.venvs/gridwright-vision` | `~/.venvs/gridwright-voice` | `~/.venvs/gridwright-3d` |
 
 The main app's settings that point at a connector use the connector's short name: `GRIDWRIGHT_STUDY_URL`,
-`GRIDWRIGHT_VISION_URL`, `GRIDWRIGHT_VOICE_URL` (and `..._API_KEY`, `..._TIMEOUT_SECONDS`). A connector and the main
+`GRIDWRIGHT_VISION_URL`, `GRIDWRIGHT_VOICE_URL` (and `..._API_KEY`, `..._TIMEOUT_SECONDS`). Those for the 3D connector are named
+after what it delivers, `GRIDWRIGHT_SCENE_URL`, as a Python setting cannot begin with a digit. A connector and the main
 app share a variable name only when it means the same thing in both, for example `GRIDWRIGHT_VOICE_API_KEY`.
 
 `gridwright-etl/` (package `gridwright_etl`, command `gridwright-etl`) is a tool, not a connector: it has no port or prefix of its own

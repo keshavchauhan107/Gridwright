@@ -9,6 +9,10 @@ import { TOOLS, ToolDef } from './symbols';
 export type MapCommand =
   | { kind: 'fit'; bbox: [number, number, number, number] }
   | { kind: 'fly'; lonlat: [number, number]; zoom?: number }
+  /** Be there at once: the camera the 3D view hands back when it closes. */
+  | { kind: 'look'; center: [number, number]; zoom: number }
+  /** Open the clearance check beside the 3D view. */
+  | { kind: 'clearances' }
   | { kind: 'highlight'; ids: string[]; severity?: 'error' | 'warning' | 'info' }
   /** One zoom step in (+1) or out (-1), or an absolute level (map zoom; a percentage in the Schematic view). */
   | { kind: 'zoom'; step?: 1 | -1; level?: number }
@@ -55,6 +59,8 @@ export class WorkspaceStore {
   readonly meta = signal<Meta | null>(null);
   readonly tree = signal<TreeNode[]>([]);
   readonly view = signal<View>('geo');
+  /** The map is shown in 3D: the same view (`geo`), feeders and selection, drawn by `features/scene3d`. */
+  readonly threeD = signal(false);
   readonly activeFeeder = signal<string | null>(null);
   readonly activeGeojson = signal<FeatureCollection | null>(null);
   readonly overview = signal<FeatureCollection | null>(null);
@@ -236,13 +242,11 @@ export class WorkspaceStore {
     void this.syncMapDetails(code);
     if (this.activeFeeder() !== code || this.activeGeojson()?.properties['view'] !== target) this.activeGeojson.set(null);
     this.activeFeeder.set(code);
-    const key = `${code}|${target}`;
-    if (fresh) this.geojsonCache.delete(key);
+    if (fresh) this.geojsonCache.delete(`${code}|${target}`);
     const request = ++this.focusRequest;
     this.loading.set(true);
     try {
-      const fc = this.geojsonCache.get(key) ?? (await firstValueFrom(this.api.geojson(code, target)));
-      this.remember(key, fc);
+      const fc = await this.feederMap(code, target);
       if (request !== this.focusRequest) return; // a later click or view switch won
       this.activeGeojson.set(fc);
       if (fit && fc.bbox) this.mapCommands.next({ kind: 'fit', bbox: fc.bbox });
@@ -259,14 +263,24 @@ export class WorkspaceStore {
    * Switch Map / Schematic. The active feeder stays active when the new view can draw it; otherwise
    * ``fallbackFeeder`` (e.g. the one in view) is shown, else just the feeders ticked for that view.
    */
-  async setView(view: View, fallbackFeeder?: string | null): Promise<void> {
+  async setView(view: View, fallbackFeeder?: string | null, threeD = false): Promise<void> {
+    const turned = view === 'geo' && this.view() === 'geo' && this.threeD() !== threeD;
     this.view.set(view);
+    this.threeD.set(threeD && view === 'geo');
+    if (threeD) this.selectTool(null); // nothing is drawn or placed in 3D
+    if (turned) return; // the same data and place, from another angle
     const active = this.activeFeeder();
     if (active && !this.canShow(active, view)) this.clearActive();
     const code = this.activeFeeder() ?? fallbackFeeder ?? null;
-    if (code && this.canShow(code, view)) await this.focusFeeder(code, view);
+    if (code && this.canShow(code, view)) await this.focusFeeder(code, view, !threeD); // 3D opens in the street
     else if (view === 'schematic' && !this.sldSelection().size) this.notify('Tick feeders in the Network hierarchy to draw their single-line diagrams', 'info');
     else if (view === 'geo') void this.syncMapDetails();
+  }
+
+  /** The 3D view, if this installation has one. */
+  private async enter3d(feeder: string | null): Promise<void> {
+    if (!this.meta()?.scenes) this.notify('The 3D view is not available: Gridwright 3D is not connected', 'info');
+    else if (!this.threeD()) await this.setView('geo', feeder, true);
   }
 
   // ------------------------------------------------------------------ what each view draws
@@ -353,16 +367,14 @@ export class WorkspaceStore {
       return;
     }
     this.detailNoted = false;
-    const collections = await Promise.all(codes.map(async (code) => {
-      const key = `${code}|geo`;
+    const collections = await inTurns(codes, DETAILS_AT_ONCE, async (code) => {
+      if (request !== this.detailRequest) return null; // a later call has taken over
       try {
-        const fc = this.geojsonCache.get(key) ?? (await firstValueFrom(this.api.geojson(code, 'geo')));
-        this.remember(key, fc);
-        return { code, fc };
+        return { code, fc: await this.feederMap(code, 'geo') };
       } catch {
         return null;
       }
-    }));
+    });
     if (request !== this.detailRequest) return;
     const features = collections.flatMap((c) =>
       c ? c.fc.features.map((f) => ({ ...f, properties: { ...f.properties, feeder: c.code } })) : []);
@@ -434,16 +446,21 @@ export class WorkspaceStore {
   }
 
   /** Recently shown feeders per view, so switching Map / Schematic back and forth is instant. */
-  private readonly geojsonCache = new Map<string, FeatureCollection>();
+  private readonly geojsonCache = new Map<string, Promise<FeatureCollection>>();
   private focusRequest = 0;
   private detailRequest = 0;
   private detailNoted = false;
   private selectionRestored = false;
 
-  private remember(key: string, fc: FeatureCollection): void {
-    this.geojsonCache.delete(key);
-    this.geojsonCache.set(key, fc);
+  /** What a view draws of a feeder. Asked for once, also when several ask while the answer is on its way. */
+  private feederMap(code: string, view: View): Promise<FeatureCollection> {
+    const key = `${code}|${view}`;
+    const found = this.geojsonCache.get(key) ?? firstValueFrom(this.api.geojson(code, view));
+    this.geojsonCache.delete(key); // to the end: the one used least recently goes first
+    this.geojsonCache.set(key, found);
     while (this.geojsonCache.size > MAP_DETAIL_LIMIT + 8) this.geojsonCache.delete(this.geojsonCache.keys().next().value!);
+    found.catch(() => this.geojsonCache.get(key) === found && this.geojsonCache.delete(key));
+    return found;
   }
 
   /**
@@ -569,13 +586,17 @@ export class WorkspaceStore {
           await this.refreshTree();
           break;
         case 'focus_feeder':
-          if (action.feeder) await this.focusFeeder(action.feeder, action.view);
+          if (!action.feeder) break;
+          if (action.view === 'geo') this.threeD.set(false); // the map was asked for by name
+          await this.focusFeeder(action.feeder, action.view === '3d' ? 'geo' : action.view, action.view !== '3d' || this.threeD());
+          if (action.view === '3d') await this.enter3d(action.feeder);
           break;
         case 'fly_to':
           if (action.lonlat) this.mapCommands.next({ kind: 'fly', lonlat: action.lonlat, zoom: typeof action.zoom === 'number' ? action.zoom : undefined });
           break;
         case 'set_view':
           if (action.view === 'geo' || action.view === 'schematic') await this.setView(action.view);
+          else if (action.view === '3d') await this.enter3d(null);
           break;
         case 'zoom':
           this.zoom(action.zoom ?? 'in');
@@ -615,7 +636,13 @@ export class WorkspaceStore {
           if (action.sketch) this.sketchJob.set(action.sketch);
           break;
         case 'show_overlay':
+          if (action.view === '3d') await this.enter3d(action.feeder ?? null);
+          else if (action.view === 'geo') this.threeD.set(false);
           if (action.study_id) await this.showStudyOverlay(action.study_id, action.overlay ?? null, action.level ?? null, action.feeder, action.lonlat);
+          break;
+        case 'show_clearances':
+          await this.enter3d(action.feeder ?? null);
+          if (this.threeD()) this.mapCommands.next({ kind: 'clearances' });
           break;
         case 'clear_overlay':
           this.clearStudyOverlay();
@@ -625,6 +652,7 @@ export class WorkspaceStore {
             this.selectTool(null);
             this.placingSubstation.set({ code: action.code, name: action.name ?? action.code });
             if (this.view() !== 'geo') this.view.set('geo');
+            this.threeD.set(false);
             this.notify(`Click on the map where ${action.name ?? action.code} is (Esc to skip)`, 'info');
           }
           break;
@@ -845,6 +873,8 @@ const DRAWER_MIN_PX = 280;
 const DRAWER_MAX_PX = 900;
 /** Ticked map feeders whose devices are loaded; beyond this the map shows their lines only. */
 export const MAP_DETAIL_LIMIT = 20;
+/** Of them loaded at a time: a browser has six connections to the backend, and the rest of the app needs some too. */
+const DETAILS_AT_ONCE = 4;
 
 function readSelection(): { map: string[]; sld: string[] } | null {
   try {
@@ -897,6 +927,20 @@ export function findingRefs(ids: readonly string[]): string[] {
     if (type === 'cable' || type === 'overhead_line') out.add(`section:${id.slice(i + 1)}`);
   }
   return [...out];
+}
+
+/** Runs a job for every item, only some at a time. */
+async function inTurns<T, R>(items: readonly T[], atOnce: number, job: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const work = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await job(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, work));
+  return results;
 }
 
 function saveBlob(blob: Blob, name: string): void {

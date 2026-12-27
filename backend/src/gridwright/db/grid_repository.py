@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import delete, insert, or_, select
+from pydantic import TypeAdapter
+from sqlalchemy import delete, func, insert, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from gridwright.db.dialect import batch_rows
+from gridwright.db.dialect import batch_rows, from_json, rows_json
 from gridwright.db.models import (
+    FeederRow,
     HvLineRow,
     HvSegmentRow,
     LoadProfileRow,
@@ -19,7 +23,9 @@ from gridwright.db.models import (
     StructureRow,
     SubstationEquipmentRow,
 )
+from gridwright.db.repository import mark_feeders_changed
 from gridwright.domain.grid import (
+    NEARBY_DEG,
     GridModel,
     HvLine,
     HvSegment,
@@ -54,25 +60,15 @@ def _to_row(record: Any) -> dict[str, Any]:
     return dict(data)
 
 
-def _to_record(row: Any, record: Any) -> Any:
-    names = set(record.model_fields)
-    data = {c.key: getattr(row, c.key) for c in row.__table__.columns if c.key in names}
-    if "lonlat" in names:
-        data["lonlat"] = (row.lon, row.lat) if row.lon is not None and row.lat is not None else None
-    return record.model_validate(data)
-
-
-async def _ids_present(session: AsyncSession, column: Any, ids: list[str]) -> list[Any]:
-    """Rows of ``column``'s table whose value is in ``ids``, read in batches."""
-    rows: list[Any] = []
-    for i in range(0, len(ids), CHUNK):
-        rows += (await session.scalars(select(column.class_).where(column.in_(ids[i : i + CHUNK])))).all()
-    return rows
+@lru_cache
+def _reader(record: Any) -> TypeAdapter[list[Any]]:
+    return TypeAdapter(list[record])
 
 
 async def clear_grid(session: AsyncSession) -> None:
     for row, _ in reversed(TABLES.values()):
         await session.execute(delete(row))
+    await mark_feeders_changed(session)
 
 
 async def save_grid(session: AsyncSession, grid: GridModel) -> dict[str, int]:
@@ -93,19 +89,35 @@ async def save_grid(session: AsyncSession, grid: GridModel) -> dict[str, int]:
         size = batch_rows(session, len(rows[0]), CHUNK)
         for i in range(0, len(rows), size):
             await session.execute(insert(row), rows[i : i + size])
+    await mark_feeders_changed(session)
     return grid.counts()
 
 
 async def _records(session: AsyncSession, name: str, *where: Any) -> list[Any]:
+    """The matching records. A feeder has thousands: as one JSON value they are read several times faster than as
+    row objects."""
     row, record = TABLES[name]
-    stmt = select(row).where(*where).order_by(*row.__table__.primary_key.columns)
-    return [_to_record(r, record) for r in (await session.scalars(stmt)).all()]
+    fields = [c.key for c in row.__table__.columns if c.key in {*record.model_fields, "lon", "lat"}]
+    columns, order = (
+        [getattr(row, f) for f in fields],
+        [getattr(row, c.key) for c in row.__table__.primary_key],
+    )
+    found = from_json(await session.scalar(select(rows_json(session, columns, order, *where))))
+    rows = [dict(zip(fields, values, strict=True)) for values in found]
+    if "lonlat" in record.model_fields:
+        for r in rows:
+            lon, lat = r.pop("lon"), r.pop("lat")
+            r["lonlat"] = (lon, lat) if lon is not None and lat is not None else None
+    return _reader(record).validate_python(rows)
 
 
-async def _with_structures(session: AsyncSession, grid: GridModel, extra: set[str]) -> GridModel:
-    ids = sorted(extra | grid.structure_ids())
-    grid.structures = [_to_record(r, Structure) for r in await _ids_present(session, StructureRow.id, ids)]
-    return grid
+def _hold(row: Any, *where: Any) -> list[Any]:
+    """Queries for the ids of the structures that lines (``row``) hang on."""
+    return [select(end).where(*where) for end in (row.from_structure, row.to_structure)]
+
+
+async def _structures(session: AsyncSession, *used: Any) -> list[Structure]:
+    return await _records(session, "structures", StructureRow.id.in_(union(*used)))
 
 
 async def load_grid(
@@ -113,23 +125,25 @@ async def load_grid(
 ) -> GridModel:
     """The part of the grid at a feeder or a substation; without either, the grid above all feeders."""
     if feeder is not None:
-        nodes = await session.scalars(
-            select(NodeRow.structure_id)
-            .where(NodeRow.feeder_code == feeder, NodeRow.structure_id.is_not(None))
-            .distinct()
-        )
-        used = {i for i in nodes.all() if i}
         profile = or_(LoadProfileRow.owner_kind == "consumer_class", LoadProfileRow.owner == feeder)
-        grid = GridModel(
-            lv_segments=await _records(session, "lv_segments", LvSegmentRow.feeder_code == feeder),
-            lv_loads=await _records(session, "lv_loads", LvLoadRow.feeder_code == feeder),
+        low_voltage, loads = LvSegmentRow.feeder_code == feeder, LvLoadRow.feeder_code == feeder
+        return GridModel(
+            structures=await _structures(
+                session,
+                select(NodeRow.structure_id).where(NodeRow.feeder_code == feeder),
+                *_hold(LvSegmentRow, low_voltage),
+                select(LvLoadRow.structure_id).where(loads),
+            ),
+            lv_segments=await _records(session, "lv_segments", low_voltage),
+            lv_loads=await _records(session, "lv_loads", loads),
             load_profiles=await _records(session, "load_profiles", profile),
         )
-        return await _with_structures(session, grid, used)
     if substation is not None:
         # The list of substations is an array on PostgreSQL and JSON on SQLite; there are few lines: filter here.
         lines = [ln for ln in await _records(session, "hv_lines") if substation in ln.substation_codes]
-        grid = GridModel(
+        reach = HvSegmentRow.line_id.in_([ln.id for ln in lines])
+        return GridModel(
+            structures=await _structures(session, *_hold(HvSegmentRow, reach)),
             power_transformers=await _records(
                 session, "power_transformers", PowerTransformerRow.substation_code == substation
             ),
@@ -137,13 +151,54 @@ async def load_grid(
                 session, "substation_equipment", SubstationEquipmentRow.substation_code == substation
             ),
             hv_lines=lines,
-            hv_segments=await _records(
-                session, "hv_segments", HvSegmentRow.line_id.in_([ln.id for ln in lines])
-            ),
+            hv_segments=await _records(session, "hv_segments", reach),
         )
-        return await _with_structures(session, grid, set())
     names = ("power_transformers", "substation_equipment", "hv_lines", "hv_segments")
     return GridModel(**{n: await _records(session, n) for n in names})
+
+
+async def load_surroundings(session: AsyncSession, feeders: Sequence[str]) -> GridModel:
+    """What stands around some feeders, see :meth:`GridModel.around`."""
+    here = NodeRow.feeder_code.in_(feeders)
+    ends = (func.min(NodeRow.lon), func.min(NodeRow.lat), func.max(NodeRow.lon), func.max(NodeRow.lat))
+    box: Any = (await session.execute(select(*ends).where(here))).one()
+    low_voltage = LvSegmentRow.feeder_code.in_(feeders)
+    used = [select(NodeRow.structure_id).where(here), *_hold(LvSegmentRow, low_voltage)]
+    segments: list[HvSegment] = []
+    if box[0] is not None:  # some node has a place
+        west, south, east, north = box
+        near = select(StructureRow.id).where(
+            StructureRow.lon.between(west - NEARBY_DEG, east + NEARBY_DEG),
+            StructureRow.lat.between(south - NEARBY_DEG, north + NEARBY_DEG),
+        )
+        passing = or_(HvSegmentRow.from_structure.in_(near), HvSegmentRow.to_structure.in_(near))
+        segments = await _records(session, "hv_segments", passing)
+        used += _hold(HvSegmentRow, passing)
+    substations = select(FeederRow.substation_code).where(FeederRow.code.in_(feeders))
+    return GridModel(
+        structures=await _structures(session, *used),
+        lv_segments=await _records(session, "lv_segments", low_voltage),
+        power_transformers=await _records(
+            session, "power_transformers", PowerTransformerRow.substation_code.in_(substations)
+        ),
+        substation_equipment=await _records(
+            session, "substation_equipment", SubstationEquipmentRow.substation_code.in_(substations)
+        ),
+        hv_lines=await _records(session, "hv_lines", HvLineRow.id.in_({s.line_id for s in segments})),
+        hv_segments=segments,
+    )
+
+
+async def sharing_poles(session: AsyncSession, feeder: str) -> list[str]:
+    """The other feeders with lines on poles of this one."""
+    used: list[tuple[Any, Any]] = [
+        (NodeRow, NodeRow.structure_id),
+        (LvSegmentRow, LvSegmentRow.from_structure),
+        (LvSegmentRow, LvSegmentRow.to_structure),
+    ]
+    own = union(*(select(pole).where(row.feeder_code == feeder) for row, pole in used))
+    others = (select(row.feeder_code).where(row.feeder_code != feeder, pole.in_(own)) for row, pole in used)
+    return sorted((await session.scalars(union(*others))).all())
 
 
 async def load_profiles(session: AsyncSession, owners: list[str]) -> list[LoadProfile]:

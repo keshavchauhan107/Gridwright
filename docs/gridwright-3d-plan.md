@@ -1,8 +1,24 @@
 # Gridwright 3D: plan
 
-Status: **planned, nothing is built yet** (2026-12-25). The data it needs is stored since
-[ADR 0017](adr/0017-cim-grid-model-and-bdgd-import.md); this page says what the service `gridwright-3d` will do with it, in
-which order, and which open-source software and models it can use.
+Status: **phases 0 to 4 are built** (2026-12-27); phase 5, splats of real places, is open. This page is the plan as it was
+written on 2026-12-25 and is kept for its reasons and sources. What was built is described in the
+[service's README](../gridwright-3d/README.md), [flow 29](flows/29-3d-view.md) and
+[ADR 0019](adr/0019-3d-view-own-layer-in-maplibre.md).
+
+What became different:
+
+| Planned | Built | Why |
+|---|---|---|
+| MapLibre with three.js | An own WebGL layer in MapLibre, without a new library | The bridge between the two needs MapLibre 6 ([ADR 0019](adr/0019-3d-view-own-layer-in-maplibre.md)) |
+| Published models beside own ones | Own shapes only | Real sizes, few triangles, no licences to follow; published ones can still be added |
+| The substation's layout is stored with the import | Devices stand where the data has them, the rest is laid out by rules | The source has a place for most devices |
+| Building heights per floor | Heights of the map tiles | They are in the tiles already |
+
+Phase 3 on the project's computer: 16 feeders open in 2 s once their scene is built, which takes about a minute the first
+time. They stay above 30 frames per second, except for the first flat look over the whole town at full screen width (22).
+
+The plan as written follows. The data it needs is stored since [ADR 0017](adr/0017-cim-grid-model-and-bdgd-import.md); this page
+says what the service `gridwright-3d` will do with it, in which order, and which open-source software and models it can use.
 
 ## 1. Goal
 

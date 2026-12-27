@@ -62,6 +62,12 @@ FEATURES: list[tuple[str, str, str]] = [
         "Overlays coloured by study results, legends with tables, single-line diagrams",
         "/overlays",
     ),
+    (
+        "3D view",
+        "Poles, conductors and devices as they stand in the street; distance of the conductors to the ground, streets "
+        "and buildings",
+        "/clearances",
+    ),
     ("Imports", "CYME and CIM feeders, hand-drawn SLD photos and sketches", "Add a photo of an SLD"),
     (
         "Agents",
@@ -175,7 +181,9 @@ async def render(topic: str, ctx: ToolContext, words: list[str]) -> str:
                 db = f"{kind}, connected"
             except Exception:
                 db = f"{kind}, NOT reachable"
-        (gs, gsi), (sv, _) = await asyncio.gather(_ping(s.study_url), _ping(s.vision_url))
+        (gs, gsi), (sv, _), (scenes, _) = await asyncio.gather(
+            _ping(s.study_url), _ping(s.vision_url), _ping(s.scene_url)
+        )
         h = await ctx.services.hierarchy.get()
         llm = " → ".join(s.llm_providers) if s.llm_enabled else "none (built-in planner only)"
         try:
@@ -193,6 +201,7 @@ async def render(topic: str, ctx: ToolContext, words: list[str]) -> str:
                 + (f" · {s.study_url}" if s.study_url else ""),
             ),
             ("Gridwright Vision", sv + (f" · {s.vision_url}" if s.vision_url else "")),
+            ("Gridwright 3D", scenes + (f" · {s.scene_url}" if s.scene_url else "")),
             ("AI models", llm),
             ("Long-term memory", f"{chunks} item(s)"),
         ]
@@ -231,7 +240,8 @@ async def render(topic: str, ctx: ToolContext, words: list[str]) -> str:
         cat = await _catalogue(ctx) or {}
         rows = [f"| `{k}` | {v} |" for k, v in (cat.get("overlays") or {}).items()]
         return (
-            "Map overlays (show one with `/overlay <study id> <name>`):\n\n| Overlay | Colours |\n|---|---|\n"
+            "Map overlays (show one with `/overlay <study id> <name>`, in 3D with `3d` after the name):\n\n"
+            "| Overlay | Colours |\n|---|---|\n"
             + "\n".join(rows or ["| - | the Gridwright Study service is not reachable |"])
         )
     if topic == "rules":

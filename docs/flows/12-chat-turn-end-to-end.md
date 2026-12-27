@@ -383,10 +383,12 @@ the events and steps look the same as on the LLM path.
 | 6 | create word + region/sub-region/substation, without "feeder" | `_hierarchy`: `parse_hierarchy` gives an ordered item list; each item becomes `create_hierarchy_element`, and parents are resolved from earlier items or `hierarchy.search` | L271, L420 |
 | 7 | create word + feeder/network/line | `parse_feeder_brief` (L46) gives substation, start/destination query, DT count/kVA, RMUs, load, trunk length, schematic mode, DT strategy, overhead, tie, like-feeder, name. Without a location and not schematic it asks "Where should the new feeder go?" with a `FeederForm`. Otherwise it calls `create_feeder` | L278 |
 | 8 | question words (what/why/how/explain...) without a feeder code | `search_knowledge` and shows the top 3 hits | L303 |
+| | `show the <overlay> overlay of study <id> [in 3D]` (the buttons of study cards) | `show_study_overlay(view=3d)` | `_OVERLAY` |
+| | clearance, pole heights, conductors too low / high enough / how far from the ground or buildings | `check_clearances` | `_CLEARANCE` |
 | 9 | validate/check/verify/audit | `validate_feeder` | L311 |
 | 10 | fix/repair/correct/resolve | `auto_fix`, then `validate_feeder` | L317 |
 | 11 | load flow / voltage drop / losses / loading | `run_load_flow` | L327 |
-| 12 | show/switch/view + schematic/SLD/map | `change_view` | L339 |
+| 12 | show/switch/view + schematic/SLD/map/3D | `change_view` | L339 |
 | 13 | `open|close switch|breaker|fuse <id>` | `set_switch` | L346 |
 | 14 | delete/remove + feeder | `delete_feeder`, which ends as an approval request | L359 |
 | 15 | export/download | `export_nahb` | L367 |

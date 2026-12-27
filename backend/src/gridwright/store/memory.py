@@ -7,7 +7,10 @@ lock and saved atomically (temp file + rename).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +45,9 @@ class MemoryStore:
         self.workspace = workspace
         self.keyring = keyring  # None: the keys in the application settings
         doc = document or NahbDocument()
+        self._revision = uuid.uuid4().hex
         if document is None and workspace is not None and workspace.is_file():
+            self._revision = hashlib.sha256(workspace.read_bytes()).hexdigest()  # the same after a restart
             doc = read_nahb(workspace, keyring=keyring)
             log.info("workspace loaded", path=str(workspace), feeders=len(doc.networks))
         self._hierarchy = doc.hierarchy
@@ -61,6 +66,7 @@ class MemoryStore:
     # ------------------------------------------------------------------ persistence
     async def _save(self) -> None:
         """Mark the workspace dirty; writes are coalesced and happen shortly after the last change."""
+        self._revision = uuid.uuid4().hex
         if self.workspace is None:
             return
         self._dirty = True
@@ -153,6 +159,9 @@ class MemoryStore:
     async def node_index(self) -> dict[str, set[str]]:
         return {code: {n.id for n in net.nodes} for code, net in self._networks.items()}
 
+    async def revision(self) -> str:
+        return self._revision
+
     async def network_extent(self) -> dict[str, tuple[int, int]]:
         return {
             code: (len(net.nodes), sum(1 for n in net.nodes if n.lonlat is not None))
@@ -183,6 +192,21 @@ class MemoryStore:
         else:
             part = self._grid.upper()
         return part.model_copy(deep=True)
+
+    async def surroundings(self, feeders: Sequence[str]) -> tuple[list[FeederNetwork], GridModel]:
+        if missing := next((code for code in feeders if code not in self._networks), None):
+            raise NotFoundError(f"Feeder {missing!r} does not exist")
+        networks = [self._networks[code] for code in feeders]
+        nodes = {net.feeder_code: [(n.lonlat, n.structure_id) for n in net.nodes] for net in networks}
+        substations = {f.substation_code for f in self._hierarchy.feeders if f.code in nodes}
+        return networks, self._grid.around(nodes, substations)
+
+    async def sharing_poles(self, feeder_code: str) -> list[str]:
+        poles = {code: {n.structure_id for n in net.nodes} for code, net in self._networks.items()}
+        for s in self._grid.lv_segments:
+            poles.setdefault(s.feeder_code, set()).update((s.from_structure, s.to_structure))
+        own = poles.pop(feeder_code, set()) - {None}
+        return sorted(code for code, used in poles.items() if not own.isdisjoint(used))
 
     async def full_grid(self) -> GridModel:
         return self._grid.model_copy(deep=True)

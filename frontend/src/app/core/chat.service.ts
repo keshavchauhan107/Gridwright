@@ -49,7 +49,7 @@ export class ChatService {
       this.messages.set(thread.messages);
       this.pending.set(thread.pending);
       const lastFocus = [...thread.messages].reverse().flatMap((m) => m.actions).find((a) => a.type === 'focus_feeder');
-      if (lastFocus?.feeder) await this.store.focusFeeder(lastFocus.feeder, lastFocus.view);
+      if (lastFocus?.feeder) await this.store.focusFeeder(lastFocus.feeder, lastFocus.view === '3d' ? 'geo' : lastFocus.view);
     } catch {
       this.newChat();
     } finally {
@@ -302,6 +302,7 @@ const LABELS: Record<string, string> = {
   set_switch: 'Operating a switch', undo_last_change: 'Undoing the last change',
   set_feeder_status: 'Updating feeder status', delete_feeder: 'Deleting the feeder',
   validate_feeder: 'Validating the feeder', auto_fix: 'Applying fixes', run_load_flow: 'Running load flow',
+  check_clearances: 'Checking clearances',
   search_equipment: 'Searching the equipment catalogue', recommend_equipment: 'Recommending equipment',
   search_knowledge: 'Checking planning standards', similar_feeders: 'Finding similar feeders',
   remember: 'Saving a note', recall: 'Recalling notes', change_view: 'Updating the view',

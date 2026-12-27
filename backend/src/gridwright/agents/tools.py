@@ -856,6 +856,59 @@ async def run_load_flow(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
     return {"feeder": feeder.code, **result.summary()}
 
 
+NO_3D = "The 3D view is not available: Gridwright 3D is not connected (GRIDWRIGHT_SCENE_URL is not set)"
+SCENE_WAIT = 25.0  # seconds; the 3D model of a feeder takes a few, and more with many others on its poles
+
+
+@tool(
+    "check_clearances",
+    "Measure on a feeder's 3D model how far its overhead conductors are from the ground, streets, railways and "
+    "buildings at their greatest sag, and suggest longer poles or other remedies. Shows the findings in the 3D view.",
+    FeederArgs,
+)
+async def check_clearances(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
+    from gridwright.services.gridwright_3d_client import scene_client
+
+    if not ctx.services.settings.scene_url:
+        return {"error": NO_3D}
+    feeder = await resolve_feeder(ctx, a.feeder)
+    scenes = scene_client(ctx.services)
+    scene = await scenes.around(ctx.services, feeder.code, SCENE_WAIT)
+    if scene["status"] == "failed":
+        return {"error": scene["error"]["message"]}
+    if scene["status"] != "done":
+        return {"error": f"The 3D model of {feeder.code} is still being built. Ask again in a minute"}
+    # the scene also holds its neighbours, and high-voltage lines, which belong to no feeder
+    report = await scenes.clearances(scene["id"], feeder=feeder.code, limit=1000)
+    ctx.focus(feeder.code, "3d")
+    ctx.actions.append({"type": "show_clearances", "feeder": feeder.code})
+    worst: dict[str, list[dict[str, Any]]] = {}
+    for f in report["findings"]:
+        of_rule = worst.setdefault(f["rule"], [])
+        if len(of_rule) < 2:
+            remedies = [s["text"] for s in f.get("suggestions", [])]
+            of_rule.append(
+                {k: v for k, v in (("where", f["span"]), ("distance", f["text"]), ("doubts", f["doubts"]),
+                                   ("would_help", remedies)) if v}
+            )  # fmt: skip
+    return {
+        "feeder": feeder.code,
+        "spans_checked": sum(report["checked"].values()),
+        "findings": report["total"],
+        "rules": [
+            {
+                "rule": r["text"],
+                "findings": r["findings"],
+                "doubtful": r["doubtful"],
+                "worst": worst.get(r["rule"], []),
+            }
+            for r in report["rules"]
+        ],
+        "streets_and_buildings_known": report["surroundings"]["used"],
+        "notes": report["notes"],
+    }
+
+
 # =============================================================================== equipment & knowledge
 class EquipmentArgs(_Args):
     type: EquipmentType
@@ -1013,12 +1066,19 @@ async def recall(ctx: ToolContext, a: RecallArgs) -> dict[str, Any]:
 
 # =============================================================================== UI & planning
 class ViewArgs(_Args):
-    view: Literal["geo", "schematic"]
+    view: Literal["geo", "schematic", "3d"]
     feeder: str | None = None
 
 
-@tool("change_view", "Show a feeder on the map (geo) or as a single-line diagram (schematic).", ViewArgs)
+@tool(
+    "change_view",
+    "Show a feeder on the map (geo), as a single-line diagram (schematic) or in 3D with its poles, conductors and "
+    "devices (3d).",
+    ViewArgs,
+)
 async def change_view(ctx: ToolContext, a: ViewArgs) -> dict[str, Any]:
+    if a.view == "3d" and not ctx.services.settings.scene_url:
+        return {"error": NO_3D}
     feeder = await resolve_feeder(ctx, a.feeder)
     ctx.focus(feeder.code, a.view)
     return {"feeder": feeder.code, "view": a.view}
@@ -1322,6 +1382,9 @@ class OverlayArgs(_Args):
         description="voltage | loading | delta_voltage | delta_loading; the study's primary overlay when omitted",
     )
     level: float | None = Field(default=None, description="Load level, e.g. 1 (peak) or 0.1 (light load)")
+    view: Literal["geo", "3d"] | None = Field(
+        default=None, description="3d = in the 3D view, geo = on the map; the one on screen when omitted"
+    )
 
 
 class CompareArgs(_Args):
@@ -1374,6 +1437,7 @@ async def _after_study(
         # several feeders: the map shows one of them (the one on screen, or the first)
         on_map = map_feeder or (result.get("feeders") or [result["feeder"]])[0]
         ctx.focus(on_map)
+        ctx.ui.in_3d = bool(ctx.services.settings.scene_url)
         ctx.ui.from_tool("study_result", result)
         if show and result.get("primary_overlay"):
             worst = next((w for w in result.get("worst") or [] if w.get("lonlat")), None)
@@ -1450,8 +1514,14 @@ async def get_study(ctx: ToolContext, a: StudyIdArgs) -> dict[str, Any]:
     return await _after_study(ctx, await _study_client(ctx).get(a.study_id), show=False)
 
 
-@tool("show_study_overlay", "Colour the map with a study overlay (voltage, loading, deltas).", OverlayArgs)
+@tool(
+    "show_study_overlay",
+    "Colour the map or the 3D view with a study overlay (voltage, loading, deltas).",
+    OverlayArgs,
+)
 async def show_study_overlay(ctx: ToolContext, a: OverlayArgs) -> dict[str, Any]:
+    if a.view == "3d" and not ctx.services.settings.scene_url:
+        return {"error": NO_3D}
     result = await _study_client(ctx).get(a.study_id)
     if result.get("status") != "done":
         return {"error": f"Study {a.study_id} is {result.get('status')}"}
@@ -1461,7 +1531,8 @@ async def show_study_overlay(ctx: ToolContext, a: OverlayArgs) -> dict[str, Any]
     ctx.focus(result["feeder"])
     worst = next((w for w in result.get("worst") or [] if w.get("lonlat")), None)
     await ctx.act({"type": "show_overlay", "study_id": a.study_id, "feeder": result["feeder"], "overlay": overlay,
-                   "level": a.level, "lonlat": worst["lonlat"] if worst else None})  # fmt: skip
+                   "level": a.level, "lonlat": worst["lonlat"] if worst else None,
+                   **({"view": a.view} if a.view else {})})  # fmt: skip
     return {"shown": overlay, "study_id": a.study_id, "levels": result.get("overlay_levels")}
 
 

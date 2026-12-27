@@ -105,6 +105,7 @@ def test_settings(tmp_path: Path) -> Settings:
         nahb_keys_file=None,
         local_llm_base_url=None,
         local_llm_vision=False,  # backend/.env may enable it for the user's proxy
+        scene_url=None,
         # V1-V3 routing (catalogue, Tier 2, chat); the voice agent's tests turn it on (tests/unit/test_voice_agent.py)
         voice_agent="off",
         static_dir=tmp_path / "no-frontend",

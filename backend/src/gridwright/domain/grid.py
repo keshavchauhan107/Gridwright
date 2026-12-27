@@ -17,7 +17,7 @@ Records carry no customer identifiers: loads are totals per node, phase and cust
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,6 +30,8 @@ SubstationEquipmentKind = Literal[
     "busbar", "bay", "breaker", "disconnector", "switch", "fuse", "capacitor_bank"
 ]
 DayType = Literal["workday", "saturday", "sunday"]
+#: High-voltage lines count as near feeders up to this many degrees outside the rectangle around them (about 200 m).
+NEARBY_DEG = 0.002
 
 CIM_CLASS: dict[str, str] = {
     "pole": "Pole",
@@ -220,6 +222,35 @@ class GridModel(BaseModel):
                 ],
             ),
             structure_ids,
+        )
+
+    def around(
+        self, nodes: Mapping[str, Iterable[tuple[LonLat | None, str | None]]], substations: set[str]
+    ) -> GridModel:
+        """What stands around some feeders: their low-voltage lines, the substations that feed them, the high-voltage
+        lines that pass, and what carries them. No loads. ``nodes``: by feeder, the place and structure of each node."""
+        placed = [(at, s) for of_feeder in nodes.values() for at, s in of_feeder]
+        lons, lats = [at[0] for at, _ in placed if at], [at[1] for at, _ in placed if at]
+        near: set[str] = set()
+        if lons:
+            west, east = min(lons) - NEARBY_DEG, max(lons) + NEARBY_DEG
+            south, north = min(lats) - NEARBY_DEG, max(lats) + NEARBY_DEG
+            near = {
+                s.id for s in self.structures if west <= s.lonlat[0] <= east and south <= s.lonlat[1] <= north
+            }
+        segments = [s for s in self.hv_segments if s.from_structure in near or s.to_structure in near]
+        passing = {s.line_id for s in segments}
+        return self._with_structures(
+            GridModel(
+                lv_segments=[s for s in self.lv_segments if s.feeder_code in nodes],
+                power_transformers=[t for t in self.power_transformers if t.substation_code in substations],
+                substation_equipment=[
+                    e for e in self.substation_equipment if e.substation_code in substations
+                ],
+                hv_lines=[ln for ln in self.hv_lines if ln.id in passing],
+                hv_segments=segments,
+            ),
+            (s for _, s in placed if s),
         )
 
     def upper(self) -> GridModel:

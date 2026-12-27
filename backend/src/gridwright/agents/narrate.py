@@ -89,6 +89,8 @@ def describe(tool: str, args: dict[str, Any]) -> str:
             return f"Applying the automatic fixes on {_feeder(a)}"
         case "run_load_flow":
             return f"Running a load flow on {_feeder(a)}: voltage drop, loading, losses"
+        case "check_clearances":
+            return f"Measuring how far the conductors of {_feeder(a)} are from the ground and from buildings"
         case "search_equipment" | "recommend_equipment":
             what = (_v(a, "type") or "equipment").replace("_", " ")
             q = f" matching {_v(a, 'query')}" if _v(a, "query") else ""
@@ -106,8 +108,10 @@ def describe(tool: str, args: dict[str, Any]) -> str:
         case "recall":
             return f"Recalling notes about {_v(a, 'query')}"
         case "change_view":
-            view = "the map" if a.get("view") == "geo" else "the single-line diagram"
-            return f"Showing {_feeder(a)} on {view}"
+            where = {"geo": "on the map", "3d": "in 3D"}.get(
+                a.get("view") or "", "on the single-line diagram"
+            )
+            return f"Showing {_feeder(a)} {where}"
         case "export_nahb":
             what = ", ".join(a.get("feeders") or []) or _v(a, "substation") or "the network"
             return f"Preparing a .nahb file of {what}"
@@ -185,6 +189,8 @@ def summarise(tool: str, output: dict[str, Any]) -> str:
                 f"Max voltage drop {output.get('max_voltage_drop_pct')}%, max current {output.get('max_current_a')} A, "
                 f"losses {output.get('losses_pct')}%"
             )
+        case "check_clearances":
+            return f"{output.get('findings', 0)} places too close, on {output.get('spans_checked', 0)} spans"
         case "create_hierarchy_element":
             created = output.get("created") or {}
             return f"{'Already existed' if output.get('existed') else 'Created'}: {created.get('name') or created.get('code')}"

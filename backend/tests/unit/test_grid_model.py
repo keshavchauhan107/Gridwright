@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
+import pytest
+
+from gridwright.core.errors import NotFoundError
 from gridwright.domain.enums import Phase
+from gridwright.domain.equipment import EquipmentLibrary
 from gridwright.domain.grid import (
     GridModel,
     HvLine,
@@ -96,6 +101,25 @@ def test_parts_carry_their_structures() -> None:
     assert not g.upper().structures and g.upper().power_transformers
 
 
+def test_what_stands_around_feeders() -> None:
+    g = grid()
+
+    def around(lon: float | None, structure: str | None = None) -> GridModel:
+        at = None if lon is None else (lon, -15.8)
+        return g.around({FEEDER: [(at, structure), (None, None)]}, {"RVS"})
+
+    here = around(-48.001, "UNUSED")
+    assert {s.id for s in here.structures} == {"P1", "P2", "TW1", "UNUSED"}
+    assert here.reference_errors() == [] and here.lv_segments and here.hv_segments and here.hv_lines
+    assert here.power_transformers and here.substation_equipment
+    assert not here.lv_loads and not here.load_profiles
+    # The high-voltage line is some 200 m away at most; the low voltage belongs to the feeder wherever it is
+    for elsewhere in (around(-48.1), around(None)):
+        assert not elsewhere.hv_segments and not elsewhere.hv_lines
+        assert {s.id for s in elsewhere.structures} == {"P1", "P2"}
+    assert g.around({"OTHER": []}, set()).is_empty
+
+
 def test_reference_errors_and_merge() -> None:
     g = grid()
     broken = g.model_copy(update={"structures": g.structures[1:], "hv_lines": []})
@@ -109,6 +133,15 @@ def test_hourly_profile() -> None:
     assert profile.hourly() == [0.5] * 24
 
 
+async def test_the_same_file_has_the_same_revision(tmp_path: Path) -> None:
+    file = tmp_path / "workspace.nahb"
+    file.write_bytes(nahb_bytes(NahbDocument(hierarchy=hierarchy(), grid=grid())))
+    first, second = MemoryStore(file), MemoryStore(file)
+    assert await first.revision() == await second.revision()
+    await second.save_equipment(EquipmentLibrary())
+    assert await first.revision() != await second.revision()
+
+
 async def test_file_round_trip_and_memory_store() -> None:
     from gridwright.domain.network import FeederNetwork
 
@@ -118,7 +151,15 @@ async def test_file_round_trip_and_memory_store() -> None:
     assert back.grid == grid() and back.hierarchy == hierarchy()
     store = MemoryStore(document=back)
     assert len((await store.grid(feeder=FEEDER)).lv_segments) == 1
+    revision = await store.revision()
+    networks, around = await store.surroundings([FEEDER])
+    assert [n.feeder_code for n in networks] == [FEEDER]
+    assert around.lv_segments and around.power_transformers and not around.hv_segments  # no node has a place
+    with pytest.raises(NotFoundError):
+        await store.surroundings([FEEDER, "NO-SUCH"])
+    assert await store.revision() == revision
     await store.save_grid(grid())  # same keys: replaced, not doubled
+    assert await store.revision() != revision
     assert (await store.full_grid()).counts() == grid().counts()
     await store.delete_entity(Feeder, FEEDER)
     assert not (await store.full_grid()).lv_segments
