@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from gridwright.domain.equipment import EquipmentLibrary
+from gridwright.domain.grid import GridModel
 from gridwright.domain.hierarchy import Hierarchy
 from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb.codec import ReadLimits, nahb_bytes, read_manifest, read_nahb, write_nahb
@@ -46,6 +47,7 @@ def json_schemas() -> dict[str, dict[str, Any]]:
         "hierarchy.schema.json": Hierarchy,
         "network.schema.json": FeederNetwork,
         "equipment.schema.json": EquipmentLibrary,
+        "grid.schema.json": GridModel,
         "sld.schema.json": DiagramFile,
     }
     schemas: dict[str, dict[str, Any]] = {}

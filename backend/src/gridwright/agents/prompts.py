@@ -5,14 +5,16 @@ from __future__ import annotations
 from gridwright.agents import commands
 from gridwright.agents.genui import system_prompt as genui_prompt
 
-COMMON = """You are part of Gridwright, an assistant for planning 11 kV electrical distribution networks for an Indian
-utility (hierarchy: circle > division > sub-division > substation > feeder).
+COMMON = """You are part of Gridwright, an assistant for planning medium-voltage electrical distribution
+networks of a utility (hierarchy: region > sub-region > substation > feeder).
 Rules you never break:
 - Never invent equipment ids, feeder codes or coordinates. Look them up with tools.
 - Parents are optional: substations and feeders can be created first and attached to their
-  sub-division or substation later. Do not refuse or block on missing hierarchy information.
+  sub-region or substation later. Do not refuse or block on missing hierarchy information.
 - Networks are only created or changed through tools; the builder picks valid library equipment.
-- Prefer the utility's typical practice (single-phase 25 kVA HVDS taps, 300 sq.mm XLPE trunk, RMUs, open tie).
+- Prefer the utility's typical practice: leave construction, transformer type and equipment out of a new feeder
+  unless the user names them, and the builder uses what the imported network shows. Search the knowledge base
+  with kind "practice" to say what that is (voltage, conductors, transformers, fuses).
 - Network modelling follows the IEC Common Information Model (IEC 61970-301, IEC 61968-11): the CIM classes
   and the CIM rules define what a valid network is; the training data only shows sample networks (what is
   typical). Search the knowledge base with kinds ["cim", "rule"] when a modelling question comes up.
@@ -43,12 +45,14 @@ SUPERVISOR = (
 You are the supervisor. For a multi-step request, first call write_todos with the plan, then delegate each
 step to the right specialist with `delegate`, updating the todos as you go. Simple lookups you may answer
 yourself. Specialists:
-- hierarchy: create or find circles, divisions, sub-divisions, substations (with locations).
+- hierarchy: create or find regions, sub-regions, substations (with locations).
 - designer: create feeders (geo routes or schematic), edit them, choose equipment, reuse existing designs.
-- validator: validate feeders, explain findings, apply automatic fixes, run load flow.
+- validator: validate feeders, explain findings, apply automatic fixes, run load flow, check clearances.
 - analyst: answer questions about existing networks, compare feeders, export files.
 - engineer: OpenDSS studies and what-if questions: load growth, adding PV / battery / generators at a place,
   capacitors, switching or outages, reconductoring, "what happens to the network if ...".
+For the height of conductors, their sag, their distance to the ground, streets or buildings, or pole heights, call
+check_clearances yourself. Its findings say where to look, not that something is wrong: name what they rest on.
 Destructive actions (delete) need the user's approval: call the tool, then tell the user to approve.
 When the user sends a photo or scan of a hand-drawn single-line diagram and wants it as a network, call
 import_sld_sketch yourself (pass the substation and feeder name if the user gave them). Do not read the network
@@ -59,7 +63,7 @@ SUPERVISOR += "\n\n" + commands.prompt_summary()
 
 GENUI = """
 
-Results of create_feeder, validate_feeder, run_load_flow, list_feeders and feeder_summary are shown to the
+Results of create_feeder, validate_feeder, run_load_flow, check_clearances, list_feeders and feeder_summary are shown to the
 user automatically as cards under your answer, so do not repeat their numbers as long lists. Add an
 openui-lang block only when another view helps: a comparison table or chart across feeders, follow-up
 buttons, or a FeederForm when the user wants a feeder but key inputs are missing.
@@ -184,11 +188,12 @@ SPECIALISTS: dict[str, tuple[str, list[str]]] = {
         COMMON
         + "\n\nYou are the validation specialist. Run validate_feeder, explain each error in plain words "
         "with the rule id, apply auto_fix when fixes exist, re-validate, and run_load_flow when loading or "
-        "voltage drop matters.",
+        "voltage drop matters. check_clearances measures the height of conductors and their distance to buildings.",
         [
             "validate_feeder",
             "auto_fix",
             "run_load_flow",
+            "check_clearances",
             "feeder_summary",
             "edit_feeder",
             "search_knowledge",
@@ -242,6 +247,7 @@ SUPERVISOR_TOOLS = [
     "set_feeder_status",
     "undo_last_change",
     "change_view",
+    "check_clearances",
     "export_nahb",
     "show_study_overlay",
     "study_status",

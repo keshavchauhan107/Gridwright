@@ -1,0 +1,2981 @@
+{
+ "document": {
+  "equipment": {
+   "items": [
+    {
+     "id": "PT_3P_138/13.8KV_20MVA",
+     "params": {
+      "hv_connection": "D",
+      "load_loss_kw": 100.0,
+      "lv_connection": "YG",
+      "no_load_loss_kw": 20.0,
+      "primary_kv": 138.0,
+      "r1_pct": 0.5,
+      "secondary_kv": 13.8,
+      "vector_group": "Dyn",
+      "x1_pct": 12.0,
+      "x_assumed": true,
+      "z1_pct": 12.0104
+     },
+     "phases": 3,
+     "rated_kv": 138.0,
+     "rated_kva": 20000.0,
+     "source": "bdgd",
+     "type": "transformer"
+    },
+    {
+     "description": "wire W1",
+     "id": "138KV_3P_AL_4/0AWG_BARE",
+     "params": {
+      "geometry": "horizontal",
+      "insulation": "bare",
+      "material": "AL",
+      "r1_ohm_per_km": 0.31,
+      "rating_2_a": 340.0,
+      "size": "4/0AWG",
+      "x1_ohm_per_km": 0.3
+     },
+     "phases": 3,
+     "rated_current_a": 340.0,
+     "rated_kv": 138.0,
+     "raw": {
+      "codes": [
+       "W1"
+      ]
+     },
+     "source": "bdgd",
+     "type": "overhead_line"
+    },
+    {
+     "id": "13.8KV_BREAKER_1250A",
+     "rated_current_a": 1250.0,
+     "rated_kv": 13.8,
+     "raw": {
+      "codes": []
+     },
+     "source": "bdgd",
+     "type": "breaker"
+    },
+    {
+     "id": "13.8KV_DISCONNECTOR_400A",
+     "rated_current_a": 400.0,
+     "rated_kv": 13.8,
+     "source": "bdgd",
+     "type": "switch"
+    },
+    {
+     "description": "wire W1",
+     "id": "13.8KV_3P_AL_4/0AWG_BARE",
+     "params": {
+      "geometry": "horizontal",
+      "insulation": "bare",
+      "material": "AL",
+      "r1_ohm_per_km": 0.31,
+      "rating_2_a": 340.0,
+      "size": "4/0AWG",
+      "x1_ohm_per_km": 0.3
+     },
+     "phases": 3,
+     "rated_current_a": 340.0,
+     "rated_kv": 13.8,
+     "raw": {
+      "codes": [
+       "W1"
+      ]
+     },
+     "source": "bdgd",
+     "type": "overhead_line"
+    },
+    {
+     "id": "13.8KV_RECLOSER_400A",
+     "rated_current_a": 400.0,
+     "rated_kv": 13.8,
+     "source": "bdgd",
+     "type": "recloser"
+    },
+    {
+     "id": "13.8KV_KNIFE_SWITCH_400A",
+     "rated_current_a": 400.0,
+     "rated_kv": 13.8,
+     "raw": {
+      "codes": []
+     },
+     "source": "bdgd",
+     "type": "switch"
+    },
+    {
+     "description": "wire C1",
+     "id": "13.8KV_3P_AL_185MM2_INSULATED",
+     "params": {
+      "geometry": "horizontal",
+      "insulation": "XLPE",
+      "material": "AL",
+      "r1_ohm_per_km": 0.21,
+      "rating_2_a": 400.0,
+      "size": "185MM2",
+      "x1_ohm_per_km": 0.3
+     },
+     "phases": 3,
+     "rated_current_a": 400.0,
+     "rated_kv": 13.8,
+     "raw": {
+      "codes": [
+       "C1"
+      ]
+     },
+     "source": "bdgd",
+     "type": "cable"
+    },
+    {
+     "id": "13.8KV_FUSE_6K",
+     "params": {
+      "fuse_type": "K",
+      "holder_a": 100,
+      "tcc_rating": "6K"
+     },
+     "rated_current_a": 6.0,
+     "rated_kv": 13.8,
+     "source": "bdgd",
+     "type": "fuse"
+    },
+    {
+     "id": "3P_13.8/0.38KV_75KVA",
+     "params": {
+      "hv_connection": "D",
+      "load_loss_kw": 1.005,
+      "lv_connection": "YG",
+      "no_load_loss_kw": 0.255,
+      "primary_kv": 13.8,
+      "r1_pct": 1.42,
+      "secondary_kv": 0.38,
+      "vector_group": "Dyn",
+      "x1_pct": 3.2,
+      "xr_ratio": 2.254,
+      "z1_pct": 3.5009
+     },
+     "phases": 3,
+     "rated_kv": 13.8,
+     "rated_kva": 75.0,
+     "source": "bdgd",
+     "type": "transformer"
+    },
+    {
+     "id": "13.8KV_FUSE_2H",
+     "params": {
+      "fuse_type": "H",
+      "holder_a": 100,
+      "tcc_rating": "2H"
+     },
+     "rated_current_a": 2.0,
+     "rated_kv": 13.8,
+     "source": "bdgd",
+     "type": "fuse"
+    },
+    {
+     "id": "1P_7.967/0.44KV_10KVA",
+     "params": {
+      "hv_connection": "YG",
+      "load_loss_kw": 1.005,
+      "lv_connection": "YG",
+      "no_load_loss_kw": 0.255,
+      "primary_kv": 7.967,
+      "r1_pct": 1.5,
+      "secondary_kv": 0.44,
+      "vector_group": "Ii",
+      "x1_pct": 2.0,
+      "xr_ratio": 1.333,
+      "z1_pct": 2.5
+     },
+     "phases": 1,
+     "rated_kv": 7.967,
+     "rated_kva": 10.0,
+     "source": "bdgd",
+     "type": "transformer"
+    },
+    {
+     "id": "13.8KV_3P_300KVAR",
+     "params": {
+      "kvar": 300
+     },
+     "phases": 3,
+     "rated_kv": 13.8,
+     "source": "bdgd",
+     "type": "shunt_capacitor"
+    },
+    {
+     "id": "138/13.8KV_20MVA",
+     "params": {
+      "assumed_x": true,
+      "capacity_mva": 20.0,
+      "desired_kv": 13.8,
+      "r0_ohm": 0.04761,
+      "r1_ohm": 0.04761,
+      "x0_ohm": 1.14264,
+      "x1_ohm": 1.18073
+     },
+     "phases": 3,
+     "rated_kv": 13.8,
+     "raw": {
+      "codes": []
+     },
+     "source": "bdgd",
+     "type": "source"
+    },
+    {
+     "id": "3P_13.8/0.38KV_45KVA",
+     "params": {
+      "hv_connection": "D",
+      "load_loss_kw": 1.005,
+      "lv_connection": "YG",
+      "no_load_loss_kw": 0.255,
+      "primary_kv": 13.8,
+      "secondary_kv": 0.38,
+      "vector_group": "Dyn"
+     },
+     "phases": 3,
+     "rated_kv": 13.8,
+     "rated_kva": 45.0,
+     "source": "bdgd",
+     "type": "transformer"
+    },
+    {
+     "description": "wire Q1",
+     "id": "0.38KV_3P_AL_16MM2_INSULATED",
+     "params": {
+      "geometry": "horizontal",
+      "insulation": "XLPE",
+      "material": "AL",
+      "neutral_size": "16MM2",
+      "r1_ohm_per_km": 2.18,
+      "rating_2_a": 76.0,
+      "size": "16MM2",
+      "x1_ohm_per_km": 0.3
+     },
+     "phases": 3,
+     "rated_current_a": 76.0,
+     "rated_kv": 0.38,
+     "raw": {
+      "codes": [
+       "Q1"
+      ]
+     },
+     "source": "bdgd",
+     "type": "overhead_line"
+    }
+   ]
+  },
+  "grid": {
+   "hv_lines": [
+    {
+     "attributes": {
+      "length_m": 86.0
+     },
+     "id": "LT1",
+     "name": "Riverside - Lakeside",
+     "nominal_kv": 138.0,
+     "substation_codes": [
+      "LKE",
+      "RVS"
+     ]
+    }
+   ],
+   "hv_segments": [
+    {
+     "equipment_id": "138KV_3P_AL_4/0AWG_BARE",
+     "from_node": "LT_TW1",
+     "from_structure": "TW1",
+     "id": "H1",
+     "length_m": 43.0,
+     "line_id": "LT1",
+     "path": [
+      [
+       -48.1004,
+       -15.8
+      ],
+      [
+       -48.108,
+       -15.8
+      ]
+     ],
+     "to_node": "LT_TW2",
+     "to_structure": "TW2"
+    },
+    {
+     "equipment_id": "138KV_3P_AL_4/0AWG_BARE",
+     "from_node": "LT_TW2",
+     "from_structure": "TW2",
+     "id": "H2",
+     "length_m": 43.0,
+     "line_id": "LT1",
+     "path": [
+      [
+       -48.108,
+       -15.8
+      ],
+      [
+       -48.116,
+       -15.8
+      ]
+     ],
+     "to_node": "LT_TW3",
+     "to_structure": "TW3"
+    }
+   ],
+   "load_profiles": [
+    {
+     "attributes": {
+      "peak_kw": 6.9
+     },
+     "day_type": "workday",
+     "owner": "INDUSTRIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 6.9
+     },
+     "day_type": "saturday",
+     "owner": "INDUSTRIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 6.9
+     },
+     "day_type": "sunday",
+     "owner": "INDUSTRIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 7.9
+     },
+     "day_type": "workday",
+     "owner": "RESIDENTIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 5.9
+     },
+     "day_type": "saturday",
+     "owner": "RESIDENTIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 4.0
+     },
+     "day_type": "sunday",
+     "owner": "RESIDENTIAL",
+     "owner_kind": "consumer_class",
+     "values": [
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 0.0
+     },
+     "day_type": "workday",
+     "owner": "STREET_LIGHTING",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 0.0
+     },
+     "day_type": "saturday",
+     "owner": "STREET_LIGHTING",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 0.0
+     },
+     "day_type": "sunday",
+     "owner": "STREET_LIGHTING",
+     "owner_kind": "consumer_class",
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 13.9
+     },
+     "day_type": "workday",
+     "owner": "RVS-13.8KV-000001",
+     "owner_kind": "feeder",
+     "values": [
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528,
+      0.6528
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 12.3
+     },
+     "day_type": "saturday",
+     "owner": "RVS-13.8KV-000001",
+     "owner_kind": "feeder",
+     "values": [
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382,
+      0.7382
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 10.7
+     },
+     "day_type": "sunday",
+     "owner": "RVS-13.8KV-000001",
+     "owner_kind": "feeder",
+     "values": [
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494,
+      0.8494
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 2.2
+     },
+     "day_type": "workday",
+     "owner": "RVS-13.8KV-000002",
+     "owner_kind": "feeder",
+     "values": [
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25,
+      0.25
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 1.6
+     },
+     "day_type": "saturday",
+     "owner": "RVS-13.8KV-000002",
+     "owner_kind": "feeder",
+     "values": [
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333,
+      0.3333
+     ]
+    },
+    {
+     "attributes": {
+      "peak_kw": 1.1
+     },
+     "day_type": "sunday",
+     "owner": "RVS-13.8KV-000002",
+     "owner_kind": "feeder",
+     "values": [
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5
+     ]
+    }
+   ],
+   "lv_loads": [
+    {
+     "consumer_class": "RESIDENTIAL",
+     "feeder_code": "RVS-13.8KV-000001",
+     "node": "T1_P5",
+     "phase": "A",
+     "structure_id": "P5",
+     "transformer_id": "T1"
+    },
+    {
+     "consumer_class": "RESIDENTIAL",
+     "customers": 1,
+     "energy_kwh_year": 7200.0,
+     "feeder_code": "RVS-13.8KV-000001",
+     "kva": 3.5063,
+     "node": "T1_P5",
+     "phase": "AB",
+     "structure_id": "P5",
+     "transformer_id": "T1"
+    },
+    {
+     "consumer_class": "RESIDENTIAL",
+     "customers": 2,
+     "energy_kwh_year": 7200.0,
+     "feeder_code": "RVS-13.8KV-000001",
+     "generation_kw": 5.0,
+     "kva": 3.5063,
+     "node": "T1_P7",
+     "phase": "A",
+     "structure_id": "P7",
+     "transformer_id": "T1"
+    },
+    {
+     "attributes": {
+      "lamps": 1
+     },
+     "consumer_class": "STREET_LIGHTING",
+     "energy_kwh_year": 360.0,
+     "feeder_code": "RVS-13.8KV-000001",
+     "kva": 0.0485,
+     "node": "T1_P7",
+     "phase": "AB",
+     "structure_id": "P7",
+     "transformer_id": "T1"
+    },
+    {
+     "consumer_class": "RESIDENTIAL",
+     "customers": 1,
+     "energy_kwh_year": 2400.0,
+     "feeder_code": "RVS-13.8KV-000002",
+     "kva": 1.1688,
+     "node": "T3_P8",
+     "phase": "A",
+     "structure_id": "P8",
+     "transformer_id": "T3"
+    },
+    {
+     "consumer_class": "RESIDENTIAL",
+     "customers": 1,
+     "energy_kwh_year": 2400.0,
+     "feeder_code": "RVS-13.8KV-000002",
+     "kva": 1.1688,
+     "node": "T3_P8",
+     "phase": "B",
+     "structure_id": "P8",
+     "transformer_id": "T3"
+    }
+   ],
+   "lv_segments": [
+    {
+     "equipment_id": "0.38KV_3P_AL_16MM2_INSULATED",
+     "feeder_code": "RVS-13.8KV-000001",
+     "from_node": "T1_P5",
+     "from_structure": "P5",
+     "id": "S1",
+     "length_m": 43.0,
+     "path": [
+      [
+       -48.0988,
+       -15.7996
+      ],
+      [
+       -48.0988,
+       -15.7992
+      ]
+     ],
+     "to_node": "T1_P7",
+     "to_structure": "P7",
+     "transformer_id": "T1"
+    }
+   ],
+   "power_transformers": [
+    {
+     "attributes": {
+      "grid_fault_mva_assumed": 5000.0,
+      "x_pct_assumed": true
+     },
+     "equipment_id": "PT_3P_138/13.8KV_20MVA",
+     "forced_mva": [
+      25.0
+     ],
+     "id": "TR1_RVS",
+     "lonlat": [
+      -48.1,
+      -15.8
+     ],
+     "name": "TR1",
+     "no_load_loss_kw": 20.0,
+     "primary_kv": 138.0,
+     "primary_node": "RVS_TR1_HV",
+     "r_pct": 0.5,
+     "rated_mva": 20.0,
+     "secondary_kv": 13.8,
+     "secondary_node": "RVS_BA1138KV",
+     "substation_code": "RVS",
+     "vector_group": "Dyn",
+     "x_pct": 12.0
+    }
+   ],
+   "structures": [
+    {
+     "height_m": 12.0,
+     "id": "P1",
+     "lonlat": [
+      -48.0996,
+      -15.8
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P2",
+     "lonlat": [
+      -48.0992,
+      -15.8
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P3",
+     "lonlat": [
+      -48.0988,
+      -15.8
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P4",
+     "lonlat": [
+      -48.0984,
+      -15.8
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P5",
+     "lonlat": [
+      -48.0988,
+      -15.7996
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P6",
+     "lonlat": [
+      -48.098,
+      -15.8
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "attributes": {
+      "lamps": [
+       {
+        "count": 1,
+        "type": "led",
+        "watts": 100.0
+       }
+      ]
+     },
+     "height_m": 12.0,
+     "id": "P7",
+     "lonlat": [
+      -48.0988,
+      -15.7992
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 12.0,
+     "id": "P8",
+     "lonlat": [
+      -48.098,
+      -15.7992
+     ],
+     "material": "concrete",
+     "shape": "double_t",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 24.6,
+     "id": "TW1",
+     "kind": "tower",
+     "lonlat": [
+      -48.1004,
+      -15.8
+     ],
+     "material": "steel",
+     "shape": "lattice",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 24.6,
+     "id": "TW2",
+     "kind": "tower",
+     "lonlat": [
+      -48.108,
+      -15.8
+     ],
+     "material": "steel",
+     "shape": "lattice",
+     "strength_dan": 400.0
+    },
+    {
+     "height_m": 24.6,
+     "id": "TW3",
+     "kind": "tower",
+     "lonlat": [
+      -48.116,
+      -15.8
+     ],
+     "material": "steel",
+     "shape": "lattice",
+     "strength_dan": 400.0
+    }
+   ],
+   "substation_equipment": [
+    {
+     "from_node": "RVS_BA1138KV",
+     "id": "BAR_HV",
+     "kind": "busbar",
+     "lonlat": [
+      -48.1,
+      -15.8
+     ],
+     "nominal_kv": 138.0,
+     "substation_code": "RVS"
+    },
+    {
+     "from_node": "RVS_BA113.8KV",
+     "id": "BAR_MV",
+     "kind": "busbar",
+     "lonlat": [
+      -48.1,
+      -15.8
+     ],
+     "nominal_kv": 13.8,
+     "substation_code": "RVS"
+    },
+    {
+     "attributes": {
+      "voltage_group": "A2"
+     },
+     "id": "BAY_1",
+     "kind": "bay",
+     "lonlat": [
+      -48.1,
+      -15.8
+     ],
+     "name": "Line bay",
+     "substation_code": "RVS"
+    },
+    {
+     "attributes": {
+      "type": "disconnector"
+     },
+     "from_node": "RVS_BA1138KV",
+     "id": "HV_KS",
+     "kind": "disconnector",
+     "lonlat": [
+      -48.1,
+      -15.8
+     ],
+     "nominal_kv": 138.0,
+     "rated_current_a": 400.0,
+     "substation_code": "RVS",
+     "to_node": "RVS_TR1_HV"
+    }
+   ]
+  },
+  "hierarchy": {
+   "feeders": [
+    {
+     "aliases": [
+      "RV01"
+     ],
+     "code": "RVS-13.8KV-000001",
+     "name": "Elm Grove",
+     "power_transformer_id": "TR1_RVS",
+     "status": "imported",
+     "substation_code": "RVS",
+     "voltage_kv": 13.8
+    },
+    {
+     "aliases": [
+      "RV02"
+     ],
+     "code": "RVS-13.8KV-000002",
+     "name": "Oak Park",
+     "power_transformer_id": "TR1_RVS",
+     "status": "imported",
+     "substation_code": "RVS",
+     "voltage_kv": 13.8
+    }
+   ],
+   "regions": [
+    {
+     "aliases": [
+      "9999"
+     ],
+     "code": "DISTRIBUTOR_9999",
+     "name": "Distributor 9999"
+    }
+   ],
+   "sub_regions": [
+    {
+     "code": "CONJ-1",
+     "name": "EAST SIDE",
+     "region_code": "DISTRIBUTOR_9999"
+    },
+    {
+     "code": "CONJ-2",
+     "name": "WEST SIDE",
+     "region_code": "DISTRIBUTOR_9999"
+    }
+   ],
+   "substations": [
+    {
+     "capacity_mva": 20.0,
+     "code": "RVS",
+     "location": [
+      -48.1,
+      -15.8
+     ],
+     "name": "RIVERSIDE",
+     "sub_region_code": "CONJ-1",
+     "voltage_primary_kv": 138.0,
+     "voltage_secondary_kv": 13.8
+    },
+    {
+     "code": "LKE",
+     "location": [
+      -48.116,
+      -15.8
+     ],
+     "name": "SE 04",
+     "sub_region_code": "CONJ-2",
+     "voltage_secondary_kv": 13.8
+    }
+   ]
+  },
+  "networks": [
+   {
+    "devices": [
+     {
+      "attributes": {
+       "cim_type": "Breaker"
+      },
+      "equipment_id": "13.8KV_BREAKER_1250A",
+      "id": "RV01_CB",
+      "location": "from",
+      "normal_feeding_node": "RVS_BA113.8KV",
+      "phase": "ABC",
+      "section_id": "RV01_CB",
+      "type": "breaker"
+     },
+     {
+      "attributes": {
+       "cim_type": "Disconnector"
+      },
+      "equipment_id": "13.8KV_DISCONNECTOR_400A",
+      "id": "RV01_KS",
+      "location": "from",
+      "normal_feeding_node": "RVS_CB1",
+      "phase": "ABC",
+      "section_id": "RV01_KS",
+      "type": "switch"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead",
+       "parallel_cables": 2,
+       "parallel_ids": [
+        "L1B"
+       ]
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "L1",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "L1",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "cim_type": "Recloser"
+      },
+      "equipment_id": "13.8KV_RECLOSER_400A",
+      "id": "RC1",
+      "normal_feeding_node": "RVS_RV01_P2",
+      "phase": "ABC",
+      "section_id": "RC1",
+      "type": "recloser"
+     },
+     {
+      "attributes": {
+       "cim_type": "Disconnector"
+      },
+      "equipment_id": "13.8KV_KNIFE_SWITCH_400A",
+      "id": "RC1_A",
+      "location": "from",
+      "normal_feeding_node": "RVS_RV01_P2",
+      "phase": "ABC",
+      "section_id": "RC1",
+      "type": "switch"
+     },
+     {
+      "attributes": {
+       "cim_type": "Disconnector"
+      },
+      "equipment_id": "13.8KV_KNIFE_SWITCH_400A",
+      "id": "RC1_B",
+      "location": "to",
+      "normal_feeding_node": "RVS_RV01_P2",
+      "phase": "ABC",
+      "section_id": "RC1",
+      "type": "switch"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "underground"
+      },
+      "equipment_id": "13.8KV_3P_AL_185MM2_INSULATED",
+      "id": "L2",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "L2",
+      "type": "cable"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead"
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "L3",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "L3",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead"
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "L5",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "L5",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "cim_type": "Fuse",
+       "fuse_link": "6K"
+      },
+      "equipment_id": "13.8KV_FUSE_6K",
+      "id": "T1_DP_7",
+      "location": "from",
+      "normal_feeding_node": "RVS_RV01_P3",
+      "phase": "ABC",
+      "section_id": "T1_DP_7",
+      "type": "fuse"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead"
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "L4",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "L4",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead"
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "L6",
+      "length_m": 50000.0,
+      "phase": "ABC",
+      "section_id": "L6",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "cim_type": "Disconnector",
+       "tie_to": "RVS-13.8KV-000002"
+      },
+      "equipment_id": "13.8KV_KNIFE_SWITCH_400A",
+      "id": "TIE1",
+      "location": "from",
+      "normal_feeding_node": "RVS_RV01_P6",
+      "phase": "ABC",
+      "section_id": "TIE1",
+      "state": "open",
+      "type": "switch"
+     },
+     {
+      "attributes": {
+       "mounting": "pole",
+       "no_load_tap_pu": 1.0
+      },
+      "equipment_id": "3P_13.8/0.38KV_75KVA",
+      "id": "T1",
+      "location": "to",
+      "phase": "ABC",
+      "section_id": "T1_TR",
+      "type": "transformer"
+     },
+     {
+      "attributes": {
+       "cim_type": "Fuse",
+       "from_transformer_record": true,
+       "fuse_link": "2H"
+      },
+      "equipment_id": "13.8KV_FUSE_2H",
+      "id": "T2",
+      "location": "from",
+      "normal_feeding_node": "RVS_RV01_P4",
+      "phase": "B",
+      "section_id": "T2_TR",
+      "type": "fuse"
+     },
+     {
+      "attributes": {
+       "mounting": "pole",
+       "no_load_tap_pu": 1.0
+      },
+      "equipment_id": "1P_7.967/0.44KV_10KVA",
+      "id": "T2",
+      "location": "to",
+      "phase": "B",
+      "section_id": "T2_TR",
+      "type": "transformer"
+     },
+     {
+      "equipment_id": "13.8KV_3P_300KVAR",
+      "id": "CAP1",
+      "location": "to",
+      "phase": "ABC",
+      "section_id": "L3",
+      "type": "shunt_capacitor"
+     },
+     {
+      "attributes": {
+       "customers": 1
+      },
+      "id": "MVC-RV01-001",
+      "location": "to",
+      "section_id": "L3",
+      "type": "spot_load"
+     },
+     {
+      "attributes": {
+       "customers": 3
+      },
+      "id": "LD-T1",
+      "location": "to",
+      "section_id": "T1_TR",
+      "type": "spot_load"
+     },
+     {
+      "attributes": {
+       "kw": 5.0,
+       "snapshot_irradiance": 0.0,
+       "systems": 1
+      },
+      "id": "PV-T1",
+      "location": "to",
+      "section_id": "T1_TR",
+      "type": "pv"
+     }
+    ],
+    "feeder_code": "RVS-13.8KV-000001",
+    "head_node_id": "RVS_BA113.8KV",
+    "loads": [
+     {
+      "consumer_class": "INDUSTRIAL",
+      "customer_id": "MVC-RV01-001-INDUSTRIAL-ABC",
+      "customers": 1,
+      "device_id": "MVC-RV01-001",
+      "energy_kwh_year": 60000.0,
+      "kva": 8.087,
+      "load_year": 2025,
+      "power_factor_pct": 92.0
+     },
+     {
+      "consumer_class": "RESIDENTIAL",
+      "customer_id": "LD-T1-RESIDENTIAL-ABC",
+      "customers": 3,
+      "device_id": "LD-T1",
+      "energy_kwh_year": 14400.0,
+      "kva": 7.013,
+      "load_year": 2025,
+      "power_factor_pct": 92.0
+     },
+     {
+      "consumer_class": "STREET_LIGHTING",
+      "customer_id": "LD-T1-STREET_LIGHTING-ABC",
+      "customers": 0,
+      "device_id": "LD-T1",
+      "energy_kwh_year": 360.0,
+      "kva": 0.049,
+      "load_year": 2025,
+      "power_factor_pct": 92.0
+     }
+    ],
+    "nodes": [
+     {
+      "id": "RVS_BA113.8KV",
+      "lonlat": [
+       -48.1,
+       -15.8
+      ]
+     },
+     {
+      "id": "RVS_CB1",
+      "lonlat": [
+       -48.1,
+       -15.8
+      ]
+     },
+     {
+      "id": "RVS_RV01_P1",
+      "lonlat": [
+       -48.0996,
+       -15.8
+      ],
+      "structure_id": "P1"
+     },
+     {
+      "id": "RVS_RV01_P2",
+      "lonlat": [
+       -48.0992,
+       -15.8
+      ],
+      "structure_id": "P2"
+     },
+     {
+      "id": "RVS_RV01_P2_S",
+      "lonlat": [
+       -48.0992,
+       -15.8
+      ],
+      "structure_id": "P2"
+     },
+     {
+      "id": "RVS_RV01_P3",
+      "lonlat": [
+       -48.0988,
+       -15.8
+      ],
+      "structure_id": "P3"
+     },
+     {
+      "id": "RVS_RV01_P4",
+      "lonlat": [
+       -48.0984,
+       -15.8
+      ],
+      "structure_id": "P4"
+     },
+     {
+      "id": "RVS_RV01_P6",
+      "lonlat": [
+       -48.098,
+       -15.8
+      ],
+      "structure_id": "P6"
+     },
+     {
+      "id": "RVS_RV01_P3_S",
+      "lonlat": [
+       -48.0988,
+       -15.8
+      ],
+      "structure_id": "P3"
+     },
+     {
+      "id": "RVS_RV01_P5",
+      "lonlat": [
+       -48.0988,
+       -15.7996
+      ],
+      "structure_id": "P5"
+     },
+     {
+      "id": "RVS_RV01_P5_P2",
+      "lonlat": [
+       -48.0988,
+       -15.7996
+      ],
+      "structure_id": "P5"
+     },
+     {
+      "id": "RVS_RV02_P6",
+      "lonlat": [
+       -48.098,
+       -15.8
+      ],
+      "structure_id": "P6"
+     },
+     {
+      "id": "T1_P5",
+      "lonlat": [
+       -48.0988,
+       -15.7996
+      ],
+      "structure_id": "P5"
+     },
+     {
+      "id": "T2_P4",
+      "lonlat": [
+       -48.0984,
+       -15.8
+      ],
+      "structure_id": "P4"
+     }
+    ],
+    "sections": [
+     {
+      "from_node": "RVS_BA113.8KV",
+      "id": "RV01_CB",
+      "to_node": "RVS_CB1"
+     },
+     {
+      "from_node": "RVS_CB1",
+      "id": "RV01_KS",
+      "to_node": "RVS_RV01_P1"
+     },
+     {
+      "from_node": "RVS_RV01_P1",
+      "id": "L1",
+      "to_node": "RVS_RV01_P2"
+     },
+     {
+      "from_node": "RVS_RV01_P2",
+      "id": "RC1",
+      "to_node": "RVS_RV01_P2_S"
+     },
+     {
+      "from_node": "RVS_RV01_P2_S",
+      "id": "L2",
+      "to_node": "RVS_RV01_P3"
+     },
+     {
+      "from_node": "RVS_RV01_P3",
+      "id": "L3",
+      "to_node": "RVS_RV01_P4"
+     },
+     {
+      "from_node": "RVS_RV01_P4",
+      "id": "L5",
+      "to_node": "RVS_RV01_P6"
+     },
+     {
+      "from_node": "RVS_RV01_P3",
+      "id": "T1_DP_7",
+      "to_node": "RVS_RV01_P3_S"
+     },
+     {
+      "from_node": "RVS_RV01_P3_S",
+      "id": "L4",
+      "to_node": "RVS_RV01_P5"
+     },
+     {
+      "from_node": "RVS_RV01_P4",
+      "id": "L6",
+      "to_node": "RVS_RV01_P5_P2"
+     },
+     {
+      "from_node": "RVS_RV01_P6",
+      "id": "TIE1",
+      "to_node": "RVS_RV02_P6"
+     },
+     {
+      "from_node": "RVS_RV01_P5",
+      "id": "T1_TR",
+      "to_node": "T1_P5"
+     },
+     {
+      "from_node": "RVS_RV01_P4",
+      "id": "T2_TR",
+      "phase": "B",
+      "to_node": "T2_P4"
+     }
+    ],
+    "source": {
+     "equipment_id": "138/13.8KV_20MVA",
+     "frequency_hz": 60.0,
+     "id": "SRC-RVS-13.8KV-000001",
+     "impedance": {
+      "r0": 0.04761,
+      "r1": 0.04761,
+      "x0": 1.14264,
+      "x1": 1.18073
+     },
+     "kvll": 13.8,
+     "node_id": "RVS_BA113.8KV",
+     "operating_kv_ln": [
+      8.12678,
+      8.12678,
+      8.12678
+     ]
+    }
+   },
+   {
+    "devices": [
+     {
+      "attributes": {
+       "cim_type": "Breaker"
+      },
+      "equipment_id": "13.8KV_BREAKER_1250A",
+      "id": "RV02_CB",
+      "location": "from",
+      "normal_feeding_node": "RVS_BA113.8KV",
+      "phase": "ABC",
+      "section_id": "RV02_CB",
+      "type": "breaker"
+     },
+     {
+      "attributes": {
+       "area": "urban",
+       "installation": "overhead"
+      },
+      "equipment_id": "13.8KV_3P_AL_4/0AWG_BARE",
+      "id": "M1",
+      "length_m": 43.0,
+      "phase": "ABC",
+      "section_id": "M1",
+      "type": "overhead_line"
+     },
+     {
+      "attributes": {
+       "mounting": "pole",
+       "no_load_tap_pu": 1.0
+      },
+      "equipment_id": "3P_13.8/0.38KV_45KVA",
+      "id": "T3",
+      "location": "to",
+      "phase": "ABC",
+      "section_id": "T3_TR",
+      "type": "transformer"
+     },
+     {
+      "attributes": {
+       "customers": 2
+      },
+      "id": "LD-T3",
+      "location": "to",
+      "section_id": "T3_TR",
+      "type": "spot_load"
+     }
+    ],
+    "feeder_code": "RVS-13.8KV-000002",
+    "head_node_id": "RVS_BA113.8KV",
+    "loads": [
+     {
+      "consumer_class": "RESIDENTIAL",
+      "customer_id": "LD-T3-RESIDENTIAL-A",
+      "customers": 1,
+      "device_id": "LD-T3",
+      "energy_kwh_year": 2400.0,
+      "kva": 1.169,
+      "load_year": 2025,
+      "phase": "A",
+      "power_factor_pct": 92.0
+     },
+     {
+      "consumer_class": "RESIDENTIAL",
+      "customer_id": "LD-T3-RESIDENTIAL-B",
+      "customers": 1,
+      "device_id": "LD-T3",
+      "energy_kwh_year": 2400.0,
+      "kva": 1.169,
+      "load_year": 2025,
+      "phase": "B",
+      "power_factor_pct": 92.0
+     }
+    ],
+    "nodes": [
+     {
+      "id": "RVS_BA113.8KV",
+      "lonlat": [
+       -48.1,
+       -15.8
+      ]
+     },
+     {
+      "id": "RVS_RV02_P8",
+      "lonlat": [
+       -48.098,
+       -15.7992
+      ],
+      "structure_id": "P8"
+     },
+     {
+      "id": "RVS_RV02_P6",
+      "lonlat": [
+       -48.098,
+       -15.8
+      ],
+      "structure_id": "P6"
+     },
+     {
+      "id": "T3_P8",
+      "lonlat": [
+       -48.098,
+       -15.7992
+      ],
+      "structure_id": "P8"
+     }
+    ],
+    "sections": [
+     {
+      "from_node": "RVS_BA113.8KV",
+      "id": "RV02_CB",
+      "to_node": "RVS_RV02_P8"
+     },
+     {
+      "from_node": "RVS_RV02_P8",
+      "id": "M1",
+      "to_node": "RVS_RV02_P6"
+     },
+     {
+      "from_node": "RVS_RV02_P8",
+      "id": "T3_TR",
+      "to_node": "T3_P8"
+     }
+    ],
+    "source": {
+     "equipment_id": "138/13.8KV_20MVA",
+     "frequency_hz": 60.0,
+     "id": "SRC-RVS-13.8KV-000002",
+     "impedance": {
+      "r0": 0.04761,
+      "r1": 0.04761,
+      "x0": 1.14264,
+      "x1": 1.18073
+     },
+     "kvll": 13.8,
+     "node_id": "RVS_BA113.8KV",
+     "operating_kv_ln": [
+      8.12678,
+      8.12678,
+      8.12678
+     ]
+    }
+   }
+  ]
+ },
+ "report": {
+  "counts": {
+   "devices": 24,
+   "equipment": 16,
+   "feeders": 2,
+   "hv_lines": 1,
+   "hv_segments": 2,
+   "load_profiles": 15,
+   "lv_loads": 6,
+   "lv_segments": 1,
+   "nodes": 18,
+   "power_transformers": 1,
+   "sections": 16,
+   "structures": 11,
+   "substation_equipment": 4,
+   "substations": 2,
+   "ties_joined": 1
+  },
+  "issues": [
+   {
+    "code": "POWER_TRANSFORMER_WITHOUT_DATASHEET",
+    "count": 1,
+    "message": "Power transformer without voltages or rating left out",
+    "samples": [
+     "TR9_LKE"
+    ],
+    "severity": "warning"
+   },
+   {
+    "code": "OUT_OF_SERVICE",
+    "count": 1,
+    "message": "Element marked out of service left out",
+    "samples": [
+     "OLD"
+    ],
+    "severity": "info"
+   },
+   {
+    "code": "LOOP_SPLIT",
+    "count": 1,
+    "message": "Element that would close a loop ends at its own point on the pole (a lateral beside its trunk)",
+    "samples": [
+     "L6"
+    ],
+    "severity": "warning"
+   },
+   {
+    "code": "SUPPLY_POINT_NOT_CONNECTED",
+    "count": 1,
+    "message": "Customer, lamp or generator without a connection to an imported network left out",
+    "samples": [
+     "customer on XX99"
+    ],
+    "severity": "warning"
+   },
+   {
+    "code": "LOAD_PHASE_NOT_SURVEYED",
+    "count": 1,
+    "message": "Every single-phase customer of the transformer is on phase A: their load is spread over the phases",
+    "samples": [
+     "T1"
+    ],
+    "severity": "info"
+   }
+  ],
+  "source": "made-up.gdb"
+ }
+}

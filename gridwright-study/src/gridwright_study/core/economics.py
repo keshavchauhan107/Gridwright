@@ -19,12 +19,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from gridwright_study.config import load_defaults
+from gridwright_study.config import load_defaults, region_at
 
 
-def settings(options: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Prices to use, and whether any came from the defaults file."""
+def settings(options: dict[str, Any], lonlat: tuple[float, float] | None = None) -> tuple[dict[str, Any], bool]:
+    """Prices to use (those of the region ``lonlat`` lies in), and whether any came from the defaults file."""
     d = dict(load_defaults().get("economics") or {})
+    regional = region_at(lonlat).get("economics") or {}
+    d |= {**regional, "costs": {**(d.get("costs") or {}), **(regional.get("costs") or {})}}
     given = dict(options.get("economics") or {})
     costs = {**(d.get("costs") or {}), **(given.get("costs") or {})}
     out = {**d, **given, "costs": costs}
@@ -99,7 +101,7 @@ def evaluate(rec: dict[str, Any], prices: dict[str, Any]) -> dict[str, Any] | No
 
 def price_recommendations(recs: list[dict[str, Any]], options: dict[str, Any], feeder: Any = None) -> int:
     """Add ``economics`` to every recommendation that has a priced benefit; returns how many got one."""
-    prices, assumed = settings(options)
+    prices, assumed = settings(options, feeder.lonlat if feeder is not None else None)
     count = 0
     for rec in recs:
         if "economics" in rec:

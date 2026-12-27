@@ -5,7 +5,7 @@ export type View = 'geo' | 'schematic';
 export type Severity = 'error' | 'warning' | 'info';
 
 export interface TreeNode {
-  level: 'circle' | 'division' | 'sub_division' | 'substation' | 'feeder';
+  level: 'region' | 'sub_region' | 'substation' | 'feeder';
   code: string;
   name: string;
   children: TreeNode[];
@@ -22,6 +22,10 @@ export interface Meta {
   database: boolean;
   llm: { enabled: boolean; planner: string; keys: number };
   typical_equipment: Record<string, string>;
+  /** Feeder voltage of the utility, learned from its networks. */
+  nominal_kv?: number;
+  /** The 3D service is configured: there is a 3D view. */
+  scenes?: boolean;
   enums: Record<string, unknown>;
 }
 
@@ -90,7 +94,7 @@ export interface StudyOverlay {
 export type UiPanel = 'chat' | 'drawer' | 'hierarchy' | 'layers' | 'search' | 'findings' | 'properties' | 'map_toolbar';
 
 export interface UiAction {
-  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties' | 'network_changed';
+  type: 'focus_feeder' | 'refresh_hierarchy' | 'fly_to' | 'show_route' | 'show_findings' | 'download' | 'open_sketch' | 'place_substation' | 'show_overlay' | 'show_clearances' | 'clear_overlay' | 'set_view' | 'zoom' | 'open_panel' | 'close_panel' | 'clear_selection' | 'clear_route' | 'select_elements' | 'zoom_to_element' | 'open_properties' | 'network_changed';
   /** Panel to open (open_panel) or close (close_panel, which also takes "all"). */
   panel?: UiPanel | 'all';
   /**
@@ -111,8 +115,8 @@ export interface UiAction {
   /** Sketch job to open in the review panel (open_sketch). */
   sketch?: string;
   feeder?: string;
-  /** focus_feeder: the view to show the feeder in; set_view: the view to switch to. */
-  view?: View;
+  /** focus_feeder: the view to show the feeder in; set_view and show_overlay: the view to switch to. */
+  view?: View | '3d';
   lonlat?: [number, number];
   /** fly_to: the zoom level to fly to; zoom: one step in or out, fit (the selection or active feeder) or a level. */
   zoom?: number | 'in' | 'out' | 'fit';

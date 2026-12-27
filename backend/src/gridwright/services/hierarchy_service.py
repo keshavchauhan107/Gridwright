@@ -1,4 +1,4 @@
-"""Hierarchy management: circle > division > sub-division > substation > feeder."""
+"""Hierarchy management: region > sub-region > substation > feeder."""
 
 from __future__ import annotations
 
@@ -11,34 +11,30 @@ from gridwright.core.errors import ConflictError, NotFoundError, ValidationFaile
 from gridwright.domain.enums import HierarchyLevel, NetworkMode
 from gridwright.domain.hierarchy import (
     UNASSIGNED,
-    Circle,
-    Division,
     Feeder,
     Hierarchy,
-    SubDivision,
+    Region,
+    SubRegion,
     Substation,
 )
 from gridwright.importers.cyme.naming import to_code
 from gridwright.store.base import HierarchyEntity, Store
 
 LEVEL_MODEL: dict[HierarchyLevel, type[HierarchyEntity]] = {
-    HierarchyLevel.CIRCLE: Circle,
-    HierarchyLevel.DIVISION: Division,
-    HierarchyLevel.SUB_DIVISION: SubDivision,
+    HierarchyLevel.REGION: Region,
+    HierarchyLevel.SUB_REGION: SubRegion,
     HierarchyLevel.SUBSTATION: Substation,
     HierarchyLevel.FEEDER: Feeder,
 }
 PARENT_FIELD: dict[HierarchyLevel, tuple[str, HierarchyLevel] | None] = {
-    HierarchyLevel.CIRCLE: None,
-    HierarchyLevel.DIVISION: ("circle_code", HierarchyLevel.CIRCLE),
-    HierarchyLevel.SUB_DIVISION: ("division_code", HierarchyLevel.DIVISION),
-    HierarchyLevel.SUBSTATION: ("sub_division_code", HierarchyLevel.SUB_DIVISION),
+    HierarchyLevel.REGION: None,
+    HierarchyLevel.SUB_REGION: ("region_code", HierarchyLevel.REGION),
+    HierarchyLevel.SUBSTATION: ("sub_region_code", HierarchyLevel.SUB_REGION),
     HierarchyLevel.FEEDER: ("substation_code", HierarchyLevel.SUBSTATION),
 }
 _ATTR = {
-    HierarchyLevel.CIRCLE: "circles",
-    HierarchyLevel.DIVISION: "divisions",
-    HierarchyLevel.SUB_DIVISION: "sub_divisions",
+    HierarchyLevel.REGION: "regions",
+    HierarchyLevel.SUB_REGION: "sub_regions",
     HierarchyLevel.SUBSTATION: "substations",
     HierarchyLevel.FEEDER: "feeders",
 }
@@ -53,11 +49,19 @@ class SearchHit(BaseModel):
 
 
 class HierarchyService:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, nominal_kv: float | None = None) -> None:
         self.store = store
+        self.nominal_kv = nominal_kv  # feeder voltage of the utility, for substations created without one
 
     async def get(self) -> Hierarchy:
         return await self.store.hierarchy()
+
+    async def centre(self) -> tuple[float, float] | None:
+        """Centre of the utility's network (mean of the substation locations): where place search looks first."""
+        points = [s.location for s in (await self.get()).substations if s.location]
+        if not points:
+            return None
+        return (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
 
     @staticmethod
     def items(h: Hierarchy, level: HierarchyLevel) -> list[Any]:
@@ -83,6 +87,8 @@ class HierarchyService:
         parent = PARENT_FIELD[level]
         if parent is not None:
             payload[parent[0]] = await self.ensure_placeholder(parent[1])
+        if level is HierarchyLevel.SUBSTATION and self.nominal_kv:
+            payload["voltage_secondary_kv"] = self.nominal_kv
         await self.store.save_entity(LEVEL_MODEL[level].model_validate(payload))
         return UNASSIGNED
 
@@ -96,11 +102,16 @@ class HierarchyService:
         payload.setdefault("code", to_code(str(payload.get("name", ""))))
         payload["name"] = str(payload.get("name") or payload["code"]).strip().upper()
         payload["code"] = str(payload["code"]).strip().upper()
+        h = await self.get()
+        if level is HierarchyLevel.SUBSTATION and self.nominal_kv:
+            payload.setdefault("voltage_secondary_kv", self.nominal_kv)
+        elif level is HierarchyLevel.FEEDER:  # a feeder leaves at its substation's voltage
+            home = next((s for s in h.substations if s.code == payload.get("substation_code")), None)
+            payload.setdefault("voltage_kv", home.voltage_secondary_kv if home else self.nominal_kv or 11.0)
         try:
             entity = LEVEL_MODEL[level].model_validate(payload)
         except Exception as exc:
             raise ValidationFailedError(f"Invalid {level.value}: {exc}") from exc
-        h = await self.get()
         if not upsert and any(e.code == entity.code for e in self.items(h, level)):
             raise ConflictError(f"{level.value.replace('_', '-')} {entity.code!r} already exists")
         parent = PARENT_FIELD[level]
@@ -174,7 +185,7 @@ class HierarchyService:
         return sorted(hits, key=lambda x: -x.score)[:limit]
 
     async def tree(self) -> list[dict[str, Any]]:
-        """Nested tree for the UI (circle -> division -> sub-division -> substation -> feeder).
+        """Nested tree for the UI (region -> sub-region -> substation -> feeder).
 
         Each feeder says where it can be drawn (:func:`feeder_views`): ``has_map`` and ``has_sld``.
         """
@@ -199,7 +210,7 @@ class HierarchyService:
                 out["location"] = list(e.location)
             return out
 
-        return [node(HierarchyLevel.CIRCLE, c) for c in h.circles]
+        return [node(HierarchyLevel.REGION, c) for c in h.regions]
 
 
 def feeder_views(feeder: Feeder, nodes: int, located: int) -> tuple[bool, bool]:

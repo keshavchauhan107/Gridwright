@@ -18,13 +18,13 @@ describe('Network hierarchy grouping', () => {
 
   it('keeps only the branches that lead to kept feeders', () => {
     const tree = [
-      branch('circle', 'C1', [
-        branch('division', 'D1', [branch('sub_division', 'S1', [branch('substation', 'SS1', [feeder('F1', { mode: 'geo' })])])]),
-        branch('division', 'D2', [branch('sub_division', 'S2', [branch('substation', 'SS2', [feeder('F2', { mode: 'schematic' })])])]),
+      branch('region', 'R1', [
+        branch('sub_region', 'S1', [branch('substation', 'SS1', [feeder('F1', { mode: 'geo' })])]),
+        branch('sub_region', 'S2', [branch('substation', 'SS2', [feeder('F2', { mode: 'schematic' })])]),
       ]),
     ];
     const sldOnly = prune(tree, (f) => availability(f) === 'sld');
-    expect(sldOnly.map((c) => c.children.map((d) => d.code))).toEqual([['D2']]);
+    expect(sldOnly.map((c) => c.children.map((d) => d.code))).toEqual([['S2']]);
     expect(prune(tree, () => false)).toEqual([]);
     expect(tree[0].children.length).toBe(2); // the input tree is not changed
   });

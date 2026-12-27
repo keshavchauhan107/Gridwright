@@ -69,11 +69,11 @@ export class ChatPanelComponent implements OnInit {
     'You can also add a photo of a site or a single-line diagram.';
   /** What the agent can do; picking one puts its opening words in the composer for the planner to finish. */
   protected readonly starters: Starter[] = [
-    { title: 'Plan a new feeder', detail: 'Route an 11 kV feeder along roads with DTs, RMUs and ties, equipment picked from the library',
-      prompt: 'Plan a new 11 kV feeder from ' },
+    { title: 'Plan a new feeder', detail: 'Route a feeder along roads with DTs, switches and ties, equipment picked from the library',
+      prompt: 'Plan a new feeder from ' },
     { title: 'Draw a connectivity-only feeder', detail: 'Build a schematic network without geography',
       prompt: 'Create a connectivity-only feeder from ' },
-    { title: 'Set up the hierarchy', detail: 'Add circles, divisions, sub-divisions and substations with their locations',
+    { title: 'Set up the hierarchy', detail: 'Add regions, sub-regions and substations with their locations',
       prompt: 'Add a substation ' },
     { title: 'Validate and fix a design', detail: 'Check a feeder against the planning rules, run load flow and apply fixes',
       prompt: 'Validate feeder ' },

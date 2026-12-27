@@ -91,7 +91,7 @@ class TestRoundTrip:
             assert zf.read("mimetype").decode() == MIMETYPE
             assert "networks/RVSD-11KV-000001.json" in zf.namelist()
         manifest = read_manifest(io.BytesIO(data))
-        assert manifest.format_version == "1.2.0" and manifest.diagram_format == "gridplan.sld/2"
+        assert manifest.format_version == "1.3.0" and manifest.diagram_format == "gridplan.sld/2"
         assert manifest.stats["feeders"] == 2
         assert set(manifest.entries) >= {"hierarchy.json", "equipment.json", "provenance.json"}
 
@@ -148,11 +148,11 @@ class TestHostileFiles:
         data = nahb_bytes(_doc(cyme_result))
         with _zip(data) as zf:
             hierarchy = json.loads(zf.read("hierarchy.json"))
-        hierarchy["circles"][0]["name"] = "tampered"
+        hierarchy["regions"][0]["name"] = "tampered"
         tampered = _rewrite(data, {"hierarchy.json": json.dumps(hierarchy).encode()})
         with pytest.raises(FileFormatError, match="Checksum"):
             read_nahb(io.BytesIO(tampered))
-        assert read_nahb(io.BytesIO(tampered), verify_checksums=False).hierarchy.circles[0].name == "tampered"
+        assert read_nahb(io.BytesIO(tampered), verify_checksums=False).hierarchy.regions[0].name == "tampered"
 
     def test_path_traversal(self, cyme_result: CymeImportResult) -> None:
         data = _rewrite(nahb_bytes(_doc(cyme_result)), {"../evil.json": b"{}"})
@@ -182,7 +182,7 @@ class TestHostileFiles:
 
     def test_invalid_content(self, cyme_result: CymeImportResult) -> None:
         data = nahb_bytes(_doc(cyme_result))
-        bad = _rewrite(data, {"hierarchy.json": b'{"circles": [{"code": ""}]}'})
+        bad = _rewrite(data, {"hierarchy.json": b'{"regions": [{"code": ""}]}'})
         with pytest.raises(FileFormatError, match="validation error"):
             read_nahb(io.BytesIO(bad), verify_checksums=False)
 
@@ -246,6 +246,7 @@ def test_json_schemas() -> None:
         "network.schema.json",
         "equipment.schema.json",
         "sld.schema.json",
+        "grid.schema.json",
     }
     network = schemas["network.schema.json"]
     assert network["$schema"].endswith("2020-12/schema")

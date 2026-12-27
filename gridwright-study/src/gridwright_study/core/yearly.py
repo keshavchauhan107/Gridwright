@@ -2,8 +2,9 @@
 
 Synthesis: ``load(day, hour) = daily[hour] x monthly[month] x (weekend_factor if the day is a weekend day else 1)``.
 The daily shape is :func:`gridwright_study.core.timeseries.load_shape` (the request's 24 values, a named profile, or
-``load.daily_default``); the monthly and weekend factors come from a climate preset (``india``, the default, or
-``temperate``) in :data:`DEFAULTS`, merged with ``defaults/assumptions.yaml#yearly``. Each use of a preset is
+``load.daily_default``); the monthly and weekend factors come from a climate preset (the feeder's region
+decides, else ``india``; also ``temperate``) in :data:`DEFAULTS`, merged with
+``defaults/assumptions.yaml#yearly``. Each use of a preset is
 reported as an assumption. The calendar is ``year`` (default 2026) with 29 February dropped: always 365 days.
 
 PV: ``pv.irradiance_daily`` (a clear-day shape) x a monthly factor that also carries the cloud cover, so a preset's
@@ -24,7 +25,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from gridwright_study.config import load_defaults
+from gridwright_study.config import load_defaults, region_at
 from gridwright_study.core.feeder import Feeder
 from gridwright_study.core.timeseries import load_shape
 from gridwright_study.errors import InvalidRequest
@@ -168,7 +169,7 @@ def _given_yearly(options: dict[str, Any], profiles: dict[str, list[float]] | No
 def year_profile(feeder: Feeder, options: dict[str, Any], profiles: dict[str, list[float]] | None) -> YearProfile:
     """The year's load and PV multipliers, recording every preset used as an assumption on ``feeder``."""
     cfg = settings()
-    climate = str(options.get("climate") or cfg["climate"]).lower()
+    climate = str(options.get("climate") or region_at(feeder.lonlat).get("climate") or cfg["climate"]).lower()
     preset = cfg["climates"].get(climate)
     if preset is None:
         raise InvalidRequest(f"Unknown climate {climate!r}; known: {', '.join(sorted(cfg['climates']))}")

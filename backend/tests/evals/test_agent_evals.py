@@ -93,7 +93,7 @@ CASES = [
     Case(
         "hierarchy chain with coordinates",
         [
-            "Create circle EAST, division HILLTOP EAST, sub-division RIVERSIDE SD and add substation "
+            "Create region EAST, sub-region RIVERSIDE SR and add substation "
             "SV NEW GRID 66/11 kV at 28.712, 77.255"
         ],
         check_hierarchy,

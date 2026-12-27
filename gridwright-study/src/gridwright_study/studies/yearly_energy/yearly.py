@@ -328,6 +328,7 @@ def run(
             solves += 1
             try:
                 dss.Solution.Solve()
+                engine.hold_bus()
                 ok = bool(dss.Solution.Converged())
             except Exception as exc:  # opendssdirect raises on non-convergence
                 if "converge" not in str(exc).lower():

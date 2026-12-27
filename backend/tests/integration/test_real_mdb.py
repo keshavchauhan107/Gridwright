@@ -46,7 +46,7 @@ def test_counts_match_source(real: CymeImportResult) -> None:
     assert counts["devices.transformer"] == 6_794
     assert counts["devices.fuse"] == 6_555
     assert counts["customer_loads"] == 6_813
-    assert len(real.hierarchy.divisions) == 3
+    assert len(real.hierarchy.sub_regions) == 3
 
 
 def test_no_integrity_errors(real: CymeImportResult) -> None:

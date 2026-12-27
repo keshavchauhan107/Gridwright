@@ -404,6 +404,7 @@ available to the chat agents and to director mode (`?uiHook=1`).
 | `clear_selection` | – | Empty the map and SLD selection, close the properties panel |
 | `clear_route` | – | Remove the drawn route |
 | `select_elements`, `zoom_to_element`, `open_properties`, `network_changed` | `ids`, `id`, `id`, `feeder` + `ids` | The voice agent's (V4), by ref: see [voice-agent.md §12](voice-agent.md). `zoom_to_element` also selects a device, without opening the drawer |
+| `show_clearances` | `feeder` | The chat agents' (3D view, 2026-12-27): the 3D view with the clearance check open ([29](flows/29-3d-view.md)) |
 
 The backend validates action types against this list (`gridwright.voice.actions.UI_ACTION_TYPES`), and a test checks
 that the list matches `models.ts`.

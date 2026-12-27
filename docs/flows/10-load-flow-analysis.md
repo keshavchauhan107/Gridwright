@@ -10,14 +10,14 @@ A load flow answers "is this feeder electrically OK?": the voltage at every node
 
 | Trigger | Where | Calls |
 |---|---|---|
-| Chat "run load flow on X" (LLM) | `run_load_flow` tool, [tools.py:848](../../backend/src/gridwright/agents/tools.py#L848) | `NetworkService.load_flow()` |
-| Chat without LLM ("load flow", "voltage drop", "losses", "loading") | [rules_planner.py:327](../../backend/src/gridwright/agents/rules_planner.py#L327) | `run_load_flow` tool |
+| Chat "run load flow on X" (LLM) | `run_load_flow` tool, [tools.py:843](../../backend/src/gridwright/agents/tools.py#L843) | `NetworkService.load_flow()` |
+| Chat without LLM ("load flow", "voltage drop", "losses", "loading") | [rules_planner.py:343](../../backend/src/gridwright/agents/rules_planner.py#L343) | `run_load_flow` tool |
 | "Load flow" button on the create-feeder card | [genui/__init__.py:177](../../backend/src/gridwright/agents/genui/__init__.py#L177) | Sends the chat message "Run load flow on <code>" |
 | REST `GET /api/v1/feeders/{code}/loadflow?detail=false` | [feeders.py:210](../../backend/src/gridwright/api/v1/feeders.py#L210) | `NetworkService.load_flow()` |
-| Any validation (`create`, `edit`, `agent`, REST `POST /feeders/{code}/validate`) | [network_service.py:248](../../backend/src/gridwright/services/network_service.py#L248) | `run_load_flow()` when the feeder has loads |
+| Any validation (`create`, `edit`, `agent`, REST `POST /feeders/{code}/validate`) | [network_service.py:253](../../backend/src/gridwright/services/network_service.py#L253) | `run_load_flow()` when the feeder has loads |
 | MCP tool `run_load_flow` | [mcp_server.py](../../backend/src/gridwright/mcp_server.py) | Same tool handler |
 | REST `GET /api/v1/feeders/{code}/boq` | [feeders.py:220](../../backend/src/gridwright/api/v1/feeders.py#L220) | `NetworkService.bill_of_quantities()` → `bill_of_quantities(net)` |
-| `create_feeder` (tool or REST) | [builder.py:296](../../backend/src/gridwright/design/builder.py#L296) | `bill_of_quantities(network)` inside `BuildResult` |
+| `create_feeder` (tool or REST) | [builder.py:309](../../backend/src/gridwright/design/builder.py#L309) | `bill_of_quantities(network)` inside `BuildResult` |
 
 ## 3. Flow at a glance
 
@@ -54,10 +54,10 @@ sequenceDiagram
 
 ### 4.1 Callers
 
-1. **Tool** [`run_load_flow`](../../backend/src/gridwright/agents/tools.py#L849) (`FeederArgs{feeder?}`, read-only, no approval): `resolve_feeder()` (code, alias, fuzzy search, or `thread.entities["active_feeder"]`) → `services.networks.load_flow(code)` → `ctx.focus(code)` (queues `focus_feeder`) → returns `{"feeder": code, **result.summary()}`. `execute()` then calls `ctx.ui.from_tool()`, which builds the card (4.5).
+1. **Tool** [`run_load_flow`](../../backend/src/gridwright/agents/tools.py#L852) (`FeederArgs{feeder?}`, read-only, no approval): `resolve_feeder()` (code, alias, fuzzy search, or `thread.entities["active_feeder"]`) → `services.networks.load_flow(code)` → `ctx.focus(code)` (queues `focus_feeder`) → returns `{"feeder": code, **result.summary()}`. `execute()` then calls `ctx.ui.from_tool()`, which builds the card (4.5).
 2. **REST** [`loadflow()`](../../backend/src/gridwright/api/v1/feeders.py#L211): `{"summary": result.summary()}`; with `detail=true` also `voltage_pu` (minimum phase voltage per node) and `current_a` (maximum phase current per section, 2 decimals). The frontend does not call this route today.
-3. **Service** [`NetworkService.load_flow(code, net=None)`](../../backend/src/gridwright/services/network_service.py#L222): loads the network (unless given) and the equipment library and calls `run_load_flow(net, library, nominal_kv=self.params.nominal_kv)`.
-4. **Validation** [`NetworkService.validate()`](../../backend/src/gridwright/services/network_service.py#L226): when `with_load_flow` (default true), the network has a head node and at least one load, it runs `run_load_flow(net, library, nominal_kv=params.nominal_kv)` where `params.nominal_kv` is the **feeder's** `voltage_kv`, and stores the result in `RuleContext.load_flow`.
+3. **Service** [`NetworkService.load_flow(code, net=None)`](../../backend/src/gridwright/services/network_service.py#L223): loads the network (unless given) and the equipment library and calls `run_load_flow(net, library, nominal_kv=self.params.nominal_kv)`.
+4. **Validation** [`NetworkService.validate()`](../../backend/src/gridwright/services/network_service.py#L227): when `with_load_flow` (default true), the network has a head node and at least one load, it runs `run_load_flow(net, library, nominal_kv=params.nominal_kv)` where `params.nominal_kv` is the **feeder's** `voltage_kv`, and stores the result in `RuleContext.load_flow`.
 
 ### 4.2 The algorithm — `run_load_flow()` ([loadflow.py:90](../../backend/src/gridwright/analysis/loadflow.py#L90))
 
@@ -88,18 +88,18 @@ Model assumptions (module docstring, [loadflow.py:1](../../backend/src/gridwrigh
 
 The validation flow is described in [validation and rule book](11-validation-and-rulebook.md). Here only the load-flow parts:
 
-- **`VD-001` Voltage drop** (default severity warning, [checks.py:479](../../backend/src/gridwright/rules/checks.py#L479)): skipped when `ctx.load_flow is None`. Limit `1 − max_voltage_drop_pct/100` (default 5 % → 0.95 pu; the rule book can override the parameter). One finding lists the number of nodes below the limit, the lowest voltage and node, references up to `MAX_LISTED` nodes, and suggests "Reinforce the trunk or transfer load". No automatic fix.
-- **`LOAD-001` Conductor ampacity** (error, [checks.py:397](../../backend/src/gridwright/rules/checks.py#L397)): for each conductor with a non-placeholder rated current, rating = `rated_current_a × parallel_cables`; current = `load_flow.section_current_a(section)` when a load flow exists, else the estimate `RuleContext.section_current_a()` ([base.py:133](../../backend/src/gridwright/rules/base.py#L133): downstream kVA × `demand_factor` / (√3·kV) for 3-phase, / (kV/√3) for 1-phase). Current > rating → finding with "Use a larger conductor or split the feeder".
+- **`VD-001` Voltage drop** (default severity warning, [checks.py:481](../../backend/src/gridwright/rules/checks.py#L481)): skipped when `ctx.load_flow is None`. Limit `1 − max_voltage_drop_pct/100` (default 5 % → 0.95 pu; the rule book can override the parameter). One finding lists the number of nodes below the limit, the lowest voltage and node, references up to `MAX_LISTED` nodes, and suggests "Reinforce the trunk or transfer load". No automatic fix.
+- **`LOAD-001` Conductor ampacity** (error, [checks.py:399](../../backend/src/gridwright/rules/checks.py#L399)): for each conductor with a non-placeholder rated current, rating = `rated_current_a × parallel_cables`; current = `load_flow.section_current_a(section)` when a load flow exists, else the estimate `RuleContext.section_current_a()` ([base.py:133](../../backend/src/gridwright/rules/base.py#L133): downstream kVA × `demand_factor` / (√3·kV) for 3-phase, / (kV/√3) for 1-phase). Current > rating → finding with "Use a larger conductor or split the feeder".
 - `LOAD-002` (DT loading) and `LOAD-003` (capacity envelope) use connected kVA, not the load flow.
 
 ### 4.5 How results reach the UI
 
-- **Generative UI card** — [`UiBuilder._run_load_flow()`](../../backend/src/gridwright/agents/genui/__init__.py#L258): title "Load flow · <code>", subtitle "converged in N iterations" or "not converged"; `Metrics` (lowest voltage pu, max drop % with tone `bad` above 5, max current A, losses kW, load kW); a `BarChart` "Worst voltage drop vs 5 % limit"; a `Callout` when not converged; buttons "Validate" and "Show on map". The card travels as an OpenUI program in the final chat message (see [generative UI](16-generative-ui-openui.md)).
-- **Narration** — the live step line ([narrate.py:159](../../backend/src/gridwright/agents/narrate.py#L159)): "Max voltage drop X%, max current Y A, losses Z%"; the rule planner writes a one-paragraph answer ([rules_planner.py:329](../../backend/src/gridwright/agents/rules_planner.py#L329)).
+- **Generative UI card** — [`UiBuilder._run_load_flow()`](../../backend/src/gridwright/agents/genui/__init__.py#L301): title "Load flow · <code>", subtitle "converged in N iterations" or "not converged"; `Metrics` (lowest voltage pu, max drop % with tone `bad` above 5, max current A, losses kW, load kW); a `BarChart` "Worst voltage drop vs 5 % limit"; a `Callout` when not converged; buttons "Validate" and "Show on map". The card travels as an OpenUI program in the final chat message (see [generative UI](16-generative-ui-openui.md)).
+- **Narration** — the live step line ([narrate.py:159](../../backend/src/gridwright/agents/narrate.py#L159)): "Max voltage drop X%, max current Y A, losses Z%"; the rule planner writes a one-paragraph answer ([rules_planner.py:345](../../backend/src/gridwright/agents/rules_planner.py#L345)).
 - **Map** — the `focus_feeder` action opens the feeder; there is no voltage/loading colouring. Load-flow problems appear on the map only as `VD-001`/`LOAD-001` findings after validation (`show_findings` action → findings panel; clicking a finding highlights its elements on the map, [findings-panel.component.ts:57](../../frontend/src/app/features/map/findings-panel.component.ts#L57)).
 - **Feeder creation** — the create-feeder card shows the validation result (which already includes the load-flow rules) and the BoQ table; see [feeder design](08-feeder-design-and-builder.md#46-back-to-the-ui).
 
-### 4.6 Bill of quantities — [`bill_of_quantities(net)`](../../backend/src/gridwright/design/builder.py#L494)
+### 4.6 Bill of quantities — [`bill_of_quantities(net)`](../../backend/src/gridwright/design/builder.py#L512)
 
 Pure counting over the network, no library lookups:
 

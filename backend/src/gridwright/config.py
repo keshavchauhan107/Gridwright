@@ -201,6 +201,8 @@ class Settings(BaseSettings):
     # Nominatim's policy needs an identifying User-Agent; production should add an organisation contact.
     osm_user_agent: str = "Gridwright/0.1 (+https://gridplan.local/about)"
     photon_url: str = "https://photon.komoot.io"  # fallback geocoder (OSM data, no key)
+    # Limit place search to these countries (ISO 3166 codes, "br" or "in,np"); empty: everywhere, nearest first
+    geocode_countries: str = ""
     geo_offline: bool = False  # tests / air-gapped: never call public map services
     http_timeout_seconds: float = 20.0
 
@@ -257,6 +259,11 @@ class Settings(BaseSettings):
     study_api_key: str | None = None
     study_sync_wait: float = 25.0  # a tool waits this long for a result, then returns the study id
     study_timeout_seconds: float = 30.0  # per HTTP call
+    # Gridwright 3D service (``gridwright-3d serve``, gridwright-3d/): scenes and ground of the 3D view.
+    # Unset = the app has no 3D view.
+    scene_url: str | None = None  # e.g. http://localhost:8097
+    scene_api_key: SecretStr | None = None  # sent as X-API-Key when the service has GRIDWRIGHT_3D_API_KEY set
+    scene_timeout_seconds: float = 60.0  # per HTTP call; the browser asks again for a scene still being built
     # Gridwright Voice service (``gridwright-voice serve``, gridwright-voice/, docs/voice-control.md): speech to text for voice
     # control. Unset or unreachable = the browser's own speech recognition; commands are routed here either way.
     voice_url: str | None = None  # e.g. http://localhost:8096
@@ -308,6 +315,8 @@ class Settings(BaseSettings):
         "vision_url",
         "study_url",
         "study_api_key",
+        "scene_url",
+        "scene_api_key",
         "voice_url",
         "voice_api_key",
         "llm_reasoning_planner",

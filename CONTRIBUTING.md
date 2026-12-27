@@ -61,7 +61,7 @@ For live reload of the UI, run `npx ng serve` in `frontend/` and open http://loc
 Each connector is its own project. Work on one from its folder:
 
 ```bash
-cd gridwright-study                 # or gridwright-vision, gridwright-voice
+cd gridwright-study                 # or gridwright-vision, gridwright-voice, gridwright-3d, gridwright-etl
 uv sync --all-extras
 uv run pytest
 ```

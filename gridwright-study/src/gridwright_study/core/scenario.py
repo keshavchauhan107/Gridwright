@@ -455,8 +455,11 @@ class Composer:
         return cmds, Applied(i, e.op, f"{dev['id']} replaced by {e.equipment_id} ({kva:g} kVA)")
 
     def _op_set_source(self, i: int, e: Edit) -> tuple[list[str], Applied]:
-        parts = []
-        if e.pu is not None:
+        parts, said = [], []
+        if e.pu is not None and self.engine.tap_changer:  # the set point of the bus, not the voltage behind it
+            self.engine.source_pu = e.pu
+            said.append(f"pu={e.pu:g} at the substation bus")
+        elif e.pu is not None:
             parts.append(f"pu={e.pu:g}")
         if e.mva_sc3 is not None:
             parts.append(f"MVAsc3={e.mva_sc3:g}")
@@ -464,9 +467,10 @@ class Composer:
             parts.append(f"MVAsc1={e.mva_sc1:g}")
         if e.r1 is not None and e.x1 is not None:
             parts.append(f"R1={e.r1:g} X1={e.x1:g}")
-        if not parts:
+        if not parts and not said:
             raise InvalidRequest("set_source needs pu, mva_sc3, mva_sc1 or r1 and x1")
-        return [f"Edit Vsource.source {' '.join(parts)}"], Applied(i, e.op, "source changed: " + " ".join(parts))
+        cmds = [f"Edit Vsource.source {' '.join(parts)}"] if parts else []
+        return cmds, Applied(i, e.op, "source changed: " + " ".join(said + parts))
 
     def _profile_values(self, profile: str | list[float]) -> tuple[list[float], str]:
         """24 multipliers of a load's kW: given inline, by a name in the request's profiles, or a named default."""

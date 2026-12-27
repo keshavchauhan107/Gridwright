@@ -45,17 +45,17 @@ async def ensure_seed_data(services: Services) -> bool:
 
 
 async def ensure_cim_reference(services: Services) -> int:
-    """Import the CIM reference feeders once (circle ``CIMREF``) and validate them against the rule book.
+    """Import the CIM reference feeders once (region ``CIMREF``) and validate them against the rule book.
 
     Returns the number of feeders imported (0 when they exist already, the data is absent or import is off).
     """
-    from gridwright.importers.cim.network import CIRCLE
+    from gridwright.importers.cim.network import REGION
 
     settings = services.settings
     folder = settings.training_data_dir / CIM_DIR
     if not settings.auto_import_cim or not folder.is_dir():
         return 0
-    if any(c.code == CIRCLE for c in (await services.store.hierarchy()).circles):
+    if any(c.code == REGION for c in (await services.store.hierarchy()).regions):
         return 0
     try:
         return await import_cim_reference(services, folder)

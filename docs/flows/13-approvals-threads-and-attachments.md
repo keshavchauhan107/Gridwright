@@ -112,7 +112,7 @@ and `attach_extensions` picks one ([extensions.py:49](../../backend/src/gridwrig
   gives 404.
 - **`save(thread, touch=True)`** (L109) runs in one transaction:
   1. It sets `updated_at = now` unless `touch=False`. The file-to-database migration
-     ([file_migration.py:47](../../backend/src/gridwright/services/file_migration.py#L47)) passes `touch=False` to
+     ([file_migration.py:49](../../backend/src/gridwright/services/file_migration.py#L49)) passes `touch=False` to
      keep the original timestamps.
   2. It upserts the thread row with `INSERT … ON CONFLICT (id) DO UPDATE`.
   3. It upserts **every** message by `(thread_id, seq)`, where `seq` is the list index. Rows are sent in batches
@@ -191,7 +191,7 @@ See [doc 12 §4.4–4.7](12-chat-turn-end-to-end.md#44-backend-starting-the-turn
 ### 4.2 Approval of destructive tools
 
 1. **Marking a tool.** The `@tool(..., needs_approval=True)` decorator sets the flag. `delete_feeder` is the only
-   tool with it today ([tools.py:779](../../backend/src/gridwright/agents/tools.py#L779)). Both the supervisor's
+   tool with it today ([tools.py:774](../../backend/src/gridwright/agents/tools.py#L774)). Both the supervisor's
    tool list and the rule planner can reach it.
 2. **Interception.** `execute` ([tools.py:147](../../backend/src/gridwright/agents/tools.py#L147)) handles the call
    when `spec.needs_approval and not ctx.approved`:
@@ -207,7 +207,7 @@ See [doc 12 §4.4–4.7](12-chat-turn-end-to-end.md#44-backend-starting-the-turn
    - The LLM supervisor's prompt says: "Destructive actions (delete) need the user's approval: call the tool,
      then tell the user to approve."
    - The rule planner answers with a fixed sentence: "Deleting a feeder cannot be undone. Approve the action in
-     the card below to continue." ([rules_planner.py:359](../../backend/src/gridwright/agents/rules_planner.py#L359)).
+     the card below to continue." ([rules_planner.py:375](../../backend/src/gridwright/agents/rules_planner.py#L375)).
    - `_finalize` saves the thread, so the action lands in `chat_thread.pending` (JSONB) or `threads.json`.
 4. **Card.**
    - `ChatService.onEvent('approval')` appends the action to the `pending` signal.
@@ -355,17 +355,17 @@ Example approval result:
 ```
 
 Example `Attachment` ([attachments.py:38](../../backend/src/gridwright/agents/attachments.py#L38); TS
-[models.ts:92](../../frontend/src/app/core/models.ts#L92)):
+[models.ts:94](../../frontend/src/app/core/models.ts#L94)):
 
 ```json
 {"id": "5d0c3e0f8b2a4f6e9a1c7b3d2e4f6a8b", "name": "site.jpg", "media_type": "image/jpeg", "size": 812345,
  "created_at": "2026-10-19T08:10:00+00:00", "url": "/api/v1/chat/attachments/5d0c3e0f8b2a4f6e9a1c7b3d2e4f6a8b"}
 ```
 
-`PendingAction` (TS [models.ts:108](../../frontend/src/app/core/models.ts#L108)):
+`PendingAction` (TS [models.ts:110](../../frontend/src/app/core/models.ts#L110)):
 `{"id":"a1b2c3d4e5","tool":"delete_feeder","arguments":{"feeder":"GTB ONE"},"description":"Deleting GTB ONE","created_at":"…"}`
 
-### Tables ([db/models.py:265](../../backend/src/gridwright/db/models.py#L265))
+### Tables ([db/models.py:258](../../backend/src/gridwright/db/models.py#L258))
 
 | Table | Columns | Notes |
 |---|---|---|

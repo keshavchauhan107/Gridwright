@@ -40,7 +40,7 @@ const KINDS: [RegExp, string][] = [
   [/^load_skill$/, 'Skill'],
   [/^run_load_flow$/, 'Load flow'],
   [/study|^what_if$/, 'Study'],
-  [/^(validate_feeder|auto_fix)$/, 'Rules'],
+  [/^(validate_feeder|auto_fix|check_clearances)$/, 'Rules'],
   [/^thinking$/, 'Thinking'],
   [/^scope_check$/, 'Scope'],
   [/^web_search$/, 'Web search'],

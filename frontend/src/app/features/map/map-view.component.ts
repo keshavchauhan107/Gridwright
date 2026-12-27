@@ -20,19 +20,25 @@ import type { GeoJSONSource, Map as MlMap, MapGeoJSONFeature, MapMouseEvent, Pop
 import { ApiService } from '../../core/api.service';
 import { FeatureCollection, Place } from '../../core/models';
 import { DEVICE_ICONS, SYMBOLS, ToolDef } from '../../core/symbols';
-import { WorkspaceStore, findingRefs, flatten } from '../../core/workspace.store';
+import { MapCommand, MapViewport, WorkspaceStore, findingRefs, flatten } from '../../core/workspace.store';
 import { FindingsPanelComponent } from './findings-panel.component';
 import { mapPicture } from './map-picture';
 import { MapToolbarComponent } from './map-toolbar.component';
 import { MapViewToolbarComponent } from './map-view-toolbar.component';
 import { DEFAULT_MAP_SETTINGS, MapSettings, SYMBOL_SCALES, loadMapSettings, saveMapSettings } from './map-settings';
-import { BASEMAPS, FONT, PHASE_COLORS } from './map-styles';
+import { BASEMAPS, FONT, HV_COLOR, MARKER_COLORS, MARKER_TEXT, PHASE_COLORS } from './map-styles';
 import { SldViewComponent } from '../sld/sld-view.component';
+import { SceneViewComponent } from '../scene3d/scene-view.component';
+import type { CameraMove, SceneViewComponent as SceneView } from '../scene3d/scene-view.component';
 
-type Panel = 'none' | 'settings';
+type Panel = 'none' | 'settings' | 'assumed' | 'clearances';
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [], bbox: null, properties: {} };
 /** Opening view before any network data is loaded; the map then frames the data (no built-in location). */
 const WORLD_VIEW = { center: [0, 20] as [number, number], zoom: 1.5 };
+function viewportOf(map: MlMap): MapViewport {
+  const [c, b] = [map.getCenter(), map.getBounds()];
+  return { center: [c.lng, c.lat], zoom: map.getZoom(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
+}
 
 /** Bounding box of point and line features, or null when there are none. */
 function featureBbox(features: FeatureCollection['features']): [number, number, number, number] | null {
@@ -62,9 +68,19 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
 @Component({
   selector: 'app-map-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DecimalPipe, FindingsPanelComponent, MapToolbarComponent, MapViewToolbarComponent, SldViewComponent],
+  imports: [DecimalPipe, FindingsPanelComponent, MapToolbarComponent, MapViewToolbarComponent, SldViewComponent, SceneViewComponent],
   template: `
-    <div #mapEl class="map" [class.picking]="!!store.activeTool()" [class.behind]="store.view() === 'schematic'"></div>
+    <div #mapEl class="map" [class.picking]="!!store.activeTool()" [class.behind]="store.view() === 'schematic' || threeD()"></div>
+    @if (threeD()) {
+      <!-- the same feeders and selection in 3D, on a map of its own (docs/adr/0019); a lazy chunk like the diagram editor -->
+      @defer (on immediate) {
+        <app-scene-view #scene [panel]="scenePanel()" [at]="early()" [from]="flat" (panelClosed)="panel.set('none')" (moved)="followed($event)" />
+      } @loading (minimum 200ms) {
+        <div class="map-note" role="status"><span class="spinner"></span>Loading the 3D view...</div>
+      } @error {
+        <div class="map-note" role="alert">The 3D view could not be loaded. Reload the page.</div>
+      }
+    }
     @if (store.view() === 'schematic') {
       <!-- the single-line diagram: its own document and coordinate system (SLD-GRID), drawn over the map area.
            Deferred: the editor (ngx-sldeditor) is a lazy chunk, loaded the first time the view opens. -->
@@ -93,9 +109,20 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
         </div>
       }
       <div class="segmented" role="group" aria-label="View">
-        <button type="button" [class.on]="store.view() === 'geo'" (click)="store.setView('geo')">Map</button>
+        <button type="button" [class.on]="store.view() === 'geo' && !threeD()" (click)="store.setView('geo')">Map</button>
+        @if (store.meta()?.scenes) {
+          <button type="button" [class.on]="threeD()" title="The network as it stands in the street" data-testid="view-3d"
+            (click)="store.setView('geo', null, true)">3D</button>
+        }
         <button type="button" [class.on]="store.view() === 'schematic'" (click)="showSchematic()">Schematic</button>
       </div>
+      @if (threeD()) {
+        <button type="button" class="beside" [class.on]="panel() === 'clearances'" [attr.aria-expanded]="panel() === 'clearances'"
+          title="How far the conductors are from the ground, streets and buildings" data-testid="scene-clearances-button"
+          (click)="togglePanel('clearances')">Check clearances</button>
+        <button type="button" class="beside" [class.on]="panel() === 'assumed'" [attr.aria-expanded]="panel() === 'assumed'"
+          data-testid="scene-assumed-button" (click)="togglePanel('assumed')">What is assumed?</button>
+      }
     </div>
 
 
@@ -115,7 +142,7 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
       <button type="button" title="Validate active feeder" aria-label="Validate" [disabled]="!store.activeFeeder()" (click)="store.validateActive()"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg></button>
     </div>
 
-    @if (panel() === 'settings' && store.view() === 'geo') {
+    @if (panel() === 'settings' && store.view() === 'geo' && !threeD()) {
       <div class="panel settings">
         <h3>Map settings</h3>
         <label>Basemap
@@ -136,6 +163,7 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
         <label class="check"><input type="checkbox" [checked]="settings().labels" (change)="update({ labels: !settings().labels })" /> Device labels (zoom 18+)</label>
         <label class="check"><input type="checkbox" [checked]="settings().nodes" (change)="update({ nodes: !settings().nodes })" /> Nodes and junctions (zoom 22+)</label>
         <label class="check"><input type="checkbox" [checked]="settings().overview" (change)="update({ overview: !settings().overview })" /> Lines of ticked feeders</label>
+        <label class="check"><input type="checkbox" [checked]="settings().hvLines" (change)="update({ hvLines: !settings().hvLines })" /> High-voltage lines</label>
         <label class="check"><input type="checkbox" [checked]="settings().scaleBar" (change)="update({ scaleBar: !settings().scaleBar })" /> Scale bar</label>
         <label class="check"><input type="checkbox" [checked]="settings().rotate" (change)="update({ rotate: !settings().rotate })" /> Rotate and tilt the map</label>
         <button type="button" class="ghost" (click)="resetSettings()">Reset settings</button>
@@ -194,9 +222,9 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
     @if (store.view() === 'geo') {
       <!-- built from the SLD editor's toolbar parts: deferred so the editor library stays out of the initial bundle -->
       @defer (on idle) {
-        <app-map-toolbar />
-        <app-map-view-toolbar [zoom]="zoom()" [labels]="labels()" [feeder]="store.activeFeeder()"
-          (zoomIn)="map?.zoomIn()" (zoomOut)="map?.zoomOut()" (fit)="fitFeeder()" (toggleLabels)="update({ labels: !labels() })"
+        @if (!threeD()) { <app-map-toolbar /> }
+        <app-map-view-toolbar [zoom]="zoom()" [labels]="threeD() ? null : labels()" [feeder]="store.activeFeeder()"
+          (zoomIn)="shownMap()?.zoomIn()" (zoomOut)="shownMap()?.zoomOut()" (fit)="fitFeeder()" (toggleLabels)="update({ labels: !labels() })"
           (validate)="store.validateActive()" />
       }
     }
@@ -245,8 +273,19 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   private readonly mapEl = viewChild.required<ElementRef<HTMLDivElement>>('mapEl');
 
   map: MlMap | null = null;
+  private readonly scene = viewChild<SceneView>('scene');
+  protected readonly threeD = computed(() => this.store.view() === 'geo' && this.store.threeD());
+  /** Where this map looks, also while the 3D view is in front of it. */
+  protected readonly flat = (): MapViewport | null => this.map && viewportOf(this.map);
+  /** Where somebody wanted to go while the 3D view was still loading: it opens there. */
+  protected readonly early = signal<[number, number] | null>(null);
+  protected readonly scenePanel = computed(() => {
+    const panel = this.panel();
+    return panel === 'none' ? null : panel;
+  });
   private maplibre: typeof import('maplibre-gl') | null = null;
   private framedData = false; // the first network data has been framed (see the effect in the constructor)
+  private asked: MapCommand | null = null; // where to go, asked for before the map was there
   private popup: Popup | null = null;
   private lineStart: { id: string; lonlat: [number, number] } | null = null;
   private readonly subscription = this.store.mapCommands.subscribe((cmd) => this.runCommand(cmd));
@@ -324,6 +363,9 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
 
   constructor() {
     effect(() => {
+      if (!this.threeD()) this.early.set(null);
+    });
+    effect(() => {
       this.styleReady();
       this.setData('gridplan-active', spreadStacked(this.store.activeGeojson() ?? EMPTY));
     });
@@ -340,6 +382,10 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       this.styleReady();
       this.setData('gridplan-overview', this.store.view() === 'geo' ? (this.store.overview() ?? EMPTY) : EMPTY);
       this.setData('gridplan-substations', this.store.view() === 'geo' ? this.substationCollection() : EMPTY);
+    });
+    effect(() => {
+      this.styleReady();
+      this.setData('gridplan-hv', this.store.view() === 'geo' ? (this.store.gridOverview() ?? EMPTY) : EMPTY);
     });
     effect(() => {
       this.styleReady();
@@ -387,6 +433,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
         maxZoom: MAX_ZOOM,
       });
       this.map = map;
+      if (this.asked) this.runCommand(this.asked);
       Object.defineProperty(this.mapEl().nativeElement, 'maplibre', { value: map }); // for browser tests
       map.on('style.load', () => this.zone.run(() => this.installLayers()));
       map.on('move', () => this.zone.run(() => {
@@ -394,12 +441,8 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
         this.bearing.set(map.getBearing());
       }));
       map.on('moveend', () => this.zone.run(() => this.store.mapMoves.update((v) => v + 1)));
-      this.store.mapViewport = () => {
-        const c = map.getCenter();
-        const b = map.getBounds();
-        return { center: [c.lng, c.lat], zoom: map.getZoom(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
-      };
-      this.store.pictures.geo = (px) => mapPicture(map, px);
+      this.store.mapViewport = () => viewportOf(this.shownMap() ?? map);
+      this.store.pictures.geo = (px) => mapPicture(this.shownMap() ?? map, px);
       map.on('mousemove', (e) => this.zone.run(() => this.onMove(e)));
       map.on('click', (e) => this.zone.run(() => this.onClick(e)));
       map.on('contextmenu', () => this.zone.run(() => this.cancelTool()));
@@ -484,7 +527,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     if (!map) return;
     this.tintRoads();
     await this.loadIcons();
-    const sources = ['gridplan-overview', 'gridplan-others', 'gridplan-active', 'gridplan-route', 'gridplan-substations', 'gridplan-highlight', 'gridplan-draft', 'gridplan-selection', 'gridplan-study'];
+    const sources = ['gridplan-hv', 'gridplan-overview', 'gridplan-others', 'gridplan-active', 'gridplan-route', 'gridplan-substations', 'gridplan-highlight', 'gridplan-draft', 'gridplan-selection', 'gridplan-study'];
     for (const id of sources) {
       if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY as any, promoteId: undefined });
     }
@@ -492,6 +535,15 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     const add = (layer: any) => {
       if (!map.getLayer(layer.id)) map.addLayer(layer);
     };
+    // the grid above the feeders: under everything else, wider and in the voltage's colour
+    add({ id: 'gridplan-hv-lines', type: 'line', source: 'gridplan-hv', filter: ['==', ['get', 'layer'], 'hv_line'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': HV_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 14, 3, 20, 6], 'line-opacity': 0.8,
+        'line-dasharray': ['case', ['get', 'underground'], ['literal', [2, 1.5]], ['literal', [1, 0]]] } });
+    add({ id: 'gridplan-hv-labels', type: 'symbol', source: 'gridplan-hv', minzoom: 11, filter: ['==', ['get', 'layer'], 'hv_line'],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 420, 'text-field': ['concat', ['to-string', ['get', 'kv']], ' kV'],
+        'text-font': FONT, 'text-size': 11 },
+      paint: { 'text-color': HV_COLOR, 'text-halo-color': '#fff', 'text-halo-width': 1.6 } });
     add({ id: 'gridplan-overview-lines', type: 'line', source: 'gridplan-overview', filter: ['==', ['get', 'layer'], 'section'],
       paint: { 'line-color': '#0f766e', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 16, 2.4], 'line-opacity': 0.75 } });
     add({ id: 'gridplan-overview-sources', type: 'symbol', source: 'gridplan-overview', filter: ['==', ['get', 'layer'], 'source'],
@@ -550,15 +602,9 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       paint: { 'circle-color': '#868e96', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 5, 20, 8],
         'circle-stroke-color': '#ffffff', 'circle-stroke-width': 0.8 } });
     add({ id: 'gridplan-study-markers', type: 'circle', source: 'gridplan-study', filter: ['has', 'marker'],
-      paint: { 'circle-radius': 9, 'circle-opacity': 0.9, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2,
-        'circle-color': ['match', ['get', 'marker'], 'worst', '#c2255c', 'violation_new', '#e03131', 'violation_cleared', '#2f9e44',
-          'connection', '#1c7ed6', 'placement', '#7048e8', 'failing_device', '#e8590c', '#495057'] } });
+      paint: { 'circle-radius': 9, 'circle-opacity': 0.9, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-color': MARKER_COLORS } });
     add({ id: 'gridplan-study-labels', type: 'symbol', source: 'gridplan-study', filter: ['has', 'marker'],
-      // headline markers (worst point, connection, placements) always labelled; many-of-a-kind markers from zoom 16
-      layout: { 'text-field': ['step', ['zoom'],
-        ['case', ['in', ['get', 'marker'], ['literal', ['failing_device', 'violation_new', 'violation_cleared']]], '', ['get', 'label']],
-        16, ['get', 'label']],
-        'text-font': FONT, 'text-size': 11, 'text-offset': [0, -1.6], 'text-anchor': 'bottom',
+      layout: { 'text-field': MARKER_TEXT, 'text-font': FONT, 'text-size': 11, 'text-offset': [0, -1.6], 'text-anchor': 'bottom',
         'text-optional': true },
       paint: { 'text-color': '#1f2a37', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } });
     add({ id: 'gridplan-active-devices', type: 'symbol', source: 'gridplan-active', minzoom: DEVICE_MIN_ZOOM, filter: ['==', ['get', 'layer'], 'device'],
@@ -646,16 +692,33 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   }
 
   protected applyOverviewVisibility(): void {
-    for (const layer of ['gridplan-overview-lines', 'gridplan-overview-sources']) {
-      if (this.map?.getLayer(layer)) this.map.setLayoutProperty(layer, 'visibility', this.showOverview() ? 'visible' : 'none');
+    const shown: [string, boolean][] = [
+      ['gridplan-overview-lines', this.showOverview()], ['gridplan-overview-sources', this.showOverview()],
+      ['gridplan-hv-lines', this.settings().hvLines], ['gridplan-hv-labels', this.settings().hvLines],
+    ];
+    for (const [layer, on] of shown) {
+      if (this.map?.getLayer(layer)) this.map.setLayoutProperty(layer, 'visibility', on ? 'visible' : 'none');
     }
   }
 
   // ------------------------------------------------------------------ commands from the store
-  private runCommand(cmd: import('../../core/workspace.store').MapCommand): void {
+  private runCommand(cmd: MapCommand): void {
     const map = this.map;
-    if (!map) return;
-    if (cmd.kind === 'fit') {
+    if (cmd.kind === 'clearances') {
+      this.panel.set('clearances');
+      return;
+    }
+    if (this.threeD()) { // the 3D view does it, and hands its camera back
+      if (cmd.kind === 'fly' && !this.scene()?.map) this.early.set(cmd.lonlat);
+      return;
+    }
+    if (!map) {
+      if (cmd.kind === 'fit' || cmd.kind === 'fly' || cmd.kind === 'look') this.asked = cmd;
+      return;
+    }
+    if (cmd.kind === 'look') {
+      map.jumpTo({ center: cmd.center, zoom: Math.min(MAX_ZOOM, cmd.zoom) });
+    } else if (cmd.kind === 'fit') {
       const [w, s, e, n] = cmd.bbox;
       // up to zoom 19 so devices (shown from 18) are visible
       if (w === e && s === n) map.flyTo({ center: [w, s], zoom: 19 });
@@ -702,9 +765,9 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       if (code) this.store.sldFocus.next(code);
       return;
     }
-    const map = this.map;
+    const map = this.shownMap();
     if (!map) return;
-    map.easeTo({ bearing: 0, pitch: 0, duration: 0 });
+    if (!this.threeD()) map.easeTo({ bearing: 0, pitch: 0, duration: 0 });
     const code = this.store.activeFeeder();
     if (code) {
       void this.store.focusFeeder(code, 'geo', true);
@@ -713,12 +776,24 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     const shown = new Set(this.store.mapSelection());
     const all = this.store.overview()?.features ?? [];
     const bbox = featureBbox(all.filter((f) => shown.has(String(f.properties['feeder'] ?? '')))) ?? featureBbox(all);
-    if (bbox) this.runCommand({ kind: 'fit', bbox });
+    if (bbox) this.store.mapCommands.next({ kind: 'fit', bbox });
     else map.flyTo({ center: WORLD_VIEW.center, zoom: WORLD_VIEW.zoom });
   }
 
   protected resetNorth(): void {
-    this.map?.easeTo({ bearing: 0, pitch: 0 });
+    this.shownMap()?.easeTo({ bearing: 0, pitch: this.threeD() ? 60 : 0 });
+  }
+
+  /** The map on screen: this one, or the 3D view's. */
+  protected shownMap(): MlMap | null {
+    return this.threeD() ? (this.scene()?.map ?? null) : this.map;
+  }
+
+  /** Zoom, compass and position of the 3D view's camera, for the controls they share. */
+  protected followed(move: CameraMove): void {
+    this.zoom.set(move.zoom);
+    this.bearing.set(move.bearing);
+    if (move.cursor) this.cursor.set(move.cursor);
   }
 
   /** View bar's "fit": frame the active feeder again. */
@@ -742,7 +817,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   }
 
   private feederInView(): string | null {
-    const center = this.map?.getCenter();
+    const center = this.shownMap()?.getCenter();
     const shown = this.store.mapSelection();
     let best: string | null = null;
     let bestDistance = Infinity;
@@ -764,14 +839,14 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
 
   protected locate(): void {
     navigator.geolocation?.getCurrentPosition(
-      (pos) => this.map?.flyTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 16 }),
+      (pos) => this.shownMap()?.flyTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 16 }),
       () => this.store.notify('Location is not available', 'error'),
     );
   }
 
   protected async search(q: string): Promise<void> {
     if (q.trim().length < 2) return;
-    const center = this.map?.getCenter();
+    const center = this.shownMap()?.getCenter();
     this.results.set(await firstValueFrom(this.api.searchPlaces(q, center ? [center.lng, center.lat] : undefined)).catch(() => []));
     if (!this.results().length) this.store.notify(`Nothing found for "${q}"`, 'info');
   }
@@ -784,7 +859,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (this.store.view() !== 'geo') void this.store.setView('geo');
-    this.map?.flyTo({ center: place.lonlat, zoom: 16 });
+    this.store.mapCommands.next({ kind: 'fly', lonlat: place.lonlat, zoom: 16 });
   }
 
   protected toolHint(tool: ToolDef): string {
@@ -830,7 +905,7 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (this.store.mapPan()) return; // Pan tool: the map only moves
-    const feature = this.pickFeature(e, ['gridplan-active-devices', 'gridplan-active-source', 'gridplan-active-nodes', 'gridplan-active-sections', 'gridplan-others-devices', 'gridplan-substations-icons', 'gridplan-overview-lines']);
+    const feature = this.pickFeature(e, ['gridplan-active-devices', 'gridplan-active-source', 'gridplan-active-nodes', 'gridplan-active-sections', 'gridplan-others-devices', 'gridplan-substations-icons', 'gridplan-overview-lines', 'gridplan-hv-lines']);
     this.popup?.remove();
     if (!feature) {
       this.store.selected.set(null);
@@ -936,15 +1011,15 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
   private async placeSubstation(lonlat: [number, number]): Promise<void> {
     const name = window.prompt('Substation name (e.g. ELM GROVE GRID)');
     if (!name) return;
-    const subdivisions = flatten(this.store.tree()).filter((n) => n.level === 'sub_division' && n.code !== 'UNASSIGNED');
+    const subRegions = flatten(this.store.tree()).filter((n) => n.level === 'sub_region' && n.code !== 'UNASSIGNED');
     const choice = window.prompt(
-      `Sub-division code (optional; leave empty to assign later)${subdivisions.length ? `: ${subdivisions.map((s) => s.code).slice(0, 8).join(', ')}` : ''}`,
+      `Sub-region code (optional; leave empty to assign later)${subRegions.length ? `: ${subRegions.map((s) => s.code).slice(0, 8).join(', ')}` : ''}`,
       '',
     );
     if (choice === null) return;
     try {
       const payload: Record<string, unknown> = { name, location: lonlat };
-      if (choice.trim()) payload['sub_division_code'] = choice.trim().toUpperCase();
+      if (choice.trim()) payload['sub_region_code'] = choice.trim().toUpperCase();
       await firstValueFrom(this.api.createHierarchy('substation', payload));
       await this.store.refreshTree();
       this.store.notify(`Substation ${name.toUpperCase()} created. Ask the assistant to build a feeder from it.`, 'success');

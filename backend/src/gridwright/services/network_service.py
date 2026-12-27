@@ -52,12 +52,17 @@ class NetworkService:
         params: RuleParams | None = None,
         defaults: dict[str, str] | None = None,
         rulebook: RulebookService | None = None,
+        practice: dict[str, Any] | None = None,
     ) -> None:
         self.store = store
         self.hierarchy = hierarchy
         self.params = params or RuleParams()
         self.defaults = defaults or {}
         self.rulebook = rulebook or RulebookService()
+        self.practice = {
+            **(practice or {}),
+            "fuse_window": (self.params.fuse_ratio_min, self.params.fuse_ratio_max),
+        }
         #: edits applied per feeder: what is derived from a feeder and kept is out of date once its number moves on
         self.changes: Counter[str] = Counter()
 
@@ -173,7 +178,7 @@ class NetworkService:
         spec, station = await self.resolve_spec(spec)
         h = await self.hierarchy.get()
         library = await self.store.library()
-        return build_feeder(spec, library, station, {f.code for f in h.feeders}, self.defaults)
+        return build_feeder(spec, library, station, {f.code for f in h.feeders}, self.defaults, self.practice)
 
     async def create_feeder(
         self, spec: FeederDesignSpec, *, actor: str = "user", thread_id: str | None = None
