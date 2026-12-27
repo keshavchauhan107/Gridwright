@@ -141,6 +141,7 @@ Builders and block keys:
 | `validate_feeder` | [`_validate_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L266) | `feeder:<code>` | Metrics (errors, warnings, notes), Findings (top 12, `more`), Actions: Apply automatic fixes (only if fixable) → "Fix CODE", Show on map, Load flow |
 | `feeder_summary` | [`_feeder_summary`](../../backend/src/gridwright/agents/genui/__init__.py#L1053) | `feeder:<code>` | Metrics (DTs, kVA, km, open points), device count Table, Actions: Map (geo feeders only), Single-line, Validate, Load flow |
 | `run_load_flow` | [`_run_load_flow`](../../backend/src/gridwright/agents/genui/__init__.py#L301) | `loadflow:<code>` | Metrics (lowest pu, max drop % red above 5, max A, losses kW, load kW), BarChart vs 5 % limit, "did not converge" Callout, Actions |
+| `check_clearances` | [`_check_clearances`](../../backend/src/gridwright/agents/genui/__init__.py) | `clearances:<code>` | Metrics (spans checked, too close, doubtful), Table of rules with the number of places and the worst, Callout when streets and buildings are not known, Actions: Show in 3D |
 | `list_feeders` | [`_list_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L1030) | `list_feeders` | Table of up to 15 feeders with `feederColumn = 0` (codes are map links), BarChart of connected load for the top 8 when more than one |
 | `hierarchy_overview` | [`_hierarchy_overview`](../../backend/src/gridwright/agents/genui/__init__.py#L1081) | `hierarchy_overview` | Metrics (sub-regions, substations, feeders), top 10 substations by feeders |
 | `similar_feeders` | [`_similar_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L1102) | `similar` | Feeder/design Table with map links |
@@ -324,4 +325,5 @@ Update this doc, its change history, the README change log, [docs/agents.md](../
 | 2026-10-14 | Chat rebuilt on OpenUI's AgentInterface structure; `AssistantMessageComponent` hosts the renderer (ADR 0008) | frontend/src/app/features/chat |
 | 2026-10-15 | Hand-drawn SLD card (`_import_sld_sketch`) (ADR 0010) | agents/genui/\_\_init\_\_.py |
 | 2026-10-19 | Flow documented | — |
+| 2026-12-27 | Clearances card; study cards offer "See in 3D" when there is a 3D view (`UiBuilder.in_3d`) | agents/genui/\_\_init\_\_.py |
 | 2026-12-26 | Hierarchy card counts sub-regions; the study card shows the loading of the substation transformer | agents/genui/\_\_init\_\_.py |

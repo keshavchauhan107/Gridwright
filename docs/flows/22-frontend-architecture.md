@@ -85,6 +85,9 @@ flowchart LR
   MapView --> Layers[LayersPanelComponent]
   MapView --> Findings[FindingsPanelComponent]
   MapView --> Props[DevicePropertiesComponent]
+  MapView -->|"@defer"| Scene[SceneViewComponent]
+  Scene --> ScenePanel[ScenePanelComponent]
+  ScenePanel --> Clearances[SceneClearancesComponent]
   Tools --> Picker1[EquipmentPickerComponent]
   Props --> Picker2[EquipmentPickerComponent]
 
@@ -104,11 +107,14 @@ flowchart LR
   CS[(ChatService)]
   EC[(EquipmentCatalogue)]
   API[(ApiService)]
+  SA[(SceneApi)]
   VS[(VoiceService)]
   VC[(VoiceController<br/>lazy chunk)]
 
   App -.-> WS
   MapView -.-> WS & API
+  Scene -.-> WS & SA
+  ScenePanel & Clearances -.-> SA
   Layers -.-> WS
   Findings -.-> WS
   Tools -.-> WS & EC
@@ -224,6 +230,13 @@ parsed JSON to `onEvent`. A non-2xx response throws `Chat request failed (<statu
 - `map-styles.ts`: basemaps and `PHASE_COLORS` (`SCHEMATIC_STYLE` and `SCHEMATIC_SCALE` remain but the app no
   longer draws the schematic with MapLibre).
 
+**scene3d/** — [29](29-3d-view.md)
+
+- `SceneViewComponent` (`app-scene-view`): the 3D view on a MapLibre map of its own, in front of the 2D map while
+  `store.threeD()` is on. It answers the same `store.mapCommands` and uses the same selection, ticks and study overlay, and hands
+  its camera back (`look`) when it closes. `engine/` draws the scene and works without Angular.
+- `ScenePanelComponent`, `SceneClearancesComponent`: what is shown, what is assumed, the clicked element, the clearance check.
+
 **sld/** — [24](24-sld-diagram.md)
 
 - `SldViewComponent` (`app-sld-view`): the Schematic view on `ngx-sldeditor` — the active feeder in
@@ -319,7 +332,8 @@ template re-renders  ←  signal.set()/update()  ←  firstValueFrom(observable)
 2. Clears `selected` when the feeder changes, and clears `activeGeojson` at once when the feeder or the view changes
    (geo and schematic coordinates live in different spaces).
 3. Looks up `geojsonCache` (key `code|view`, at most 8 entries, least-recently-used evicted); otherwise
-   `GET /feeders/{code}/geojson?view=…&nodes=true`.
+   `GET /feeders/{code}/geojson?view=…&nodes=true`. The cache keeps the request itself, so a feeder that several ask for at
+   the same time is loaded once (`feederMap()`). The devices of the other ticked feeders are loaded four at a time.
 4. A request counter (`focusRequest`) discards a response when a later click or view switch has started another
    load.
 5. Sets `activeGeojson`, emits `{kind: 'fit', bbox}` on `mapCommands`, and toasts when the feeder has no map
@@ -345,7 +359,8 @@ message's `actions` to [`WorkspaceStore.applyActions()`](../../frontend/src/app/
 | `show_findings` | `findings.set(findings)` |
 | `download` | `window.open(url, '_blank')` (e.g. a `.nahb` export) |
 | `open_sketch` | `sketchJob.set(sketch)` (opens the review panel) |
-| `set_view` | `setView(view)` (Schematic opens the active feeder's SLD) |
+| `set_view` | `setView(view)` (Schematic opens the active feeder's SLD; `3d` the 3D view) |
+| `show_clearances` | the 3D view with the clearance check open: `mapCommands.next({kind: 'clearances'})` |
 | `zoom` | `zoom('in' \| 'out' \| 'fit' \| n)`: `mapCommands.next({kind: 'zoom', step: ±1})` or `{level: n}`; the map view zooms MapLibre, the SLD view zooms its diagram (step 1.4×, a number is a percentage there); `fit` frames the selected device, else the active feeder, else the ticked feeders (Schematic: `sldFocus`) |
 | `open_panel` | `openPanel(panel)`: `chat` → `chatCollapsed` false; `drawer` → `drawerCollapsed` false; `hierarchy` / `layers` → `openDrawer('hierarchy')` (the Network tab is the layers panel); `properties` → `openDrawer('properties')` (toast when nothing is selected); `search` → `searchOpen`; `findings` → `findingsMinimised` false (toast when there are none); `map_toolbar` → `mapToolbarOpen` |
 | `close_panel` | `closePanel(panel)`: the reverse; `findings` clears them (as the panel's ×); `properties` collapses the drawer when it shows Properties; `all` closes the drawer, search, findings, map toolbar and SLD strip but not the assistant (the mic lives there) |
@@ -485,6 +500,7 @@ Browser storage (per viewer, best effort, wrapped in try/catch):
 | `meta` | `/meta` response (typical equipment, enums, LLM status) |
 | `tree` | hierarchy tree; `feeders`, `substations` are computed from it |
 | `view` | `'geo'` or `'schematic'` |
+| `threeD` | the map is shown in 3D: same view (`geo`), feeders and selection |
 | `activeFeeder`, `activeGeojson` | the focused feeder and its FeatureCollection (map view) |
 | `sldVersion` | bumped after edits, undo and agent actions; the SLD view reloads |
 | `overview`, `overviewLoading` | thin lines of every georeferenced feeder |
@@ -611,6 +627,7 @@ steps, its Change history, the [README](README.md) change log.
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | 3D view: `features/scene3d/` (lazy chunk), signal `threeD`, UI action `show_clearances`, view `3d` in `focus_feeder`, `set_view` and `show_overlay`, map commands `look` and `clearances`; feeder maps are requested once and four at a time | `features/scene3d/*`, `features/map/map-view.component.ts`, `core/workspace.store.ts`, `core/models.ts` |
 | 2026-12-20 | Voice review fixes ([28](28-voice-control.md) §11): a `none` decision with `say` (the router's low-confidence "Did you say ...?") shows an info toast and does nothing else, in both modes; `/voice/status` `error` and a server `error` before `ready` explain the fallback ("loading the speech model", "rejected the app's API key", "busy with other sessions", else the code or message); `stop` closes the mic at once and waits for the server's close (`STOP_WAIT_MS` 30 s, was 6 s) applying every final meanwhile, "Finishing…" in the voice line, error toast at the cap; browser speech routed through `/voice/route` in both modes (dictate: only `dictate_off` / `stop` act, the rest typed; local "stop dictation" regex removed; a mode change no longer restarts the recogniser); live writing in dictate mode restored with `live-draft.ts` (`LiveDraft`: typed text + settled phrases awaiting their decision + words in progress, user edits win; Gridwright Voice partials per utterance id); `messageSent()` sends the draft as shown, forgets the live state, stops listening (Gridwright Voice `reset` + `stop`) and drops later finals; `STALE_AFTER_SEND_MS` 1.5 s; `VoiceDecision.low_confidence`, `VoiceStatus.error`; 104 specs in 16 files; initial bundle 1,232 kB with lazy voice chunks (voice-controller 11.4 kB incl. `LiveDraft`, gridwright-voice-session 6.2 kB, voice-help 5.0 kB) | frontend/src/app/features/voice/* (new live-draft.ts), core/models.ts, features/chat/composer/composer.component.ts |
 | 2026-12-20 | Voice control, frontend (Gridwright Voice, [voice-control.md](../voice-control.md)): `features/voice/` — `buildScreenContext` sent as `context` with every chat message (replaces `{active_feeder, view}`) and every utterance, also in `?uiHook=1` `state().screen`; `VoiceService` (initial bundle: mode, engine, state) + lazy `VoiceController` (Gridwright Voice stream over `WS /api/v1/voice/stream` or Web Speech + `POST /voice/route`; decisions ui / chat / control / dictate / none via `applyDecision`); lazy `gridwright-voice-session` chunk (AudioWorklet from a Blob URL, ScriptProcessor fallback, 16 kHz PCM16LE `Pcm16Downsampler`); "What can I say?" popover (`@defer`). Composer: mic = voice in Command mode, Command / Dictate toggle, voice line (partial text, ✓ recognised command, engine, ?), tooltips name the engine. UI actions `set_view`, `zoom`, `open_panel`, `close_panel`, `clear_selection`, `clear_route` (view-only: no data reload); `MapCommand` `zoom` / `clear_selection` handled by the map and SLD views; store signals `findingsMinimised`, `sldSelected`, `lastStudyId`, `mapMoves`, `mapViewport`; `ChatService.send(..., {model})`; dev proxy `ws: true` | frontend/src/app/features/voice/*, core/{models,workspace.store,chat.service,api.service}.ts, core/workspace.store.spec.ts, features/chat/composer/{composer.component.ts,.css,voice-input.ts}, features/chat/ui/icon.component.ts, features/map/{map-view,findings-panel}.component.ts, features/sld/sld-view.component.ts, app.ts, proxy.conf.json |
 | 2026-12-17 | Everything in the chat renders through OpenUI: new browser-built components `Message`, `Text`, `Steps`, `FollowUps`, `Meta`, `Todos`, `Activity` (`genui/chat-library.ts`, `CHAT_SCHEMAS` in `schema.ts`, kept out of the LLM prompt); `genui/chat-program.ts` writes each message's programs (steps + text, the server's cards, planner note + footer + follow-ups) and the running turn's (activity, plan, live steps). Steps look like Claude Code: status mark, type tag (Lookup, Study, Rules, Edit, Specialist...), one-line title, summary; a click opens IN (arguments) / OUT (result, "N more lines" past 6); errors start open; more than 6 steps start collapsed. A specialist's steps sit under its delegation step (live: by order; stored: `steps` on the delegation step, backend `runtime.py`) | frontend/src/app/features/genui/{chat-library,chat-program,schema,library}.ts, genui.css, features/chat/thread/{assistant-message,message-loading}.component.ts, core/models.ts, core/chat.service.ts, backend/src/gridwright/agents/runtime.py |

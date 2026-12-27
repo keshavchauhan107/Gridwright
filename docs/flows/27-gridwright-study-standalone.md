@@ -101,7 +101,8 @@ sequenceDiagram
 ## 5. Data contracts
 
 Request, scenario, result and overlay schemas: [`gridwright-study/docs/contracts/`](../../gridwright-study/docs/contracts/).
-UI action: `{"type": "show_overlay", "study_id", "feeder", "overlay"?, "level"?, "lonlat"?}` and
+UI action: `{"type": "show_overlay", "study_id", "feeder", "overlay"?, "level"?, "lonlat"?, "view"?}` (`view: "3d"`: in the
+[3D view](29-3d-view.md)) and
 `{"type": "clear_overlay"}`. Findings use the platform `Finding` shape with rule ids `STUDY-*`.
 
 ## 6. State, persistence and side effects
@@ -191,6 +192,7 @@ plus `index.sqlite`). The app keeps only the study id in the chat message's acti
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | Overlays also colour the 3D view: card button "See in 3D", `/overlay <study> [name] 3d` |
 | 2026-12-26 | Values per region, the network's own frequency, measured load profiles, customer counts and energy; substation transformer with tap changer and its loading; settings file read once (whole-substation protection studies 4 times faster) |
 | 2026-12-13 | Phases 6-10 (in parallel): EV and load profiles (`set_profile`, `add_load.profile`), cost / benefit on recommendations, MAIFI / fuse-saving / customer weighting, spectra per class; `protection_coordination` (TCC), `arc_flash` (IEEE 1584-2018), `motor_starting` (locked rotor + IndMach012 dynamics), `yearly_energy` (representative days / 8760), `microgrid_island` and reliability islanding, several feeders of a substation (`networks`, `substation` tool argument, per-feeder card); stored PV / battery / generator devices exported like `add_der` and applicable; device ids keyed by type (fuse/cable id clash fixed) |
 | 2026-12-11 | Design written: architecture, names, contracts, scenario DSL, study pages, prompts, `.claude/` agents and commands |

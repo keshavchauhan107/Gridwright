@@ -7,16 +7,15 @@ complete domain objects so services never see ORM rows.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import JSON, aggregate_order_by, delete, func, insert, literal_column, null, select, text
+from sqlalchemy import aggregate_order_by, delete, func, insert, literal_column, null, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gridwright.core.errors import NotFoundError
-from gridwright.db.dialect import batch_rows, insert_for, is_sqlite
+from gridwright.db.dialect import batch_rows, from_json, insert_for, is_sqlite, rows_json
 from gridwright.db.models import (
     CustomerLoadRow,
     DeviceRow,
@@ -90,7 +89,14 @@ async def upsert_equipment(session: AsyncSession, items: Iterable[Equipment]) ->
     ]
     if rows:
         await _upsert(session, EquipmentRow, rows, ["type", "id"])
+        await mark_feeders_changed(session)
     return len(rows)
+
+
+async def mark_feeders_changed(session: AsyncSession) -> None:
+    """For a change of the equipment library or the grid around the feeders: what is made from feeders and kept
+    under :func:`network_fingerprint`, such as 3D scenes, is then made again."""
+    await session.execute(update(FeederRow).values(version=FeederRow.version + 1))
 
 
 def _equipment(row: EquipmentRow) -> Equipment:
@@ -176,14 +182,14 @@ async def upsert_hierarchy(session: AsyncSession, h: Hierarchy) -> None:
 
 
 async def load_hierarchy(session: AsyncSession) -> Hierarchy:
-    """All four levels in one round trip (see ``_rows_json``)."""
+    """All four levels in one round trip (see ``rows_json``)."""
     c, dv, ss, f = RegionRow, SubRegionRow, SubstationRow, FeederRow
     row = (
         await session.execute(
             select(
-                _rows_json(session, [c.code, c.name, c.aliases], [c.code]),
-                _rows_json(session, [dv.code, dv.name, dv.aliases, dv.region_code], [dv.code]),
-                _rows_json(
+                rows_json(session, [c.code, c.name, c.aliases], [c.code]),
+                rows_json(session, [dv.code, dv.name, dv.aliases, dv.region_code], [dv.code]),
+                rows_json(
                     session,
                     [
                         ss.code,
@@ -199,7 +205,7 @@ async def load_hierarchy(session: AsyncSession) -> Hierarchy:
                     ],
                     [ss.code],
                 ),
-                _rows_json(
+                rows_json(
                     session,
                     [
                         f.code,
@@ -216,7 +222,7 @@ async def load_hierarchy(session: AsyncSession) -> Hierarchy:
             )
         )
     ).one()
-    regions, sub_regions, substations, feeders = (_json(v) for v in row)
+    regions, sub_regions, substations, feeders = (from_json(v) for v in row)
     return Hierarchy(
         regions=[
             Region(code=code, name=name, aliases=tuple(aliases or ())) for code, name, aliases in regions
@@ -342,42 +348,18 @@ async def replace_network(session: AsyncSession, net: FeederNetwork) -> None:
     )
 
 
-def _rows_json(session: AsyncSession, columns: list[Any], order_by: list[Any], *where: Any) -> Any:
-    """Scalar subquery: the selected columns of every matching row as one JSON array of arrays.
-
-    Lets a single statement return a feeder (or the hierarchy) with all its child rows, so a read costs
-    one database round trip instead of one per table (the database may be far away: ~0.5 s per trip).
-    PostgreSQL: ``json_agg(json_build_array(...) ORDER BY ...)``; SQLite: ``json_group_array(json_array(...)
-    ORDER BY ...)``, with JSON columns passed through ``json()`` so they nest instead of becoming strings.
-    """
-    empty: Any
-    if is_sqlite(session):
-        row = func.json_array(
-            *(func.json(c) if isinstance(getattr(c, "type", None), JSON) else c for c in columns)
-        )
-        agg, empty = aggregate_order_by(func.json_group_array(row), *order_by), literal_column("'[]'")
-    else:
-        row = func.json_build_array(*columns)
-        agg, empty = aggregate_order_by(func.json_agg(row), *order_by), text("'[]'::json")
-    return select(func.coalesce(agg, empty)).where(*where).scalar_subquery()
-
-
-def _json(value: Any) -> Any:
-    return json.loads(value) if isinstance(value, str) else value
-
-
 async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork:
     n, s, d, ld = NodeRow, SectionRow, DeviceRow, CustomerLoadRow
     stmt = select(
         FeederRow.head_node_id,
         FeederRow.source,
-        _rows_json(
+        rows_json(
             session, [n.id, n.lon, n.lat, n.label, n.structure_id], [n.id], n.feeder_code == feeder_code
         ),
-        _rows_json(
+        rows_json(
             session, [s.id, s.from_node, s.to_node, s.phase, s.vertices], [s.id], s.feeder_code == feeder_code
         ),
-        _rows_json(
+        rows_json(
             session,
             [
                 d.id,
@@ -395,7 +377,7 @@ async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork
             [d.type, d.id],
             d.feeder_code == feeder_code,
         ),
-        _rows_json(
+        rows_json(
             session,
             [
                 ld.device_id,
@@ -427,7 +409,7 @@ async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork
                 label=label,
                 structure_id=structure,
             )
-            for nid, lon, lat, label, structure in _json(nodes)
+            for nid, lon, lat, label, structure in from_json(nodes)
         ],
         sections=[
             Section(
@@ -437,7 +419,7 @@ async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork
                 phase=Phase(phase),
                 vertices=[tuple(v) for v in (vertices or [])],
             )
-            for sid, from_node, to_node, phase, vertices in _json(sections)
+            for sid, from_node, to_node, phase, vertices in from_json(sections)
         ],
         devices=[
             Device(
@@ -453,7 +435,7 @@ async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork
                 label=label,
                 attributes=attributes or {},
             )
-            for did, dtype, section_id, location, equipment_id, phase, state, length_m, feeding, label, attributes in _json(
+            for did, dtype, section_id, location, equipment_id, phase, state, length_m, feeding, label, attributes in from_json(
                 devices
             )
         ],
@@ -469,7 +451,7 @@ async def load_network(session: AsyncSession, feeder_code: str) -> FeederNetwork
                 customers=customers,
                 energy_kwh_year=energy,
             )
-            for device_id, customer_id, consumer_class, kva, pf, phase, load_year, customers, energy in _json(
+            for device_id, customer_id, consumer_class, kva, pf, phase, load_year, customers, energy in from_json(
                 loads
             )
         ],

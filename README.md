@@ -31,8 +31,8 @@ A team of AI agents then:
 3. **studies** it with OpenDSS (load flow, what-if scenarios, hosting capacity) when the Study connector is on;
 4. **explains** what it did, with tables, charts and cards you can click.
 
-Planners can also draw and edit networks by hand, import hand-drawn single-line diagrams from a photo, and control
-the app by voice.
+Planners can also draw and edit networks by hand, import hand-drawn single-line diagrams from a photo, look at the
+network in 3D, and control the app by voice.
 
 ## Features
 
@@ -43,6 +43,7 @@ the app by voice.
 | 📐 **Single-line diagrams** | View and edit any feeder as a clean schematic, and export it as PNG or SVG. |
 | ✅ **Design rule book** | 51 rules with sources. Every edit is checked and every check is recorded. |
 | ⚡ **Power-system studies** | Load flow, what-if scenarios, losses, contingency and more, through OpenDSS. |
+| 🏙️ **3D view** | Poles, conductors, transformers and substations as they stand in the street, and a check of how far the conductors are from the ground, streets and buildings. |
 | 📷 **Photo → network** | Turn a photo or scan of a hand-drawn diagram into an editable feeder. |
 | 🎙️ **Voice control** | "Zoom to feeder 12", "open the study panel", or dictate into the chat. |
 | 🔌 **Standards and open data** | IEC CIM (61970/61968) import and export, CYME import, whole substations from Brazil's open grid database (BDGD), and an open `.nahb` file format. |
@@ -62,6 +63,7 @@ flowchart LR
     BE -. optional .-> ST["Gridwright Study<br/>OpenDSS studies<br/>port 8095"]
     BE -. optional .-> VI["Gridwright Vision<br/>diagram reader<br/>port 8090"]
     BE -. optional .-> VO["Gridwright Voice<br/>speech to text<br/>port 8096"]
+    BE -. optional .-> TD["Gridwright 3D<br/>3D scenes, clearances<br/>port 8097"]
     BE -. optional .-> AI["AI model provider<br/>OpenRouter, Gemini, ..."]
 ```
 
@@ -134,6 +136,7 @@ talks to them over HTTP and finds them through one setting each.
 | **Gridwright Study** | [`gridwright-study/`](gridwright-study/) | OpenDSS studies: load flow, what-if scenarios, hosting capacity, contingency, losses | `GRIDWRIGHT_STUDY_URL=http://localhost:8095` | Study tools reply that studies are unavailable |
 | **Gridwright Vision** | [`gridwright-vision/`](gridwright-vision/) | Exact, model-free reading of diagrams exported by Gridwright | `GRIDWRIGHT_VISION_URL=http://localhost:8090` | Drawings are read by the AI vision model instead |
 | **Gridwright Voice** | [`gridwright-voice/`](gridwright-voice/) | Private, local speech-to-text (Whisper) for voice control | `GRIDWRIGHT_VOICE_URL=http://localhost:8096` | The browser's own speech recognition is used |
+| **Gridwright 3D** | [`gridwright-3d/`](gridwright-3d/) | The network in 3D on real ground, and the clearance check | `GRIDWRIGHT_SCENE_URL=http://127.0.0.1:8097` | There is no "3D" button |
 
 To start a connector by hand, for example Study:
 
@@ -155,6 +158,7 @@ gridwright/
 ├── gridwright-study/     Connector: OpenDSS power-system studies
 ├── gridwright-vision/    Connector: single-line diagram image reader
 ├── gridwright-voice/     Connector: speech-to-text for voice control
+├── gridwright-3d/        Connector: 3D scenes of the network and the clearance check
 ├── gridwright-etl/       Command that reads, checks and loads a utility's network data
 ├── docs/                 Guides, architecture, decisions (ADRs), and one page per feature flow
 ├── knowledge/            Learned design profile from your own data (optional; see knowledge/README.md)
@@ -173,7 +177,7 @@ gridwright/
 | [Data model](docs/data-model.md) and [`.nahb` format](docs/nahb-format.md) | How networks are stored |
 | [Gridwright ETL](gridwright-etl/README.md) | Inspect, check and load a utility's network data; how to add a source |
 | [BDGD import](gridwright-etl/docs/bdgd.md) | How to load a real Brazilian network from open data |
-| [3D plan](docs/gridwright-3d-plan.md) | What the planned 3D view will do and how |
+| [Gridwright 3D](gridwright-3d/README.md) | How 3D scenes are made, what in them is assumed, and how to read a clearance finding |
 | [Rule book](docs/rulebook.md) | The 51 design rules, with sources |
 | [Decisions (ADRs)](docs/adr/) | Why things are the way they are |
 | [Naming](docs/naming.md) | Names used across the project |

@@ -1,0 +1,43 @@
+# The shapes scenes are built from. A test checks that every part is listed and may be passed on.
+#
+# licence: "own" (made for this project, licence of the repository), CC0-1.0 or CC-BY-4.0. Anything else is refused,
+# also "free for non-commercial use" and marketplace licences, which forbid passing a file on in an open repository.
+# A published model needs author, url, retrieved (date) and changes. example: sizes used for `gridwright-3d parts`.
+
+parts:
+  pole_round: {title: "Round pole: concrete, wood or steel", example: [9.3, 0.17, 0.02, concrete], dimensions: [enel-1436]}
+  pole_double_t: {title: Double-T or rectangular concrete pole, example: [9.3, 0.14, 0.11, 0.028, 0.02], dimensions: [enel-2563]}
+  lattice_tower: {title: Lattice tower of a high-voltage line, example: [28.0, 6.7, 1.2, 17.4]}
+  lattice_arm: {title: Arm of a lattice tower, example: [3.15, 1.2], dimensions: [unesp]}
+  pole_arm: {title: Arm of a high-voltage concrete pole, example: [2.0], dimensions: [unesp]}
+  insulator_string: {title: String of glass insulators, example: [9, false], dimensions: [setor-eletrico]}
+  crossarm: {title: Crossarm with braces, example: [2.0, 0.09, 0.115, true], dimensions: [enel-1436]}
+  bracket: {title: Bracket for a switch frame, example: [0.62]}
+  pin_insulator: {title: Pin insulator, example: [0.3], dimensions: [enel-1436]}
+  post_insulator: {title: Line post insulator, example: [0.38], dimensions: [enel-0037]}
+  strain_insulator: {title: Strain insulator with fittings, example: [0.55], dimensions: [enel-1436]}
+  top_bracket: {title: Pole-top bracket with insulator, example: [0.25], dimensions: [enel-1436]}
+  compact_bracket: {title: Bracket for the messenger wire of a covered line, example: [0.354], dimensions: [enel-1437]}
+  spacer: {title: Diamond spacer for covered conductors, example: [0.15, 0.21, 0.39], dimensions: [enel-1437]}
+  rack: {title: Low-voltage rack with spool insulators, example: [4, 0.2, 0.12], dimensions: [enel-1436, enel-0960]}
+  clamp: {title: Suspension clamp for bundled cable, example: [0.12], dimensions: [enel-0960]}
+  transformer: {title: Pole-mounted transformer, example: [3, 1.15, 0.93, 0.79, "75"], dimensions: [romagnole]}
+  cabin: {title: Transformer cabin, example: [4.0, 3.0, 2.8]}
+  pad_transformer: {title: Pad-mounted transformer, example: [1.5, 1.4, 1.4]}
+  cutout: {title: Fuse cut-out, example: [false]}
+  knife_switch: {title: Single-phase disconnector, example: [false]}
+  load_break_switch: {title: Three-phase load-break switch, example: [false, 0.6]}
+  recloser: {title: Three-phase recloser, example: [false, 1.16, 0.34, 0.365, 0.9625, 0.25, 0.376], dimensions: [siemens-3ad]}
+  control_box: {title: Control cabinet of a switch, example: [0.6, 0.35, 0.6, 3.0], dimensions: [siemens-3ad]}
+  capacitor_bank: {title: Pole-mounted capacitor bank, example: [6]}
+  termination: {title: Cable termination, example: [0.35]}
+  riser: {title: Cable riser with conduit, example: [4.0, 7.0, 0.02, 0.3], dimensions: [enel-1436]}
+  cubicle: {title: Switchgear cubicle, example: [breaker, 0.8, 1.4, 2.3, false]}
+  container: {title: Battery or generator container, example: [bess]}
+  gantry: {title: Portal of a substation, example: [8.5, 11.0]}
+  disconnector_pole: {title: Centre-break disconnector of a substation, example: [4.25, 1.5, 1.6, false], dimensions: [ufu]}
+  breaker_pole: {title: Live-tank circuit breaker of a substation, example: [2.5, 1.4, 1.35, false], dimensions: [ufu]}
+  power_transformer: {title: Substation transformer, example: [5.0, 2.1, 3.0, 1.5, 1.75, 0.0, "20"]}
+  capacitor_rack: {title: Capacitor bank of a substation, example: [2]}
+  street_lamp: {title: Street lamp on a pole, example: [1.8, false], dimensions: [enel-0960]}
+  cover: {title: Cover of an underground box, example: [1.2]}

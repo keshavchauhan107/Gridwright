@@ -26,7 +26,7 @@ migrate and import on first start). Persistence details are in
 
 | Trigger | Where | Calls |
 |---|---|---|
-| `.\start.ps1` / `start.bat` (repo root) | [start.ps1](../../start.ps1) | starts Gridwright Study (8095), gridwright-vision (8090, optional) and Gridwright Voice (8096, optional: `python -m gridwright_voice.cli serve` from `~/.venvs/gridwright-voice`, up to 180 s for the speech model to load; a missing environment, busy port or failed start only warns and voice control uses the browser's speech recognition; `-NoVoice`, `-VoicePort`), then `gridwright serve` with `GRIDWRIGHT_STUDY_URL` / `GRIDWRIGHT_VISION_URL` / `GRIDWRIGHT_VOICE_URL` set for the services that are up; `stop.ps1` stops them (`-Ports` covers 8010, 8095, 8090 and 8096) |
+| `.\start.ps1` / `start.bat` (repo root) | [start.ps1](../../start.ps1) | starts Gridwright Study (8095), gridwright-vision (8090, optional) and Gridwright Voice (8096, optional: `python -m gridwright_voice.cli serve` from `~/.venvs/gridwright-voice`, up to 180 s for the speech model to load; a missing environment, busy port or failed start only warns and voice control uses the browser's speech recognition; `-NoVoice`, `-VoicePort`) and Gridwright 3D (8097, optional; `-No3D`, `-ScenePort`), then `gridwright serve` with `GRIDWRIGHT_STUDY_URL` / `GRIDWRIGHT_VISION_URL` / `GRIDWRIGHT_VOICE_URL` / `GRIDWRIGHT_SCENE_URL` set for the services that are up; `stop.ps1` stops them (`-Ports` covers 8010, 8095, 8090, 8096 and 8097) |
 | `uv run gridwright serve [--reload]` | [cli.py:600](../../backend/src/gridwright/cli.py#L600) `serve` | `uvicorn.run("gridwright.main:create_app", factory=True, host, port)` |
 | Any `gridwright …` command | [cli.py:25](../../backend/src/gridwright/cli.py#L25) `_main` callback | `get_settings()` then `configure_logging()` |
 | Uvicorn imports the factory | [main.py:39](../../backend/src/gridwright/main.py#L39) `create_app` | builds the `FastAPI` app, middleware, routers and SPA fallback |
@@ -389,6 +389,9 @@ never calls public map services), `GRIDWRIGHT_HTTP_TIMEOUT_SECONDS` (20).
 (512, `.nahb` uploads), `GRIDWRIGHT_SKETCH_MAX_FILE_MB` (15), `GRIDWRIGHT_SKETCH_VLM_TILE_PX` (1200),
 `GRIDWRIGHT_SKETCH_VLM_MAX_TOKENS` (16000), `GRIDWRIGHT_SKETCH_VERIFY_PASS` (`false`). See [21](21-sld-sketch-import.md).
 
+**3D view** (see [29](29-3d-view.md)): `GRIDWRIGHT_SCENE_URL` (unset = no 3D view), `GRIDWRIGHT_SCENE_API_KEY` (secret, sent as
+`X-API-Key` to Gridwright 3D), `GRIDWRIGHT_SCENE_TIMEOUT_SECONDS` (60).
+
 **Voice control** (see [28](28-voice-control.md)): `GRIDWRIGHT_VOICE_URL` (unset = the browser's speech API only;
 e.g. `http://localhost:8096`; `start.ps1` sets `http://127.0.0.1:8096` when it started Gridwright Voice),
 `GRIDWRIGHT_VOICE_API_KEY` (secret, sent as `X-API-Key` to Gridwright Voice on `/health` and the stream),
@@ -442,6 +445,7 @@ GRIDWRIGHT_TEST_DATABASE_URL=... GRIDWRIGHT_TEST_DATABASE_SCHEMA=gridwright_test
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-27 | Settings `GRIDWRIGHT_SCENE_URL`, `GRIDWRIGHT_SCENE_API_KEY`, `GRIDWRIGHT_SCENE_TIMEOUT_SECONDS`; `/meta` says whether there is a 3D view (`scenes`); `start.ps1` starts Gridwright 3D | `config.py`, `api/v1/system.py`, `start.ps1`, `stop.ps1` |
 | 2026-12-20 | Voice review fixes: settings `GRIDWRIGHT_VOICE_NO_SPEECH_MAX` (0.6) and `GRIDWRIGHT_VOICE_LOGPROB_MIN` (-1.0) for the confidence gate; the voice runtime keeps one shared `httpx.AsyncClient` (`trust_env=False`, 1.5 s) for Gridwright Voice's `/health`; `websockets` declared in `pyproject.toml`. Doc: `start.ps1` / `stop.ps1` Gridwright Voice block (port 8096, `-NoVoice`, `-VoicePort`, 180 s wait, `GRIDWRIGHT_VOICE_URL`), the mounted router list (`sld`, `studies`, `voice`) and the WebSocket's own API-key check | `config.py`, `voice/runtime.py`, `services/gridwright_voice_client.py`, `pyproject.toml`, `.env.example`, start.ps1, stop.ps1 |
 | 2026-12-20 | Voice control settings `GRIDWRIGHT_VOICE_URL`, `GRIDWRIGHT_VOICE_API_KEY` (secret), `GRIDWRIGHT_VOICE_TIMEOUT_SECONDS`, `GRIDWRIGHT_VOICE_LANGUAGE`; the `voice` router is mounted with the core routers; the voice runtime is created on first use (no startup work); `start.ps1` also starts Gridwright Voice (optional, port 8096) and `stop.ps1` stops it | `config.py`, `main.py`, `voice/runtime.py`, `.env.example`, start.ps1, stop.ps1 |
 | 2026-12-17 | `start.ps1` `Start-Server` removes variables it set that were not set before instead of restoring them as `''` (PowerShell 7.5+/.NET 9 keeps empty variables): a local-mode start no longer leaks an empty `GRIDWRIGHT_WORKSPACE_FILE` / `GRIDWRIGHT_DATABASE_URL` into the next start in the same shell, which crashed startup with `WindowsPath('.') has an empty name` | start.ps1 |

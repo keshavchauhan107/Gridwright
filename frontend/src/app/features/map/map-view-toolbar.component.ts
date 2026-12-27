@@ -18,8 +18,10 @@ import { SldToolbarButton } from 'ngx-sldeditor';
         <sld-toolbar-button [icon]="Plus" label="Zoom in" hotkey="+" [iconOnly]="true" (press)="zoomIn.emit()" />
         <div aria-hidden="true" class="mx-1 h-4 w-px bg-border"></div>
         <sld-toolbar-button [icon]="Maximize2" label="Fit the feeder" [iconOnly]="true" [disabled]="!feeder()" (press)="fit.emit()" />
-        <sld-toolbar-button [icon]="Type" label="Device labels" description="Show device names from zoom 18" [iconOnly]="true"
-          [active]="labels()" (press)="toggleLabels.emit()" />
+        @if (labels() !== null) {
+          <sld-toolbar-button [icon]="Type" label="Device labels" description="Show device names from zoom 18" [iconOnly]="true"
+            [active]="labels()!" (press)="toggleLabels.emit()" />
+        }
         <sld-toolbar-button [icon]="Stethoscope" label="Checks" description="Validate the active feeder against the rule book"
           [iconOnly]="true" [disabled]="!feeder()" (press)="validate.emit()" />
       </div>
@@ -29,7 +31,8 @@ import { SldToolbarButton } from 'ngx-sldeditor';
 })
 export class MapViewToolbarComponent {
   readonly zoom = input(0);
-  readonly labels = input(true);
+  /** Null in a view without labels (3D). */
+  readonly labels = input<boolean | null>(true);
   readonly feeder = input<string | null>(null);
   readonly zoomIn = output<void>();
   readonly zoomOut = output<void>();

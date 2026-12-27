@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Starts the Gridwright app (port 8010) and its optional connector services: Gridwright Study (port 8095),
-  Gridwright Vision (port 8090) and Gridwright Voice (port 8096), then opens the browser.
+  Gridwright Vision (port 8090), Gridwright Voice (port 8096) and Gridwright 3D (port 8097), then opens the browser.
 
 .DESCRIPTION
   Only the app is required. Each connector is optional: if its Python environment is missing, its port is busy
@@ -13,6 +13,9 @@
   - Gridwright Voice (speech-to-text for voice control, docs\voice-control.md) is optional in the same way: without it
     the app falls back to the browser's own speech recognition (Chrome/Edge). -NoVoice skips it. Its first start
     loads (and, the very first time, downloads) the Whisper model, so it is given up to 3 minutes.
+  - Gridwright 3D (the 3D view, gridwright-3d\README.md) starts next; the app is told where it is
+    (GRIDWRIGHT_SCENE_URL). Without it the map has no "3D" button. -No3D skips it. Poles stand on real ground when
+    GRIDWRIGHT_3D_TERRAIN_DIR in gridwright-3d\.env names a folder with an elevation model.
   - Without GRIDWRIGHT_DATABASE_URL in backend\.env the app keeps everything in a SQLite file
     (backend\var\gridwright.db; an existing backend\var\workspace.nahb is imported into it on the first start).
   - With a PostgreSQL URL in backend\.env the app uses that database. If it cannot be reached (VPN, firewall,
@@ -27,6 +30,7 @@
   .\start.ps1 -NoStudy        # do not start Gridwright Study
   .\start.ps1 -NoVision       # do not start Gridwright Vision
   .\start.ps1 -NoVoice        # do not start Gridwright Voice (voice control uses browser speech)
+  .\start.ps1 -No3D           # do not start Gridwright 3D (no 3D view)
   .\start.ps1 -InstallAtLogon # also start automatically when you log in to Windows (scheduled task)
   .\start.ps1 -RemoveAtLogon  # remove that scheduled task
 #>
@@ -36,10 +40,12 @@ param(
     [int]$StudyPort = 8095,
     [int]$VisionPort = 8090,
     [int]$VoicePort = 8096,
+    [int]$ScenePort = 8097,
     [switch]$Local,
     [switch]$NoStudy,
     [switch]$NoVision,
     [switch]$NoVoice,
+    [switch]$No3D,
     [switch]$Build,
     [switch]$NoBrowser,
     [switch]$InstallAtLogon,
@@ -55,6 +61,7 @@ $AppPython = Join-Path $env:USERPROFILE '.venvs\gridwright\Scripts\python.exe'
 $StudyPython = Join-Path $env:USERPROFILE '.venvs\gridwright-study\Scripts\python.exe'
 $VisionPython = Join-Path $env:USERPROFILE '.venvs\gridwright-vision\Scripts\python.exe'
 $VoicePython = Join-Path $env:USERPROFILE '.venvs\gridwright-voice\Scripts\python.exe'
+$ScenePython = Join-Path $env:USERPROFILE '.venvs\gridwright-3d\Scripts\python.exe'
 $LocalDir = Join-Path $env:USERPROFILE '.gridplan-local'
 
 function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
@@ -246,6 +253,35 @@ if (-not $NoVoice) {
     }
 }
 
+# ------------------------------------------------------------------------------------------- Gridwright 3D (optional)
+$sceneUp = $false
+$sceneNote = 'not started (-No3D): no 3D view'
+if (-not $No3D) {
+    if (Test-Health $ScenePort) {
+        Say "Gridwright 3D already running on port $ScenePort." Green
+        $sceneUp = $true
+    } elseif (Test-PortBusy $ScenePort) {
+        Say "Port $ScenePort is used by another program; Gridwright 3D skipped (pass -ScenePort to move it)." Yellow
+        $sceneNote = "skipped: port $ScenePort busy (no 3D view)"
+    } elseif (-not (Test-Path $ScenePython)) {
+        Say "Gridwright 3D skipped: missing Python environment $ScenePython" Yellow
+        Say "  Create it with: `$env:UV_PROJECT_ENVIRONMENT='$env:USERPROFILE\.venvs\gridwright-3d'; `$env:UV_LINK_MODE='copy'; cd gridwright-3d; uv sync" Yellow
+        $sceneNote = 'skipped: no Python environment (no 3D view)'
+    } else {
+        Say "Starting Gridwright 3D on port $ScenePort..." Cyan
+        $d = Start-Server 'gridwright-3d' $ScenePython @('-m', 'gridwright_3d.cli', 'serve', '--port', "$ScenePort") `
+            (Join-Path $Root 'gridwright-3d') @{ PYTHONIOENCODING = 'utf-8' }
+        Save-Pid 'gridwright-3d' $d.process.Id
+        if (Wait-Health $ScenePort 60 'Gridwright 3D' $d.log $d.process) {
+            Say "  Gridwright 3D ready: http://localhost:$ScenePort/health" Green
+            $sceneUp = $true
+        } else {
+            Say "  Going on without Gridwright 3D: the map has no 3D view." Yellow
+            $sceneNote = 'failed to start (see .run\gridwright-3d.err.log); no 3D view'
+        }
+    }
+}
+
 # ------------------------------------------------------------------------------------------- app
 $appEnv = @{
     PYTHONIOENCODING       = 'utf-8'
@@ -254,6 +290,7 @@ $appEnv = @{
 if ($studyUp) { $appEnv.GRIDWRIGHT_STUDY_URL = "http://127.0.0.1:$StudyPort" }
 if ($visionUp) { $appEnv.GRIDWRIGHT_VISION_URL = "http://127.0.0.1:$VisionPort" }
 if ($voiceUp) { $appEnv.GRIDWRIGHT_VOICE_URL = "http://127.0.0.1:$VoicePort" }
+if ($sceneUp) { $appEnv.GRIDWRIGHT_SCENE_URL = "http://127.0.0.1:$ScenePort" }
 $mode = 'database'
 if (-not $Local) {
     $envFile = Join-Path $Root 'backend\.env'
@@ -291,6 +328,10 @@ if ($Local) {
 
 if (Test-Health $AppPort) {
     Say "Gridwright already running on port $AppPort (left as it is)." Green
+    $has3D = try { [bool](Invoke-RestMethod -Uri "http://127.0.0.1:$AppPort/api/v1/meta" -TimeoutSec 10).scenes } catch { $true }
+    if ($sceneUp -and -not $has3D) {
+        Say "  It was started without Gridwright 3D and has no 3D view. Run .\stop.ps1 and then .\start.ps1 to get it." Yellow
+    }
 } elseif (Test-PortBusy $AppPort) {
     Say "Port $AppPort is used by another program; stop it or pass -AppPort." Red; exit 1
 } else {
@@ -307,6 +348,7 @@ Say "Gridwright app    : http://localhost:$AppPort   ($mode mode)" Green
 if ($studyUp) { Say "Gridwright Study  : http://localhost:$StudyPort/health" Green } else { Say "Gridwright Study  : $studyNote" Yellow }
 if ($visionUp) { Say "Gridwright Vision : http://localhost:$VisionPort/health" Green } else { Say "Gridwright Vision : $visionNote" Yellow }
 if ($voiceUp) { Say "Gridwright Voice  : http://localhost:$VoicePort/health" Green } else { Say "Gridwright Voice  : $voiceNote" Yellow }
+if ($sceneUp) { Say "Gridwright 3D     : http://localhost:$ScenePort/health" Green } else { Say "Gridwright 3D     : $sceneNote" Yellow }
 Say "Logs              : $RunDir" Gray
 Say "Stop              : .\stop.ps1" Gray
 if (-not $NoBrowser) { Start-Process "http://localhost:$AppPort" }

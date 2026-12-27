@@ -24,15 +24,15 @@ app runs without that feature.
 
 | Option | Effect |
 |---|---|
-| `-NoStudy`, `-NoVision`, `-NoVoice` | Do not start that connector |
+| `-NoStudy`, `-NoVision`, `-NoVoice`, `-No3D` | Do not start that connector |
 | `-Build` | Rebuild the Angular app first |
 | `-Local` | Never use the database; work on a copy of the workspace file |
 | `-NoBrowser` | Do not open the browser |
 | `-InstallAtLogon` / `-RemoveAtLogon` | Start automatically when you log in to Windows (a scheduled task), or remove that |
-| `-AppPort`, `-StudyPort`, `-VisionPort`, `-VoicePort` | Use other ports (defaults 8010, 8095, 8090, 8096) |
+| `-AppPort`, `-StudyPort`, `-VisionPort`, `-VoicePort`, `-ScenePort` | Use other ports (defaults 8010, 8095, 8090, 8096, 8097) |
 
 The script expects one Python environment per project in `%USERPROFILE%\.venvs\` (`gridwright`, `gridwright-study`,
-`gridwright-vision`, `gridwright-voice`) and prints the command to create any that is missing. Stop everything with
+`gridwright-vision`, `gridwright-voice`, `gridwright-3d`) and prints the command to create any that is missing. Stop everything with
 `.\stop.ps1` (`-Ports` also stops servers started another way). Logs are in `.run\`.
 
 If the PostgreSQL database in `backend/.env` cannot be reached, the app starts in local mode on a copy of
@@ -41,6 +41,9 @@ file changes.
 
 On a CPU-only laptop, set `GRIDWRIGHT_VOICE_MODEL=base` in `gridwright-voice/.env` for about 1.3 s instead of 3 s per
 voice command.
+
+For the 3D view on real ground, download the elevation model of your area and set `GRIDWRIGHT_3D_TERRAIN_DIR` in
+`gridwright-3d/.env` ([how](../gridwright-3d/README.md#run)). Without it, everything stands on flat ground.
 
 ## Run for development
 

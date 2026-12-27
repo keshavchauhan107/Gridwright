@@ -77,6 +77,16 @@ gridwright/                      repository root (ADR 0004)
 │   ├── tools/                   make_samples.ps1 (synthetic speech), vocabulary.py, smoke_stream.py, ab_bias.py
 │   └── tests/                   176 tests (FakeStt, synthetic audio; segmenter, VAD, session, API, contracts with
 │                                drift checks, live server) + 4 real-model tests behind GRIDWRIGHT_VOICE_TEST_REAL=1
+├── gridwright-3d/                     standalone project (own uv env ~/.venvs/gridwright-3d, package `gridwright_3d`, CLI `gridwright-3d`,
+│                                port 8097): network → 3D Tiles scenes on real ground, clearance check; no dependency on
+│                                backend/ (ADR 0019) [29]
+│   ├── src/gridwright_3d/       model (scene request), assemble (network → scene; circuits, supports, rigging,
+│   │                            transmission, fittings, yard), parts/ (shapes), tiles + gltf, terrain, clearance +
+│   │                            surroundings + reports, store + jobs, api, cli, config
+│   ├── defaults/ · assets/      construction.yaml (construction rules with sources); library.yaml (shapes, licences)
+│   ├── docs/ · tools/           api.md, tiles.md, contracts/scene-request.schema.json; contracts.py writes that schema
+│   └── tests/                   285 tests with a made-up street ("Riverside"), no internet; browser_fixture.py writes the
+│                                sample tile for the frontend's tests
 ├── docs/                        architecture, agents, data model, .nahb format, rule book, ADRs, flows (section 6)
 │   └── flows/                   this documentation set, one file per feature (start at README.md)
 ├── knowledge/
@@ -317,6 +327,7 @@ backend/src/gridwright/
 │   ├── geojson.py (200)         feeder_to_geojson() (geo, or schematic preview at SLD anchors), overview_collection() [05]
 │   ├── import_service.py (42)   persist_import(): CYME import into PostgreSQL in one transaction                    [18]
 │   ├── gridwright_study_client.py      GridStudyClient: the Gridwright Study service (studies, what-if, overlays)                [27]
+│   ├── gridwright_3d_client.py         SceneClient: scenes, files and clearance reports of Gridwright 3D                        [29]
 │   ├── gridwright_voice_client.py      GridVoiceClient: Gridwright Voice health and its WS /v1/stream (websockets), GridVoiceStream [28]
 │   └── file_migration.py (61)   import_workspace_files(): backend/var → database, once                              [03]
 │
@@ -363,6 +374,7 @@ backend/src/gridwright/
         ├── sketches.py (177)    /sketches: catalogue, upload, from-attachment, job, files, process, corrections,
         │                        approve, reject, cim.xml                                                               [21]
         ├── studies.py           /studies: study result and overlays, proxied to Gridwright Study                             [27]
+        ├── scenes.py            /scenes, /terrain: scenes, clearances and elevation tiles, proxied to Gridwright 3D          [29]
         ├── voice.py             /voice: status, commands, route, WS stream (proxied to Gridwright Voice)                      [28]
         └── extensions_router.py (11)  routers(): chat, geo, knowledge and sketches routers mounted by main.py           [01]
 ```
@@ -590,6 +602,12 @@ frontend/
             │   ├── findings-panel.component.ts validation findings list                                            [11]
             │   ├── device-properties.component.ts (+ .html, .css)  properties of the selected device               [06] [07]
             │   └── equipment-picker.component.ts (+ .css)  searchable equipment list                               [07]
+            ├── scene3d/         the 3D view (lazy chunk)                                                         [29]
+            │   ├── scene-view.component.ts   a MapLibre map of its own: opening, camera, picking, study colours
+            │   ├── scene-map.ts              its style; lines and markers on the ground
+            │   ├── scene-panel.component.ts, scene-clearances.component.ts  settings, assumptions, element, findings
+            │   ├── scene-api.ts, elements.ts, panel-styles.ts  requests; scene elements ↔ the app's devices and texts
+            │   └── engine/                   without Angular: scene-layer.ts (WebGL 2 layer), glb.ts, matrix.ts, shaders.ts
             ├── chat/            the assistant panel (OpenUI AgentInterface structure)
             │   ├── chat-panel.component.ts (+ .html, .css)  layout, scrolling, drag-and-drop photos               [12]
             │   ├── composer/composer.component.ts (+ .css)  input, photo upload, mic + Command / Dictate toggle,
@@ -664,6 +682,7 @@ docs/
 | [0014](../adr/0014-voice-control-gridwright-voice.md) | Voice control: a separate speech service (Gridwright Voice) and a deterministic command catalogue in the main app; a structured screen context; mutations through the chat turn. |
 | [0017](../adr/0017-cim-grid-model-and-bdgd-import.md) | The hierarchy follows IEC CIM; the grid around the feeders is one model with its own tables. |
 | [0018](../adr/0018-gridwright-etl.md) | Imports are a package of their own with one pipeline; the platform is its library. |
+| [0019](../adr/0019-3d-view-own-layer-in-maplibre.md) | The 3D view is an own WebGL layer in MapLibre, fed with 3D Tiles by a separate service. |
 
 ---
 
@@ -683,6 +702,7 @@ docs/
 | New agent skill | `agents/skills/<name>/SKILL.md` | indexed as knowledge chunks automatically ([17](17-knowledge-graph-rag-and-memory.md)) |
 | New prompt text | `agents/prompts.py` | keep it short; facts come from tools |
 | New generative-UI component | `frontend/src/app/features/genui/schema.ts` + `library.ts` | `npm run genui:prompt` to regenerate the backend prompt/spec; `UiBuilder` in `agents/genui/__init__.py` |
+| New rule of construction or shape in 3D | `gridwright-3d/defaults/construction.yaml`, `gridwright-3d/src/gridwright_3d/parts/` | [29](29-3d-view.md), section 10 |
 | New LLM provider or model role | `llm/gateway.py` | settings in `config.py`, `.env.example` |
 | New import source | an adapter in `gridwright-etl/src/gridwright_etl/sources/` | add it to `ADAPTERS`, a page in `gridwright-etl/docs/` ([how](../../gridwright-etl/docs/adding-a-source.md)); only a source that seeds the workspace at the first start belongs in `importers/` |
 | New sketch symbol | `sketch/symbols.yaml` | `sketch/interpret.py` mapping, `test_symbol_catalogue_is_consistent` |
@@ -731,6 +751,8 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | [26](26-sld-editor-angular.md) | SLD editor library (ngx-sldeditor) | — | `frontend/projects/ngx-sldeditor/*` | `npm run sld:test:core`, `sld:test:ui`, `sld:check` (in `frontend/`) |
 | [28](28-voice-control.md) | Voice control (Gridwright Voice) | `voice/*`, `api/v1/voice.py`, `services/gridwright_voice_client.py`, `api/v1/chat.py` (`MessageIn.context`), `agents/service.py` (`Screen:` line), `agents/runtime.py` (`_entity_context`), `config.py` (`GRIDWRIGHT_VOICE_*`, `GRIDWRIGHT_VOICE_*`) | `features/voice/*` (incl. `live-draft.ts`), `features/chat/composer/` (mic, modes, voice line, `voice-input.ts`), `core/chat.service.ts` (context on every message), `core/workspace.store.ts` (new UI actions), `core/models.ts` (`UiAction`, `ScreenContext`, `VoiceDecision`) | `unit/test_voice_*.py`, `gridwright-voice/tests/*`, `features/voice/*.spec.ts`, `core/workspace.store.spec.ts` |
 
+| [29](29-3d-view.md) | 3D view (Gridwright 3D) | `services/gridwright_3d_client.py`, `api/v1/scenes.py`, `domain/grid.py` (`around`), `store/*` (`revision`, `surroundings`, `sharing_poles`), `agents/tools.py` (`check_clearances`) | `features/scene3d/*`, `map-view.component.ts`, `core/workspace.store.ts` (`threeD`) | `unit/test_scenes.py`, `features/scene3d/**/*.spec.ts`, `gridwright-3d/tests/` |
+
 ---
 
 ## 9. Change history
@@ -748,4 +770,5 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-10-11 | Repository layout decided (backend/, frontend/, docs/ at the root) | ADR 0004 |
 | 2026-10-19 | Folder structure documented | — |
 | 2026-12-13 | `backend/src/gridwright/domain/der.py` (DER attribute convention and checks); gridwright-study `core/economics.py`, `core/multifeeder.py`, `core/tcc.py`, `core/yearly.py`, `studies/{protection_coordination,arc_flash,motor_starting,yearly_energy,microgrid_island}/` |
+| 2026-12-27 | `gridwright-3d/`, `features/scene3d/`, `api/v1/scenes.py`, `services/gridwright_3d_client.py`, `tests/unit/test_scenes.py`, ADR 0019 ([29](29-3d-view.md)) |
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |

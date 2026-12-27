@@ -290,6 +290,17 @@ def _need_id(a: Args, what: str = "study id") -> str:
     return a.words[0]
 
 
+def _overlay(a: Args) -> tuple[str, dict[str, Any]]:
+    study = _need_id(a)
+    in_3d = [w for w in a.words[1:] if w.lower() == "3d"]
+    names = [w for w in a.words[1:] if w.lower() != "3d"]
+    return "show_study_overlay", {
+        "study_id": study,
+        **({"overlay": names[0]} if names else {}),
+        **({"view": "3d"} if in_3d else {}),
+    }
+
+
 STUDY_TYPES = (
     "powerflow",
     "load_growth",
@@ -503,6 +514,14 @@ COMMANDS: list[Command] = [
         "General",
         "/loadflow",
         lambda a: f"load flow {a.text or a.kv.get('feeder', '')}".strip(),
+    ),
+    C(
+        "clearances",
+        "/clearances [feeder]",
+        "Distance of the conductors to the ground, streets and buildings, in the 3D view",
+        "General",
+        "/clearances",
+        lambda a: f"check clearances {a.text or a.kv.get('feeder', '')}".strip(),
     ),
     C(
         "undo",
@@ -727,14 +746,11 @@ COMMANDS: list[Command] = [
     # results
     C(
         "overlay",
-        "/overlay <study id> [overlay]",
-        "Colour the map with a study's overlay",
+        "/overlay <study id> [overlay] [3d]",
+        "Colour the map, or the 3D view, with a study's overlay",
         "Results",
         "/overlay st_2026... loading",
-        lambda a: (
-            "show_study_overlay",
-            {"study_id": _need_id(a), **({"overlay": a.words[1]} if len(a.words) > 1 else {})},
-        ),
+        _overlay,
     ),
     C(
         "clear",

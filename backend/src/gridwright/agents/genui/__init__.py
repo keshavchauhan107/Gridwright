@@ -113,6 +113,7 @@ class UiBuilder:
     """Collects top-level UI blocks for one assistant message."""
 
     blocks: list[_Block] = field(default_factory=list)
+    in_3d: bool = False  # the app has a 3D view: a study's card offers it
     _counter: int = 0
     _pending: list[str] = field(default_factory=list)
     _web_sources: list[dict[str, Any]] = field(default_factory=list)  # this turn's web_search results, merged
@@ -155,6 +156,12 @@ class UiBuilder:
 
     def button(self, label: str, message: str, primary: bool = False) -> Ref:
         return self.node("Button", label, message, "primary" if primary else None)
+
+    def button_3d(self, overlay: str | None, study: str) -> Ref | None:
+        """The study's place and colours in the 3D view, where there is one."""
+        if not self.in_3d or not overlay:
+            return None
+        return self.button("See in 3D", f"Show the {overlay} overlay of study {study} in 3D")
 
     def map_button(self, label: str, feeder: str, view: str | None = None) -> Ref:
         return self.node("MapButton", label, feeder, view)
@@ -297,6 +304,28 @@ class UiBuilder:
         ]
         status = "passes" if r["passed"] else "fails"
         self.block(f"feeder:{code}", self.card(f"Validation · {code}", children, status))
+
+    def _check_clearances(self, r: dict[str, Any]) -> None:
+        code, found = r["feeder"], r["findings"]
+        rows = [
+            [x["rule"], x["findings"], x["worst"][0]["distance"] if x["worst"] else ""] for x in r["rules"]
+        ]
+        children = [
+            self.node(
+                "Metrics",
+                [
+                    {"label": "Spans checked", "value": r["spans_checked"]},
+                    {"label": "Too close", "value": found, "tone": "warn" if found else "ok"},
+                    {"label": "Of these doubtful", "value": sum(x["doubtful"] for x in r["rules"])},
+                ],
+            ),
+            self.node("Table", ["Rule", "Places", "Worst"], rows) if rows else None,
+            None
+            if r["streets_and_buildings_known"] or not r["spans_checked"]
+            else self.node("Callout", "Without a map, streets and buildings were not checked.", "warn"),
+            self.actions(self.button("Show in 3D", f"Check the clearances of {code}")),
+        ]
+        self.block(f"clearances:{code}", self.card(f"Clearances · {code}", children, "at the greatest sag"))
 
     def _run_load_flow(self, r: dict[str, Any]) -> None:
         code = r["feeder"]
@@ -458,14 +487,16 @@ class UiBuilder:
             children.append(self.node("Callout", f"Defaults used for missing data ({n_assume}): "
                                                  f"{', '.join(fields[:5])}.", "info"))  # fmt: skip
         overlays = r.get("overlays") or {}
+        shown = [name for name in ("delta_voltage", "voltage", "loading") if name in overlays]
         buttons = [self.button(f"Map: {name.replace('_', ' ')}", f"Show the {name} overlay of study {sid}")
-                   for name in ("delta_voltage", "voltage", "loading") if name in overlays]  # fmt: skip
+                   for name in shown]  # fmt: skip
         for x in recs[:2]:
             edits = x.get("scenario", {}).get("edits") or []
             if edits:
                 buttons.append(self.button(f"Try: {x['title'][:40]}",
                                            f"What if, on feeder {code}: {x['title']} (scenario edits {edits})"))  # fmt: skip
-        children.append(self.actions(*buttons[:5]))
+        first = r.get("primary_overlay") or next(iter(shown), None)
+        children.append(self.actions(*buttons[:5], self.button_3d(first, sid)))
         kind = "What-if" if scenario else {"load_growth": "Load growth"}.get(
             (r.get("study_types") or [""])[0], "Power flow")  # fmt: skip
         title = f"{kind} · {r.get('scenario_name') or code}" if scenario else f"{kind} · {code}"
@@ -932,8 +963,11 @@ class UiBuilder:
                   "coordination": "coordination", "arc_flash": "arc flash", "voltage_dip": "voltage dip",
                   "yearly_losses": "losses per year", "island": "island",
                   "delta_voltage": "voltage change", "voltage": "voltage", "loading": "loading"}  # fmt: skip
-        buttons = [self.button(f"Map: {labels[n]}", f"Show the {n} overlay of study {sid}")
-                   for n in labels if n in overlays][:4]  # fmt: skip
+        shown = [n for n in labels if n in overlays]
+        buttons: list[Ref | None] = [
+            *(self.button(f"Map: {labels[n]}", f"Show the {n} overlay of study {sid}") for n in shown[:4]),
+            self.button_3d(next(iter(shown), None), sid),
+        ]
         for x in recs[:1]:
             edits = x.get("scenario", {}).get("edits") or []
             if edits:

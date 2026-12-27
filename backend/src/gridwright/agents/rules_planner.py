@@ -231,6 +231,15 @@ class RulePlanner:
             r = await call("undo_last_change", feeder=_feeder_ref(t))
             return done(_err(r) or f"Undid the last change on **{r.get('feeder_code')}**.")
 
+        if m := _OVERLAY.search(t):  # the "Map: ..." and "See in 3D" buttons of the study cards
+            args = {
+                "study_id": m.group(2),
+                "overlay": m.group(1).lower(),
+                "view": "3d" if m.group(3) else None,
+            }
+            r = await call("show_study_overlay", **args)
+            return done(_err(r) or _overlay_answer(r, args))
+
         feeder_words = re.search(r"\bfeeders?\b|\bnetwork\b|\bline\b", low)
         if m := re.search(
             r"\b(?:assign|move|attach|link|put|connect)\s+(?:the\s+)?(substation|feeder|sub[- ]?region|sub[- ]?division|division)\s+"
@@ -344,6 +353,10 @@ class RulePlanner:
                 ["List the feeders", "Create a substation at ", "Validate the active feeder"],
             )
 
+        if _CLEARANCE.search(low):
+            r = await call("check_clearances", feeder=_feeder_ref(t))
+            return done(_err(r) or _clearances(r), [] if "error" in r else [f"Validate {r['feeder']}"])
+
         is_question = re.match(r"(what|why|how|explain|tell me|define|which rule|what's)\b", low) is not None
         if is_question and not _FEEDER_CODE.search(t) and not re.search(r"\bfeeders\b", low):
             r = await call("search_knowledge", query=t)
@@ -380,12 +393,15 @@ class RulePlanner:
                 )
             )
 
-        if re.search(r"\b(schematic|single[- ]line|sld|geo view|map view|on the map)\b", low) and re.search(
-            r"\b(show|switch|view|open|display)\b", low
-        ):
-            view = "schematic" if re.search(r"schematic|single[- ]line|sld", low) else "geo"
+        if re.search(
+            r"\b(schematic|single[- ]line|sld|geo view|map view|on the map|3[- ]?d)\b", low
+        ) and re.search(r"\b(show|switch|view|open|display)\b", low):
+            view = "3d" if re.search(r"\b3[- ]?d\b", low) else "geo"
+            if re.search(r"schematic|single[- ]line|sld", low):
+                view = "schematic"
             r = await call("change_view", view=view, feeder=_feeder_ref(t))
-            return done(_err(r) or f"Showing **{r['feeder']}** in {view} view.")
+            where = "3D" if view == "3d" else f"{view} view"
+            return done(_err(r) or f"Showing **{r['feeder']}** in {where}.")
 
         if m := re.search(
             r"\b(open|close)\s+(?:the\s+)?(switch|breaker|fuse)\s+([A-Za-z0-9:_\-]+)", t, re.IGNORECASE
@@ -550,8 +566,16 @@ class RulePlanner:
         if tool == "compare_studies":
             return done(_compare_answer(r))
         if tool == "show_study_overlay":
-            return done(f"Showing {r.get('overlay', 'the overlay')} of study {targs['study_id']} on the map.")
+            return done(_overlay_answer(r, targs))
         return done(_study_answer(r), study_followups(study_brief(r), text))
+
+
+_OVERLAY = re.compile(r"\bshow (?:the )?(\w+) overlay of study (st_\w+)( in 3d)?", re.IGNORECASE)
+
+
+def _overlay_answer(r: dict[str, Any], args: dict[str, Any]) -> str:
+    name = str(r.get("shown") or "overlay").replace("_", " ")
+    return f"Showing the {name} of study {args['study_id']} {'in 3D' if args.get('view') == '3d' else 'on the map'}."
 
 
 def _hierarchy_overview(r: dict[str, Any]) -> str:
@@ -605,6 +629,37 @@ def _validation(r: dict[str, Any]) -> str:
         f"{counts['warning']} warning(s), {counts['info']} note(s)."
         + (f" Errors from {', '.join(rules)}." if rules else "")
     )
+
+
+_CLEARANCE = re.compile(
+    r"(?<!fault )\bclearances?\b(?! time)|\bpole heights?\b"
+    r"|\b(?:conductors?|wires?|lines?)\b.*\b(?:high enough|too low)\b"
+    r"|\b(?:how far|how close|too close|far enough)\b.*\b(?:conductors?|wires?|lines?)\b.*"
+    r"\b(?:ground|railways?|buildings?|houses?|roofs?)\b"
+)
+
+
+def _clearances(r: dict[str, Any]) -> str:
+    if not r["spans_checked"]:
+        return f"**{r['feeder']}** has no overhead lines on the map, so there is nothing to check."
+    head = (
+        f"**{r['feeder']}**: {r['spans_checked']} spans checked with their conductors at the greatest sag. "
+    )
+    if not r["findings"]:
+        text = head + "All are far enough from the ground"
+        return text + (
+            " and from buildings." if r["streets_and_buildings_known"] else ". Buildings are not known."
+        )
+    lines = [head + f"{r['findings']} places are too close:"]
+    for rule in r["rules"]:
+        lines.append(f"- {rule['rule']}: {rule['findings']}")
+        for w in rule["worst"][:1]:
+            lines[-1] += f". Worst: {w['distance']} ({w['where']})"
+            lines[-1] += f". {w['would_help'][0]}" if w.get("would_help") else ""
+    lines.append(
+        "\nThe 3D view lists them all. Poles, heights and buildings are partly assumed: a finding says where to look."
+    )
+    return "\n".join(lines)
 
 
 def _feeder_created(r: dict[str, Any]) -> str:

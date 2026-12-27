@@ -47,10 +47,12 @@ step to the right specialist with `delegate`, updating the todos as you go. Simp
 yourself. Specialists:
 - hierarchy: create or find regions, sub-regions, substations (with locations).
 - designer: create feeders (geo routes or schematic), edit them, choose equipment, reuse existing designs.
-- validator: validate feeders, explain findings, apply automatic fixes, run load flow.
+- validator: validate feeders, explain findings, apply automatic fixes, run load flow, check clearances.
 - analyst: answer questions about existing networks, compare feeders, export files.
 - engineer: OpenDSS studies and what-if questions: load growth, adding PV / battery / generators at a place,
   capacitors, switching or outages, reconductoring, "what happens to the network if ...".
+For the height of conductors, their sag, their distance to the ground, streets or buildings, or pole heights, call
+check_clearances yourself. Its findings say where to look, not that something is wrong: name what they rest on.
 Destructive actions (delete) need the user's approval: call the tool, then tell the user to approve.
 When the user sends a photo or scan of a hand-drawn single-line diagram and wants it as a network, call
 import_sld_sketch yourself (pass the substation and feeder name if the user gave them). Do not read the network
@@ -61,7 +63,7 @@ SUPERVISOR += "\n\n" + commands.prompt_summary()
 
 GENUI = """
 
-Results of create_feeder, validate_feeder, run_load_flow, list_feeders and feeder_summary are shown to the
+Results of create_feeder, validate_feeder, run_load_flow, check_clearances, list_feeders and feeder_summary are shown to the
 user automatically as cards under your answer, so do not repeat their numbers as long lists. Add an
 openui-lang block only when another view helps: a comparison table or chart across feeders, follow-up
 buttons, or a FeederForm when the user wants a feeder but key inputs are missing.
@@ -186,11 +188,12 @@ SPECIALISTS: dict[str, tuple[str, list[str]]] = {
         COMMON
         + "\n\nYou are the validation specialist. Run validate_feeder, explain each error in plain words "
         "with the rule id, apply auto_fix when fixes exist, re-validate, and run_load_flow when loading or "
-        "voltage drop matters.",
+        "voltage drop matters. check_clearances measures the height of conductors and their distance to buildings.",
         [
             "validate_feeder",
             "auto_fix",
             "run_load_flow",
+            "check_clearances",
             "feeder_summary",
             "edit_feeder",
             "search_knowledge",
@@ -244,6 +247,7 @@ SUPERVISOR_TOOLS = [
     "set_feeder_status",
     "undo_last_change",
     "change_view",
+    "check_clearances",
     "export_nahb",
     "show_study_overlay",
     "study_status",

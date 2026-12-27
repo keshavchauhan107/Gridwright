@@ -139,13 +139,13 @@ Only two commands build the full `Services` container:
 6. `cli.mcp` calls `server.run("stdio" | "sse" | "streamable-http")`. Without extra arguments the HTTP transports bind
    `127.0.0.1:8000`; streamable HTTP serves `/mcp`, SSE serves `/sse` and `/messages/` (mcp SDK defaults).
 
-Exposed tools (25):
+Exposed tools (besides the study tools of [27](27-gridwright-study-standalone.md)):
 
 | Group        | Tools                                                                                                                                                 |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hierarchy    | `hierarchy_search`, `hierarchy_overview`, `create_hierarchy_element`, `update_hierarchy_element`                                              |
 | Feeders      | `list_feeders`, `feeder_summary`, `plan_route`, `create_feeder`, `edit_feeder`, `set_switch`, `undo_last_change`, `set_feeder_status` |
-| Analysis     | `validate_feeder`, `auto_fix`, `run_load_flow`                                                                                                  |
+| Analysis     | `validate_feeder`, `auto_fix`, `run_load_flow`, `check_clearances`                                                                              |
 | Equipment    | `search_equipment`, `recommend_equipment`                                                                                                         |
 | Knowledge    | `search_knowledge`, `similar_feeders`, `remember`, `recall`                                                                                   |
 | UI and files | `change_view`, `export_nahb`, `import_sld_sketch`                                                                                               |
@@ -272,4 +272,5 @@ uv run gridwright inspect var/workspace.nahb
 | 2026-10-19 | `sketch fetch-samples`, `sketch convert` (batch conversion of sample SLDs to `.nahb`) | `cli.py`, `sketch/samples.py`, `sketch/batch.py` |
 | 2026-10-19 | Flow documented                                                                             | —                                                     |
 | 2026-11-15 | `nahb keygen`, `nahb seal`, `nahb unpack` (ADR 0013); `inspect` needs the key | `cli.py` |
+| 2026-12-27 | MCP: `check_clearances`, with Gridwright 3D ([29](29-3d-view.md)) | `agents/tools.py` |
 | 2026-12-26 | Data of other utilities is imported with `gridwright-etl` (ADR 0018), a command of its own; see [18](18-import-cyme-and-cim.md) | `gridwright-etl/`, `services/import_service.py` |

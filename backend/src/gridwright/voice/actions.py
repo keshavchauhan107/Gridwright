@@ -6,7 +6,7 @@ The catalogue's ``ui`` commands may only emit these; a test parses ``models.ts``
 
 from __future__ import annotations
 
-# The ten actions the chat agents emitted before voice control.
+# The chat agents' actions: ten from before voice control, and the clearance check of the 3D view.
 EXISTING_UI_ACTION_TYPES: tuple[str, ...] = (
     "focus_feeder",
     "refresh_hierarchy",
@@ -18,6 +18,7 @@ EXISTING_UI_ACTION_TYPES: tuple[str, ...] = (
     "place_substation",
     "show_overlay",
     "clear_overlay",
+    "show_clearances",  # {feeder}: the 3D view with the clearance check open
 )
 # Added with voice control (V1). Also available to the chat agents and to director mode (?uiHook=1).
 VOICE_UI_ACTION_TYPES: tuple[str, ...] = (

@@ -23,6 +23,7 @@ _AFTER_TOOL: dict[str, list[str]] = {
         "Run load flow on {f}",
         "Explain the most serious finding",
     ],
+    "check_clearances": ["Validate {f}", "Run load flow on {f}", "Show {f} on the map"],
     "auto_fix": ["Validate {f} again", "Run load flow on {f}", "Undo the last change"],
     "create_feeder": ["Validate {f}", "Run load flow on {f}", "Show {f} on the map"],
     "edit_feeder": ["Validate {f}", "Run load flow on {f}", "Undo the last change"],

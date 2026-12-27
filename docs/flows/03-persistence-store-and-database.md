@@ -88,6 +88,9 @@ match it structurally.
 | `get_diagram(code) -> SldDiagram \| None` / `save_diagram(diagram)` | the feeder's single-line diagram document ([24](24-sld-diagram.md)); `None` until first stored |
 | `node_index() -> {feeder: {node ids}}` | used by cross-feeder validation (ties) |
 | `overview() -> (etag \| None, GeoJSON)` | sections and sources of every georeferenced feeder (map context layer) |
+| `revision() -> str` | changes with every change of a network, the grid or the library; the same value means the same data, also after a restart. 3D scenes are found by it ([29](29-3d-view.md)) |
+| `surroundings(feeders) -> (networks, GridModel)` | some feeders with what stands around them: low voltage, poles, substations, passing high-voltage lines; for reading only |
+| `sharing_poles(code) -> [feeder code]` | the other feeders with lines on poles of this one |
 | `library() -> EquipmentLibrary` / `save_equipment(library)` | equipment catalogue (upsert/merge) |
 | `append_commands(record) -> CommandRecord` | append to the edit log. The store assigns `id`. |
 | `history(code, limit)` | edit log of a feeder, newest first |
@@ -207,19 +210,21 @@ Services never see ORM objects.
 
 **Reads (one round trip each)**
 
-- [`_rows_json(columns, order_by, *where)`](../../backend/src/gridwright/db/repository.py#L345) builds a scalar
+- [`rows_json(session, columns, order_by, *where)`](../../backend/src/gridwright/db/dialect.py) builds a scalar
   subquery:
   `SELECT coalesce(json_agg(json_build_array(cols…) ORDER BY …), '[]'::json) FROM t WHERE …`. It returns all
-  matching rows as one JSON array of arrays. `_json()` decodes the value when the driver returns a string.
-- [`load_hierarchy`](../../backend/src/gridwright/db/repository.py#L178) runs **one `SELECT` with four `_rows_json`
+  matching rows as one JSON array of arrays (SQLite: `json_group_array`). `from_json()` decodes the value when the driver
+  returns a string. The records of the grid are read the same way (`db/grid_repository.py`).
+- [`load_hierarchy`](../../backend/src/gridwright/db/repository.py#L178) runs **one `SELECT` with four `rows_json`
   subqueries**, one per level, and rebuilds `Region`/`SubRegion`/`Substation`/`Feeder`.
 - [`load_network(session, code)`](../../backend/src/gridwright/db/repository.py#L369) runs **one `SELECT`** from
-  `feeder WHERE code = :code`. It returns `head_node_id`, `source` and four `_rows_json` subqueries: nodes (by id),
+  `feeder WHERE code = :code`. It returns `head_node_id`, `source` and four `rows_json` subqueries: nodes (by id),
   sections (by id), devices (by type, id) and customer loads (by device, customer). No row means `NotFoundError`.
   The tuples are mapped back to `Node`, `Section`, `Device` and `CustomerLoad`, and enums are re-validated.
 - [`network_fingerprint`](../../backend/src/gridwright/db/repository.py#L483) computes
   `md5(string_agg(concat_ws(':', code, version, mode, updated_at), ',' ORDER BY code))` over `feeder`. The value
-  changes when a feeder is added, removed or edited, or when its mode changes.
+  changes when a feeder is added, removed or edited, or when its mode changes. Saving equipment or the grid raises the
+  version of every feeder (`mark_feeders_changed`), so the value stands for all data: it is the store's `revision()`.
 - [`load_overview`](../../backend/src/gridwright/db/repository.py#L512) builds the overview set-based:
   - **Sections:** one join `section ⋈ feeder ⋈ node a (from) ⋈ node b (to)` for non-schematic feeders with
     coordinates on both ends. An `EXISTS` subquery on open switching devices (served by the partial index
@@ -480,4 +485,5 @@ GRIDWRIGHT_TEST_DATABASE_URL=postgresql://user:pass@host/db GRIDWRIGHT_TEST_DATA
 | 2026-10-19 | Flow documented | — |
 | 2026-10-28 | Map and SLD separated: `coordinate_system` table, `feeder.map_crs`, `sld_diagram` table, `node.schematic_x/y` dropped (0006); store port `get_diagram`/`save_diagram`; memory store keeps diagrams in the workspace `.nahb` | `db/models.py`, `db/repository.py`, `db/migrations/versions/0006_sld_diagram.py`, `store/*` |
 | 2026-11-15 | Workspace file is a sealed `.nahb` (ADR 0013): `MemoryStore(keyring=)`, `import_workspace_files` opens it with the settings' key ring; convert an old plain workspace with `gridwright nahb seal var/workspace.nahb` | `store/memory.py`, `services/container.py`, `services/file_migration.py` |
+| 2026-12-27 | Store port gains `revision`, `surroundings` and `sharing_poles` for the 3D view; `rows_json` moved to `db/dialect.py` and also reads the grid, several times faster than row objects | `store/*`, `db/grid_repository.py`, `db/repository.py`, `db/dialect.py`, `domain/grid.py` |
 | 2026-12-26 | CIM hierarchy (`region`, `sub_region`) and the grid tables (migration 0008); store port gains the grid; the workspace `.nahb` keeps it in `grid.json`; `persist_document` and `clear_networks` | `db/models.py`, `db/grid_repository.py`, `store/*`, `services/import_service.py` |

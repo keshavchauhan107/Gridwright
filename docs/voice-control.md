@@ -387,6 +387,7 @@ available to the chat agents and to director mode (`?uiHook=1`).
 | `close_panel` | `panel` as above, or `"all"` | Close it (`findings` clears the findings, as the panel's close button); `all` closes everything except the assistant, where the mic and its state are shown |
 | `clear_selection` | – | Empty the map and SLD selection, close the properties panel |
 | `clear_route` | – | Remove the drawn route |
+| `show_clearances` | `feeder` | The chat agents' (3D view, 2026-12-27): the 3D view with the clearance check open ([29](flows/29-3d-view.md)) |
 
 The backend validates action types against this list (`gridwright.voice.actions.UI_ACTION_TYPES`), and a test checks
 that the list matches `models.ts`.

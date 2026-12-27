@@ -100,7 +100,7 @@ def test_catalogue_actions_are_known_ui_actions() -> None:
     # the voice agent's actions (V4) have no catalogue command: only the agent emits them
     assert not set(AGENT_UI_ACTION_TYPES) & catalogue.action_types()
     total = len(EXISTING_UI_ACTION_TYPES) + len(VOICE_UI_ACTION_TYPES) + len(AGENT_UI_ACTION_TYPES)
-    assert len(UI_ACTION_TYPES) == total == 19
+    assert len(UI_ACTION_TYPES) == total == 20
 
 
 def test_ui_action_types_match_the_frontend() -> None:
