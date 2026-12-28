@@ -133,6 +133,22 @@ export GRIDWRIGHT_LLM_MODEL_FAST=openai/gpt-4.1-mini
 
 `GET /api/v1/chat/status` shows key health and token usage per model.
 
+### AI usage: `/usage`
+
+Type `/usage` in the chat (or `/metrics`; `/usage today`, `7d`, `30d`, `all`) for a live panel of the AI calls:
+
+- **Overview**: the calls running now, calls, failures, answer times (typical and p95), tokens, a chart over time and
+  the latest failures.
+- **Calls**: the latest calls. Click one for its prompt, reply, reasoning, tool calls and the providers that failed
+  before one answered.
+- **Models**: figures per model and per purpose, and the state of each API key with its free requests of today.
+- **Tools**: how often each agent tool ran and how long it took.
+
+The figures come from the `llm_call` table, so they survive a restart. Prompts and replies do not: the text of the
+latest 150 calls is kept in memory only, and is never written to disk or sent to a tracing service. Like the chats,
+it can be read by anyone who can use the app. Without a database the history starts when the app does. The same data
+is at `GET /api/v1/chat/usage?period=7d` and `GET /api/v1/chat/usage/calls/{id}`.
+
 ### Web search
 
 With LLM keys, the supervisor and the designer, analyst and engineer agents have a `web_search` tool for facts

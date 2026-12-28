@@ -550,7 +550,7 @@ class RulePlanner:
             if topic == "new":
                 return done("Starting a new chat.", [])  # the browser starts it (composer handles /new)
             nxt = {"features": ["/studies", "/examples", "/status"], "status": ["/version", "/model", "/features"],
-                   "studies": ["/powerflow", "/scenarios", "/examples studies"], "context": ["/features"],
+                   "studies": ["/powerflow", "/scenarios", "/examples studies"], "context": ["/features"], "usage": ["/model", "/status", "/tools"],
                    "scenarios": ["/pv 1MW ", "/load +20%", "/studies"]}.get(topic, ["/features", "/help"])  # fmt: skip
             return done(await render(topic, ctx, targs.get("words") or []), nxt)
         if tool == "clear_overlay":

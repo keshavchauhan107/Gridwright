@@ -379,6 +379,8 @@ around the feeders ([data model](../data-model.md#the-grid-around-the-feeders))
 | POST | `/chat/threads/{thread_id\|new}/messages?stream=` | run one turn (SSE by default) |
 | POST | `/chat/threads/{thread_id}/actions/{action_id}` | approve or reject a pending action |
 | GET | `/chat/status` | LLM mode, key stats, usage by model |
+| GET | `/chat/usage?period=today\|7d\|30d\|all` | Metrics of the LLM calls, live and over the period ([15](15-llm-gateway.md)) |
+| GET | `/chat/usage/calls/{id}` | One recent call with its prompt and reply; 404 once it is no longer in memory |
 
 **geo** and **knowledge** ([geo.py](../../backend/src/gridwright/api/v1/geo.py)): [09](09-geo-routing-and-geocoding.md), [17](17-knowledge-graph-rag-and-memory.md)
 

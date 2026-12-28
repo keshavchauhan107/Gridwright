@@ -250,6 +250,8 @@ backend/src/gridwright/
 ├── llm/
 │   ├── gateway.py (558)         LLMGateway over OpenRouter then Hugging Face: KeyPool rotation, model roles,
 │   │                            fallbacks, streaming, LLM call log hook; ScriptedLLM for tests                       [15]
+│   ├── trace.py                 LlmTracer: running calls and the latest ones with their text, tool times (memory)     [15]
+│   ├── usage.py                 UsageService: metrics of the calls for the chat's /usage                              [15]
 │   └── partial_json.py (85)     ArrayItems, salvage(): read JSON array items while a reply streams                    [15] [21]
 │
 ├── agents/                      the chat agents; they act only through tools
@@ -541,6 +543,7 @@ backend/tests/
 │   ├── test_agents.py           planner parsing, rule chat, scripted-LLM chat, SSE API, knowledge, MCP server   [12] [14] [17] [20]
 │   ├── test_attachments.py      image validation, file store, photo turns, attachment API                             [13]
 │   ├── test_genui.py            OpenUI Lang output of UiBuilder and the chat                                          [16]
+│   ├── test_usage.py            call tracing, usage metrics, /usage and its API                                       [15]
 │   ├── test_live_progress.py    streamed vision replies, sketch reading stages, chat step narration                [21] [12]
 │   ├── test_sketch.py           sketch text, geometry, preprocessing, fusion, VLM parsing, matching, rules,
 │   │                            corrections, interpretation, CIM export, service, evaluation                        [21]
@@ -640,6 +643,7 @@ frontend/
             │   ├── schema.ts    zod schemas of Stack, Card, Metrics, Table, Findings, BarChart, Callout, Actions,
             │   │                Button, MapButton, FeederForm + PROMPT_OPTIONS                                     [16]
             │   ├── library.ts   Angular components for each schema, gridLibrary                                    [16]
+            │   ├── usage-panel.component.ts    the live panel of /usage                                          [15] [16]
             │   ├── genui-message.component.ts  <openui-renderer> per program (lazy, @defer)                      [16]
             │   └── genui.css    styles of the generative UI                                                         [16]
             ├── sld/             Schematic view on ngx-sldeditor (lazy, @defer)                                      [24]

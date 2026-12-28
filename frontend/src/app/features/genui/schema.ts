@@ -129,6 +129,7 @@ const FollowUps = z.object({ items: z.array(z.string()) });
 const Meta = z.object({ time: z.string().optional(), model: z.string().optional(), modelId: z.string().optional() });
 const Todos = z.object({ items: z.array(todoSchema) });
 const Activity = z.object({ text: z.string() });
+const UsagePanel = z.object({ period: z.enum(['today', '7d', '30d', 'all']).optional() });
 const Message = z.object({ children: z.array(z.union([Text, Steps, FollowUps, Meta, Todos, Activity, Callout])) });
 
 export const CHAT_SCHEMAS = {
@@ -139,6 +140,8 @@ export const CHAT_SCHEMAS = {
   Meta: { props: Meta, description: 'Time to answer and the model that answered.' },
   Todos: { props: Todos, description: 'The plan of a running turn.' },
   Activity: { props: Activity, description: 'What the agent is doing now, with the loader.' },
+  // written by the backend for /usage; it reads its figures from the API and keeps them up to date
+  UsagePanel: { props: UsagePanel, description: 'Live metrics of the AI calls.' },
 } as const;
 
 export type ComponentName = keyof typeof SCHEMAS;

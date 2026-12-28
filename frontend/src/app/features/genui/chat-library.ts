@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { DotMatrixLoaderComponent } from '../chat/ui/dot-matrix-loader.component';
 import { MarkdownPipe } from '../chat/ui/markdown.pipe';
 import { CHAT_SCHEMAS, ChatComponentName, stepSchema } from './schema';
+import { UsagePanelComponent } from './usage-panel.component';
 
 /** Action type of a follow-up chip; the assistant message turns it into its followUp output. */
 export const FOLLOW_UP = 'follow_up';
@@ -203,4 +204,5 @@ export const CHAT_COMPONENTS: Record<ChatComponentName, unknown> = {
   Meta: MetaComponent,
   Todos: TodosComponent,
   Activity: ActivityComponent,
+  UsagePanel: UsagePanelComponent,
 };

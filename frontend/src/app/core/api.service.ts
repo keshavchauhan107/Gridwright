@@ -25,6 +25,9 @@ import {
   TreeNode,
   View,
   StudyOverlay,
+  LlmCallDetail,
+  LlmUsage,
+  UsagePeriod,
 } from './models';
 
 export const API = '/api/v1';
@@ -237,6 +240,16 @@ export class ApiService {
 
   chatModels(): Observable<{ auto: boolean; models: ChatModelOption[] }> {
     return this.http.get<{ auto: boolean; models: ChatModelOption[] }>(`${API}/chat/models`);
+  }
+
+  /** Metrics of the AI calls, live and over a period (the chat's /usage panel). */
+  llmUsage(period: UsagePeriod): Observable<LlmUsage> {
+    return this.http.get<LlmUsage>(`${API}/chat/usage`, { params: { period } });
+  }
+
+  /** One recent AI call with its prompt and reply (kept while the app runs). */
+  llmCall(id: string): Observable<LlmCallDetail> {
+    return this.http.get<LlmCallDetail>(`${API}/chat/usage/calls/${encodeURIComponent(id)}`);
   }
 
   async streamMessage(

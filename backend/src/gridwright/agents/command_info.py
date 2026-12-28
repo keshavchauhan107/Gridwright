@@ -10,6 +10,7 @@ import httpx
 
 from gridwright import __version__
 from gridwright.agents.tools import ToolContext
+from gridwright.llm.usage import summary
 from gridwright.services.database import postgres_store
 
 FEATURES: list[tuple[str, str, str]] = [
@@ -288,6 +289,13 @@ async def render(topic: str, ctx: ToolContext, words: list[str]) -> str:
             f"`{s.llm_model_planner}`). Pick one for your messages with the model chip next to Send; "
             "'Built-in planner' answers without a model."
         )
+    if topic == "usage":
+        usage = ctx.services.extras.get("usage")
+        if usage is None:
+            return "Usage metrics are not available."
+        period = words[0] if words else "7d"
+        ctx.ui.usage(period)  # the panel reads the figures itself and keeps them up to date
+        return summary(await usage.report(period))
     if topic == "context":
         e = ctx.thread.entities
         lines = [f"- Active feeder: **{e.get('active_feeder') or 'none'}**"]

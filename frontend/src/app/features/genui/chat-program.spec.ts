@@ -105,6 +105,12 @@ describe('chat programs', () => {
     expect(stepTree(steps, true).map((s) => s.kind)).toEqual(['Lookup']);
   });
 
+  it('accepts the panel the backend writes for /usage', () => {
+    // backend agents/genui: UiBuilder.usage
+    const root = parsed('root = Stack([gp1])\ngp1 = UsagePanel("today")') as any;
+    expect(root.props.children[0]).toMatchObject({ typeName: 'UsagePanel', props: { period: 'today' } });
+  });
+
   it('leaves out empty parts', () => {
     expect(answerHead({ steps: [], text: '' })).toBeNull();
     expect(answerTail({ steps: [], text: 'x', meta: null, followUps: [] })).toBeNull();

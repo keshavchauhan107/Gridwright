@@ -146,7 +146,8 @@ uv sync --extra api
 uv run gridwright-study serve --port 8095
 ```
 
-Type `/status` in the chat to see which connectors are connected. How connectors work, and how to add a new one,
+Type `/status` in the chat to see which connectors are connected, and `/usage` for live metrics of the AI calls
+([guide](docs/guide.md#ai-usage-usage)). How connectors work, and how to add a new one,
 is explained in [docs/connectors.md](docs/connectors.md).
 
 ## Project layout

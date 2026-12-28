@@ -21,6 +21,7 @@ follow-up chat message; map buttons and feeder links move the map without a turn
 | Any successful tool call | [tools.py:165](../../backend/src/gridwright/agents/tools.py#L165) (`execute`) | `ctx.ui.from_tool(name, result)` |
 | Rule planner greets or needs a feeder location | [rules_planner.py:216](../../backend/src/gridwright/agents/rules_planner.py#L216), [:282](../../backend/src/gridwright/agents/rules_planner.py#L296) | `ctx.ui.feeder_form()` |
 | `/examples [topic]` | [command_info.py](../../backend/src/gridwright/agents/command_info.py) (`render`, topic `examples`) | `ctx.ui.examples(groups)`: one `Card` per topic, each question a `Button` that sends it; the text is one line (since 2026-12-17) |
+| `/usage [period]` | [command_info.py](../../backend/src/gridwright/agents/command_info.py) (`render`, topic `usage`) | `ctx.ui.usage(period)`: `UsagePanel(period)`, a component of `CHAT_SCHEMAS` (not offered to the LLM) that reads its figures from `GET /chat/usage` while it is on screen |
 | LLM answer with a fenced block | [service.py:150](../../backend/src/gridwright/agents/service.py#L150) (`_llm_agent`) | `split_fenced(result.content)` |
 | End of turn | [service.py:177](../../backend/src/gridwright/agents/service.py#L177) (`_finalize`) | `ctx.ui.program()` → `ChatMessage.ui` |
 | Approved pending action | [service.py:328](../../backend/src/gridwright/agents/service.py#L328) (`decide`) | `ctx.ui.program()` |
@@ -327,3 +328,4 @@ Update this doc, its change history, the README change log, [docs/agents.md](../
 | 2026-10-19 | Flow documented | — |
 | 2026-12-27 | Clearances card; study cards offer "See in 3D" when there is a 3D view (`UiBuilder.in_3d`) | agents/genui/\_\_init\_\_.py |
 | 2026-12-26 | Hierarchy card counts sub-regions; the study card shows the loading of the substation transformer | agents/genui/\_\_init\_\_.py |
+| 2026-12-28 | Live `UsagePanel` for `/usage` | agents/genui/\_\_init\_\_.py, frontend/src/app/features/genui/{usage-panel.component,schema,chat-library}.ts, genui.css |

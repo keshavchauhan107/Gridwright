@@ -18,6 +18,7 @@ import asyncio
 import json
 import re
 import time
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any, TypedDict
 
@@ -38,6 +39,7 @@ from gridwright.core.logging import get_logger
 from gridwright.geo.osm import GeoService
 from gridwright.knowledge.service import KnowledgeService
 from gridwright.llm.gateway import PREFERRED_MODEL, TURN_MODELS, LLMClient, Message
+from gridwright.llm.trace import MAX_QUESTION, TURN, Turn
 from gridwright.services.container import Services
 from gridwright.voice.context import parse_context
 
@@ -350,6 +352,7 @@ class ChatService:
         async def run() -> None:
             PREFERRED_MODEL.set(model or None)  # this turn's task only
             TURN_MODELS.set([])
+            TURN.set(Turn(uuid.uuid4().hex[:12], thread.id, text.strip()[:MAX_QUESTION] or "(photo)"))
             try:
                 await self.graph.ainvoke(
                     {

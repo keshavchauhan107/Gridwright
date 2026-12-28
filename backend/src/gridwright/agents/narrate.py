@@ -8,6 +8,7 @@ and the built-in planner alike.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -238,10 +239,15 @@ async def run_step(
             "title": title,
         }
     )
+    started, ok = time.monotonic(), False
     try:
         output = await run()
+        ok = "error" not in output
     finally:
         details = ctx.end_step()
+        tracer = ctx.services.extras.get("tracer")
+        if tracer is not None:  # how long the tools take, for /usage
+            tracer.tool(tool, agent, round((time.monotonic() - started) * 1000), ok)
     step = {
         "agent": agent,
         "tool": tool,

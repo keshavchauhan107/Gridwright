@@ -14,7 +14,8 @@ from gridwright.agents.attachments import MAX_IMAGE_BYTES, MAX_PER_MESSAGE
 from gridwright.agents.service import BUILTIN_PLANNER_OPTION, ChatService
 from gridwright.agents.threads import Thread, ThreadStore
 from gridwright.api.deps import ServicesDep
-from gridwright.core.errors import DependencyUnavailableError, ValidationFailedError
+from gridwright.core.errors import DependencyUnavailableError, NotFoundError, ValidationFailedError
+from gridwright.llm.usage import Period, UsageService
 from gridwright.services.container import Services
 from gridwright.voice.context import ScreenContext
 
@@ -144,6 +145,28 @@ async def post_message(
 @router.post("/threads/{thread_id}/actions/{action_id}")
 async def decide(services: ServicesDep, thread_id: str, action_id: str, body: Decision) -> dict[str, Any]:
     return await _chat(services).decide(thread_id, action_id, body.approve)
+
+
+def _usage(services: Services) -> UsageService:
+    usage = services.extras.get("usage")
+    if usage is None:
+        raise DependencyUnavailableError("Usage metrics are not available")
+    return usage
+
+
+@router.get("/usage")
+async def usage(services: ServicesDep, period: Period = "7d") -> dict[str, Any]:
+    """Metrics of the LLM calls, live and over ``period`` (the chat's ``/usage`` panel, llm/usage.py)."""
+    return await _usage(services).report(period)
+
+
+@router.get("/usage/calls/{call_id}")
+async def usage_call(services: ServicesDep, call_id: str) -> dict[str, Any]:
+    """One recent call with its prompt, reply and tool calls; kept in memory while the app runs."""
+    call = _usage(services).tracer.find(call_id)
+    if call is None:
+        raise NotFoundError(f"The text of call {call_id!r} is no longer kept")
+    return call.full()
 
 
 @router.get("/status")

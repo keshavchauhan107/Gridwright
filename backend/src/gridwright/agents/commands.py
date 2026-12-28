@@ -341,6 +341,17 @@ ALIAS_STUDY = {
     "thd": "harmonics",
 }
 
+
+def _usage(a: Args) -> Plan:
+    from gridwright.llm.usage import PERIODS
+
+    word = a.text.lower() or "7d"
+    period = {"day": "today", "week": "7d", "month": "30d"}.get(word, word)
+    if period not in PERIODS:
+        raise CommandError(f"the period is one of {', '.join(PERIODS)}")
+    return "info", {"topic": "usage", "words": [period]}
+
+
 C = Command
 COMMANDS: list[Command] = [
     # about the system (answers from live data, no study)
@@ -423,6 +434,15 @@ COMMANDS: list[Command] = [
         "/model",
         lambda a: ("info", {"topic": "model"}),
         ("models",),
+    ),
+    C(
+        "usage",
+        "/usage [today | 7d | 30d | all]",
+        "AI metrics, live: calls, tokens, speed, failures, models, tools, and each call's prompt and reply",
+        "About",
+        "/usage today",
+        _usage,
+        ("metrics",),
     ),
     C(
         "context",

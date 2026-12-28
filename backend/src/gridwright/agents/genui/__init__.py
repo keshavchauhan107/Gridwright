@@ -179,6 +179,10 @@ class UiBuilder:
             self.block(f"examples:{topic}", self.card(topic.capitalize(), [self.actions(*buttons)]),
                        limit=max(MAX_BLOCKS, len(groups)))  # fmt: skip
 
+    def usage(self, period: str) -> None:
+        """The live panel of ``/usage`` (a chat-shell component: the LLM is not offered it)."""
+        self.block("usage", self.node("UsagePanel", period))
+
     # ------------------------------------------------------------------ tool results
     def from_tool(self, name: str, result: dict[str, Any]) -> None:
         """Add a block for a successful tool result; tools without a view are ignored."""

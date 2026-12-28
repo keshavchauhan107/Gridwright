@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -429,6 +430,10 @@ async def test_rulebook_and_validation_history_in_database(settings: Settings, c
             {"model": "m1", "purpose": "planner", "total_tokens": 80, "latency_ms": 300, "status": "ok"}
         )
         assert await log.summary() == [{"model": "m1", "calls": 2, "tokens": 200, "avg_latency_ms": 600}]
+        calls = await log.calls(None, 10)
+        assert [(c.total_tokens, c.ok) for c in calls] == [(80, True), (120, True)]  # newest first
+        since = calls[0].at - timedelta(minutes=1)
+        assert len(await log.calls(since, 1)) == 1 and not await log.calls(since + timedelta(hours=1), 10)
     finally:
         await services.close()
 

@@ -503,3 +503,85 @@ export interface DeviceProperty extends PropertyDef {
 }
 
 export interface SketchSymbol { key: string; label: string; cim_class: string; platform: string; terminals: number | 'many'; required: string[] }
+
+export type UsagePeriod = 'today' | '7d' | '30d' | 'all';
+
+/** Counts, tokens and times of a group of AI calls; times are of answered calls only, null without any. */
+export interface UsageFigures {
+  calls: number;
+  errors: number;
+  error_pct: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  avg_ms: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  max_ms: number | null;
+}
+
+/** One AI call. `id` is null for calls of an earlier run of the app: their text was not kept. Times in epoch seconds. */
+export interface LlmCall {
+  id: string | null;
+  at: number;
+  model: string;
+  provider: string;
+  purpose: string;
+  status: 'running' | 'ok' | 'error' | 'cancelled';
+  ms: number;
+  first_token_ms: number | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost: number | null;
+  error: string | null;
+  question: string | null;
+  turn: string | null;
+}
+
+export interface LlmCallDetail extends LlmCall {
+  messages: { role: string; text: string }[];
+  tools_offered: string[];
+  reply: string;
+  reasoning: string;
+  tool_calls: { name: string; arguments: string }[];
+  finish_reason: string;
+  attempts: string[];
+}
+
+/** GET /chat/usage (backend llm/usage.py). */
+export interface LlmUsage {
+  period: UsagePeriod;
+  /** memory: no database, so the history starts with the app. */
+  source: 'database' | 'memory';
+  truncated: boolean;
+  now: number;
+  live: {
+    running: LlmCall[];
+    calls_last_minute: number;
+    tokens_last_minute: number;
+    started_at: number;
+    calls: number;
+    errors: number;
+    tokens: number;
+    cost: number | null;
+  };
+  totals: UsageFigures;
+  series: { step: 'hour' | 'day' | 'week'; points: { at: number; calls: number; errors: number; total_tokens: number; p50_ms: number | null }[] };
+  models: (UsageFigures & { model: string; last_at: number })[];
+  purposes: (UsageFigures & { purpose: string; last_at: number })[];
+  tools: { tool: string; calls: number; errors: number; p50_ms: number; max_ms: number }[];
+  /** Equal failures of a model counted together, `at` the latest. */
+  errors: { at: number; model: string; error: string; count: number }[];
+  calls: LlmCall[];
+  keys: {
+    provider: string;
+    key: string;
+    requests: number;
+    cooling_down_s: number;
+    free_today?: number;
+    free_last_minute?: number;
+    free_limit_day?: number;
+    free_used_up?: boolean;
+  }[];
+}

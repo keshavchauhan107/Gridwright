@@ -275,6 +275,17 @@ the whole `chat()` call including retries and provider fallback. Failures of the
 `LlmCallRow`; its `summary(since)` aggregation (calls, tokens, average latency per model) is not called by any
 route today.
 
+**Live tracing and `/usage`.** `chat()` wraps `_chat()` in a trace ([trace.py](../../backend/src/gridwright/llm/trace.py)):
+`LlmTracer.start` lists the call as running, and `answered`, `failed` or `cancelled` moves it to the latest 150 calls
+with its messages (pictures and sound only named), reply, reasoning, tool calls, time to the first token and the
+providers that failed first. The `TURN` context variable, set per chat turn, ties calls and tool runs to the user's
+question; `run_step` (agents/narrate.py) times the tools. All of it is in memory only.
+
+`UsageService` ([usage.py](../../backend/src/gridwright/llm/usage.py)) joins this with the rows of
+`PostgresLlmCallLog.calls(since, limit)` for `GET /chat/usage`. The rows of a period are read again after a call ends
+or after 15 s, so the panel can ask every second. Answer times leave failed calls out. Without a database, the history
+is what the tracer holds.
+
 ### 4.9 `GET /api/v1/chat/status`
 
 [chat.py:130](../../backend/src/gridwright/api/v1/chat.py#L130). Response:
@@ -484,3 +495,4 @@ cd backend && uv run pytest tests/unit/test_llm_geo.py -k "Gateway or keys"
 | 2026-12-07 | Free-model fallback: an OpenRouter 402 ("can only afford 2112") switches to `llm_free_models` on the same key instead of cooling all keys down for 60 s (`Provider.free_models`, `_complete(free=...)`); free models are pickable | config.py, llm/gateway.py, tests/unit/test_llm_geo.py |
 | 2026-12-07 | `GRIDWRIGHT_LLM_PROVIDER_ORDER`; OpenRouter is tried first by default (Gemini's free tier answered 503 or hung for 90 s twice per turn, the local proxy was offline: a "hi" took 3 min of fallbacks) | config.py, llm/gateway.py, tests/unit/test_llm_geo.py, tests/conftest.py |
 | 2026-11-13 | 3 s connect timeout for every provider; unreachable providers skipped for 60 s; `llm call` timing logs; `TURN_MODELS` per chat turn | llm/gateway.py, config.py |
+| 2026-12-28 | Calls are traced while they run (`LlmTracer`), and `UsageService` serves metrics for `/usage`: `GET /chat/usage`, `GET /chat/usage/calls/{id}` | llm/trace.py, llm/usage.py, llm/gateway.py, store/postgres_rules.py, services/extensions.py, api/v1/chat.py, agents/narrate.py, agents/service.py |

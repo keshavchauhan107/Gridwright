@@ -19,7 +19,7 @@ OpenRouter and Hugging Face.
   models that take them (left out when none does), strict JSON only where supported, ``reasoning`` per role.
 * **Free allowance** (``llm.allowance``): free OpenRouter requests are counted per key and held back before
   OpenRouter's per-minute and per-day limits; ``FreeAllowanceError`` says so.
-* **Usage tracking** per key and model for cost visibility.
+* **Usage tracking** per key and model for cost visibility; each call is traced while it runs (``llm.trace``).
 * ``ScriptedLLM`` replays canned responses for deterministic tests and agent evals.
 """
 
@@ -42,6 +42,7 @@ from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.llm.allowance import ALLOWANCE_PREFIX, FreeAllowance, FreeAllowanceError
 from gridwright.llm.capabilities import CapabilityRegistry, is_free_model, media_kinds, strip_media
+from gridwright.llm.trace import CallTrace, LlmTracer
 
 log = get_logger(__name__)
 UsageSink = Callable[[dict[str, Any]], Awaitable[None]]  # receives one record per completion
@@ -458,8 +459,10 @@ class LLMGateway:
         settings: Settings,
         transport: httpx.AsyncBaseTransport | None = None,
         usage_sink: UsageSink | None = None,
+        tracer: LlmTracer | None = None,
     ) -> None:
         self.settings = settings
+        self.tracer = tracer  # running and recent calls with their text, for /usage
         self.usage_sink = usage_sink  # e.g. the llm_call table (store.postgres_rules.PostgresLlmCallLog)
         self.providers = build_providers(settings, transport)
         # provider name -> monotonic time until which it is skipped (it could not be reached at all)
@@ -574,6 +577,43 @@ class LLMGateway:
         on_text: TextSink | None = None,
     ) -> LLMResponse:
         """One completion. With ``on_text`` the reply is streamed (no read timeout on long answers)."""
+        tracer: LlmTracer | None = getattr(self, "tracer", None)
+        trace = tracer.start(role, messages, tools) if tracer else None
+        try:
+            result = await self._chat(
+                messages,
+                tools=tools,
+                role=role,
+                temperature=temperature,
+                json_schema=json_schema,
+                max_tokens=max_tokens,
+                on_text=trace.watch(on_text) if trace and on_text else on_text,
+                trace=trace,
+            )
+        except asyncio.CancelledError:
+            if tracer and trace:
+                tracer.cancelled(trace)
+            raise
+        except Exception as exc:
+            if tracer and trace:
+                tracer.failed(trace, str(exc) or type(exc).__name__)
+            raise
+        if tracer and trace:
+            tracer.answered(trace, result)
+        return result
+
+    async def _chat(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: list[dict[str, Any]] | None,
+        role: Role,
+        temperature: float | None,
+        json_schema: dict[str, Any] | None,
+        max_tokens: int | None,
+        on_text: TextSink | None,
+        trace: CallTrace | None,
+    ) -> LLMResponse:
         body: dict[str, Any] = {
             "messages": list(messages),
             "temperature": self.settings.llm_temperature if temperature is None else temperature,
@@ -600,7 +640,7 @@ class LLMGateway:
         reasoning: bool | None = getattr(self.settings, f"llm_reasoning_{role}", None)
         kinds = media_kinds(messages)
         started = time.monotonic()
-        errors: list[str] = []
+        errors: list[str] = trace.attempts if trace else []
         allowance_used_up = False
         # (provider, request, models, key) whose key offered a shortened reply while a fallback remained
         short_credit: list[tuple[Provider, dict[str, Any], list[str], _KeyState]] = []
@@ -635,6 +675,8 @@ class LLMGateway:
                     request["models"] = chosen
                 elif on_text is not None:
                     request["stream_options"] = {"include_usage": True}
+                if trace:
+                    trace.trying(provider.name, chosen[0])
                 try:
                     result = await self._complete(
                         provider,

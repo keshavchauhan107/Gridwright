@@ -24,6 +24,7 @@ from gridwright.db.models import (
     ValidationRunRow,
 )
 from gridwright.db.session import transaction
+from gridwright.llm.usage import Call
 from gridwright.rules.base import Finding, Severity
 from gridwright.rules.repository import RuleChange, RulePatch, ValidationRun, apply_patch, merge
 from gridwright.rules.rulebook import ParameterInfo, Reference, Rulebook, RuleDefinition
@@ -289,6 +290,22 @@ class PostgresLlmCallLog:
     async def __call__(self, call: dict[str, Any]) -> None:
         async with transaction(self.sessions) as session:
             session.add(LlmCallRow(**call))
+
+    async def calls(self, since: dt.datetime | None, limit: int) -> list[Call]:
+        """The newest calls since ``since``, newest first (``llm.usage.History``)."""
+        r = LlmCallRow
+        stmt = select(
+            r.created_at, r.model, r.purpose, r.prompt_tokens, r.completion_tokens, r.total_tokens,
+            r.latency_ms, r.status, r.error,
+        ).order_by(r.created_at.desc(), r.id.desc()).limit(limit)  # fmt: skip
+        if since is not None:
+            stmt = stmt.where(r.created_at >= since)
+        async with self.sessions() as session:
+            rows = (await session.execute(stmt)).all()
+        return [
+            Call(at, model, purpose or "other", prompt, completion, total, ms, status == "ok", error)
+            for at, model, purpose, prompt, completion, total, ms, status, error in rows
+        ]
 
     async def summary(self, since: dt.datetime | None = None) -> list[dict[str, Any]]:
         stmt = select(

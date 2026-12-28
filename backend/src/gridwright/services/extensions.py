@@ -17,6 +17,8 @@ from gridwright.knowledge.embedding import Embedder, HashingEmbedder, OpenAIComp
 from gridwright.knowledge.repository import PostgresKnowledgeRepository
 from gridwright.knowledge.service import KnowledgeService
 from gridwright.llm.gateway import LLMClient, LLMGateway
+from gridwright.llm.trace import LlmTracer
+from gridwright.llm.usage import UsageService
 from gridwright.services.container import Services
 from gridwright.services.database import postgres_store
 from gridwright.services.web_search import WebSearch
@@ -61,10 +63,12 @@ def attach_extensions(app: FastAPI, services: Services, llm: LLMClient | None = 
         threads = FileThreadStore(settings.workspace_file.with_name("threads.json"))
         attachments = FileAttachmentStore(settings.workspace_file.with_name("attachments"))
         sketch_store = FileSketchStore(settings.workspace_file.with_name("sketches"))
-    if llm is None and settings.llm_enabled:
-        from gridwright.store.postgres_rules import PostgresLlmCallLog
+    from gridwright.store.postgres_rules import PostgresLlmCallLog
 
-        llm = LLMGateway(settings, usage_sink=PostgresLlmCallLog(store.sessions) if store else None)
+    call_log = PostgresLlmCallLog(store.sessions) if store else None
+    tracer = LlmTracer()
+    if llm is None and settings.llm_enabled:
+        llm = LLMGateway(settings, usage_sink=call_log, tracer=tracer)
     chat = ChatService(services, geo, knowledge, threads, llm, attachments)
     web = WebSearch(settings)
     closers: list[Any] = [geo.close, web.close]
@@ -78,6 +82,10 @@ def attach_extensions(app: FastAPI, services: Services, llm: LLMClient | None = 
             "chat": chat,
             "threads": threads,
             "llm": llm,
+            "tracer": tracer,  # agents/narrate.py times the tools with it
+            "usage": UsageService(
+                tracer, call_log.calls if call_log else None, getattr(llm, "key_stats", None)
+            ),
             "closers": closers,
             "sketches": SketchService(services, sketch_store),  # vision detector from extras["llm"]
         }
