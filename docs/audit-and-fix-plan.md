@@ -110,7 +110,11 @@ Both runs converged in four iterations and balanced to the displayed precision. 
 
 ## 5. Strengthen the system after the immediate fixes
 
-- [ ] **D1 · Make automated checks repeatable.** Add Study, Vision and Voice jobs to [CI](../.github/workflows/ci.yml). Run the frontend package scripts, then test the built app with Chrome and Playwright. Fail the required browser job if its dependencies are missing. Resolve the Study helper import at `tests/test_phase10.py:131` by packaging or relocating the shared helper. Verify both pytest entry points collect and pass the same tests.
+- [x] **D1 · Make automated checks repeatable.** Verified on GitHub Actions on 2 January 2027.
+
+**Change.** [CI](../.github/workflows/ci.yml) now has jobs for Study, Vision, Voice and Relay. The frontend job runs the package scripts, including all three test suites and the type checks. A browser job then tests that build in Chrome. It sets `GRIDWRIGHT_E2E_REQUIRED=1`, so a missing Chrome, Playwright or build fails the job. Local runs still skip. The Study helper moved to `tests/contract_checks.py`, which both pytest entry points can import. Python jobs install with `--locked` and fail on an outdated lock file.
+
+**Verification.** All nine jobs passed on commit 6a08a7c. Study's two entry points collect the same 141 tests, with 137 passed and 4 skipped locally. With the build or Chrome made unavailable, the browser tests failed in required mode and skipped otherwise. Study has no type check yet: `mypy src` reports 111 errors. Vision has no linter configured.
 
 - [ ] **D2 · Make results traceable.** Extend A1 with a persistent network revision or input hash, run ID, solver version, assumptions and timestamp. Preserve older runs as history. Separate selection, geometry caching, validation and study state incrementally. Verify that opening an old result after editing offers a rerun and cannot overwrite the current result.
 
