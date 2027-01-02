@@ -15,6 +15,13 @@ header `X-API-Key`. Interactive documentation of the running service: `/docs`.
 | `GET /v1/scenes/{id}/assumptions` | Every rule that filled a gap in the data, with how often |
 | `GET /v1/scenes/{id}/assumptions/{rule}?offset=&limit=` | The elements it was used for |
 | `GET /v1/scenes/{id}/clearances?feeder=&rule=&online=&offset=&limit=` | Where conductors are too close to the ground or to buildings |
+| `POST /v1/captures?wait=&…` | Add a [capture](#captures); the body is the file |
+| `GET /v1/captures`, `/v1/captures/{capture_id}?wait=` | All captures, or one, with the progress of its import |
+| `GET /v1/captures/room?bytes=` | Whether a file of this size can be taken: ask before sending it |
+| `PATCH /v1/captures/{capture_id}` | Change `name`, `credit`, `licence` or `source_url` |
+| `PUT /v1/captures/{capture_id}/placement?save=` | Put a capture in its place |
+| `DELETE /v1/captures/{capture_id}` | Delete it (204). It cannot be made again without its file |
+| `GET /v1/captures/{capture_id}/tileset.json`, `/v1/captures/{capture_id}/t/{name}` | Its files ([tiles.md](tiles.md#captures)). Tiles never change; `tileset.json` does when the capture is placed |
 | `GET /v1/terrain`, `/v1/terrain/{z}/{x}/{y}.png` | Elevation tiles for the map: TileJSON and PNG (terrarium encoding, 256 pixels, up to zoom 15) |
 | `GET /v1/assets`, `/v1/credits` | The shapes with their licences; everything that has to be named beside a scene |
 
@@ -149,6 +156,48 @@ is made again after ten minutes.
 
 High-voltage lines belong to no feeder; they are in the report of the whole scene.
 
+## Captures
+
+`POST /v1/captures` takes a file with Gaussian splats (PLY, SPZ or SOG) as its body, not as a form. What is known about it stands in
+the address:
+
+| Parameter | Meaning |
+|---|---|
+| `name`, `credit`, `licence`, `source_url` | Shown with the capture |
+| `up` | The axis of the file that is up: `x`, `-x`, `y`, `-y`, `z`, `-z` or `auto` (default) |
+| `scale` | Metres for a unit of the file (default 1) |
+| `pixel` | Metres on the ground that a pixel of the photos covered; told from the splats if it is missing |
+| `lon`, `lat` | Where the place is, roughly |
+| `georeferenced` | `true`: `lon` and `lat` are the place of the file's origin, and its axes point east, north and up |
+| `wait` | Seconds to wait for the import, up to 300 |
+
+The import runs in the background, one after the other: the answer is 202 with `status` `queued` or `preparing`, `step` and
+`progress` (0 to 1). When it is `done`, the capture has `counts`, `bytes`, its `outline` and `area` (metres from its
+origin, x east, y north) and `axes`: a point of the file is at `scale · rotation · p + shift`. The same file with the same options
+is prepared once (`reused: true`).
+
+**Placing.** Either from points that were found in the capture (`at`, metres) and in the network, or as it is given
+(`lon`, `lat`, and optionally `turn` in degrees anticlockwise and `scale`):
+
+```json
+{"points": [{"at": [61.6, 86.1, 1.0], "lon": -93.4151, "lat": 45.0359, "name": "Transformer T1"}]}
+```
+
+Two points give place, turn and size with the least squares; one only moves the capture. `save=false` changes nothing and only tells how
+it would be. The answer is the capture with
+
+| Field of `placement` | Meaning |
+|---|---|
+| `lon`, `lat`, `height`, `turn`, `scale` | Where its origin lies and how it is turned. The height comes from the elevation model |
+| `by` | `points`, `photos` (georeferenced) or `hand` |
+| `points[].error_m`, `east_m`, `north_m` | How far the capture is off at this point |
+| `points[].without_it_m` | How far it would be off there if only the other points were used, from four points on. The better measure |
+| `points[].above_ground_m` | Height of the point over the ground of the capture |
+| `rms_m`, `worst_m`, `enough_points` | Over all points; with fewer than four they say nothing |
+
+`bounds` and `on_map` say where it lies on the map. **`GET /v1/terrain` changes with every placed capture**, because its ground joins
+the elevation model, and scenes there are built anew.
+
 ## Errors
 
 Every error has the same body: `{"error": code, "message": text, "details"?: {…}}`.
@@ -158,7 +207,9 @@ Every error has the same body: `{"error": code, "message": text, "details"?: {�
 | `invalid_request` | 422 | The scene request does not match the contract; `details.errors` names the fields |
 | `unauthorised` | 401 | Missing or wrong `X-API-Key` |
 | `not_found` | 404 | No such scene, element, tile or key |
-| `not_ready` | 409 | The scene is not finished |
+| `not_ready` | 409 | The scene or capture is not finished |
+| `too_large` | 413 | The file is larger than `GRIDWRIGHT_3D_CAPTURE_MB` |
+| `no_room` | 507 | Too little room on the disk: five times the size of the file and 500 MB must be free |
 | `scene_error` | 500 | For example, the rules file cannot be read |
 
 A build that fails does not answer with an error status: the scene's `status` is `failed` and its `error` has one of
@@ -182,6 +233,8 @@ project folder.
 | `GRIDWRIGHT_3D_SCENES_DIR`, `GRIDWRIGHT_3D_TILES_DIR` | `~/.cache/gridwright-3d/scenes`, `…/tiles` | Caches: finished scenes, map tiles (kept for 30 days). What is missing is made or fetched again |
 | `GRIDWRIGHT_3D_SCENES_KEEP` | `30` | Scenes that are kept |
 | `GRIDWRIGHT_3D_WORKERS` | `1` | Scenes built at the same time; each needs up to 2 GB for a large network |
+| `GRIDWRIGHT_3D_CAPTURES_DIR` | `~/.gridwright-3d/captures` | Captures with the files they were made from. Not a cache: what is deleted there is gone |
+| `GRIDWRIGHT_3D_CAPTURE_MB` | `4000` | Largest file that can be added |
 | `GRIDWRIGHT_3D_RULES_FILE` | `defaults/construction.yaml` | Construction rules |
 | `GRIDWRIGHT_3D_LIBRARY_FILE` | `assets/library.yaml` | List of the shapes with their licences |
 
@@ -192,3 +245,7 @@ project folder.
 | `gridwright-3d serve [--host] [--port]` | Run the service |
 | `gridwright-3d build REQUEST.json FOLDER` | Build one scene into a folder, without the service |
 | `gridwright-3d parts` | List the shapes and check the library; exit code 1 if one may not be passed on |
+| `gridwright-3d capture make PHOTOS` | A capture from photos, with COLMAP and Brush ([guide](captures.md#make-the-capture)). `GRIDWRIGHT_3D_COLMAP` and `GRIDWRIGHT_3D_BRUSH` in the environment say where they are |
+| `gridwright-3d capture add FILE` | Add a file with splats |
+| `gridwright-3d capture demo` | Fetch and add the example |
+| `gridwright-3d capture list`, `capture delete ID` | Show and remove captures |

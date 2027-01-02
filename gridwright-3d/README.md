@@ -43,7 +43,7 @@ Schematic.
 
 Every pole, line and device in a scene is an element of the network, with its own id. Place, height, material and
 strength of the poles come from the data. What the data does not say is filled in from construction standards, and each
-of these values is listed: `GET /v1/scenes/{id}/assumptions`, or "What is assumed?" in the app.
+of these values is listed: `GET /v1/scenes/{id}/assumptions`, or **Assumptions** in the app.
 
 The rules are numbers in one file, [`defaults/construction.yaml`](defaults/construction.yaml), each group with its
 source. They follow Brazilian standards. For another country, change a copy and point `GRIDWRIGHT_3D_RULES_FILE` to it.
@@ -90,6 +90,14 @@ Read a finding as "look here", not as "this is wrong":
   assistant in the app always includes them; a scene opened by hand has the feeders that are shown.
 - Conductors inside a substation are not checked.
 
+## Captures
+
+Real places can be shown under the network, as they were photographed from all sides (Gaussian splats): trees, façades and
+access that the data does not have. `gridwright-3d capture demo` fetches an example; `capture make` makes one from a folder of photos
+with COLMAP and Brush, without an NVIDIA card. In the app, a capture is put in its place by clicking the same things in
+the photographs and in the model, and the app says how exact that is. **The [guide](docs/captures.md) explains taking photos,
+permissions, blurring, making and placing.**
+
 ## Parts
 
 All shapes are made by the project's own code in [`parts/`](src/gridwright_3d/parts/), in their real size and with few
@@ -107,7 +115,8 @@ library file with an example of its sizes.
 gridwright-3d/
 ├── defaults/construction.yaml   construction practice as numbers, with sources
 ├── assets/library.yaml          all parts, their origin and licence
-├── docs/                        api.md, tiles.md, contracts/
+├── assets/demo-capture.yaml     where the demonstration capture comes from
+├── docs/                        api.md, tiles.md, captures.md, contracts/
 ├── src/gridwright_3d/
 │   ├── model.py          the scene request
 │   ├── assemble.py       network, grid and equipment → scene
@@ -126,8 +135,15 @@ gridwright-3d/
 │   ├── surroundings.py, vector_tiles.py    streets and buildings from map tiles
 │   ├── reports.py, wording.py              clearance reports and their texts
 │   ├── store.py, jobs.py                   finished scenes on disk; building them in the background
+│   ├── captures/         photographed places
+│   │   ├── formats.py, splats.py           reads PLY, SPZ and SOG
+│   │   ├── upright.py, ground.py, clean.py    which way is up, the edge and the ground, what cannot be seen
+│   │   ├── tiles.py                        levels of detail, 3D Tiles with KHR_gaussian_splatting
+│   │   ├── place.py                        place from matched points, its errors, joining the ground
+│   │   ├── make.py, colmap.py              photos → splats
+│   │   └── prepare.py, store.py, commands.py  the import in the background, captures on disk, command line
 │   └── api.py, cli.py, config.py, errors.py, log.py
-├── tests/                made-up data only ("Riverside"), no internet
+├── tests/                made-up data only ("Riverside", a yard of splats), no internet
 └── tools/contracts.py    writes the JSON Schema of the scene request
 ```
 
@@ -141,10 +157,6 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 - After a change to `model.py`, run `uv run python tools/contracts.py`. After a change to the tile format, run
   `uv run python -m tests.browser_fixture`, which writes the sample tile that the app's tests read. Tests fail until you do.
 - Raise `SCENE_FORMAT` in `jobs.py` when the same request gives another scene than before, and `REPORT_FORMAT` in
-  `reports.py` when the same scene gives another clearance report. Stored results are then made again.
+  `reports.py` when the same scene gives another clearance report. Stored results are then made again. Raise `CAPTURE_FORMAT`
+  in `captures/prepare.py` when the same file gives other tiles; captures then have to be added again.
 - Never use names or ids of a real network in code, tests or docs ([CONTRIBUTING](../CONTRIBUTING.md)).
-
-## Not built
-
-Gaussian splats of real places behind the scene (phase 5 of the [plan](../docs/gridwright-3d-plan.md)): they need a place that may
-be photographed and a computer with an NVIDIA GPU.

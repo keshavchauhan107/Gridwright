@@ -4,12 +4,13 @@ import { DecimalPipe } from '@angular/common';
 import { rowsOf, titleOf } from './elements';
 import { ElementRef } from './engine/glb';
 import { PANEL_STYLES } from './panel-styles';
-import { Assumption, Clearance, Credit, ElementDetail, PlacedElement, SceneApi, SceneInfo } from './scene-api';
+import { Assumption, CaptureInfo, Clearance, Credit, ElementDetail, PlacedElement, SceneApi, SceneInfo } from './scene-api';
+import { SceneCapturesComponent } from './scene-captures.component';
 import { SceneClearancesComponent } from './scene-clearances.component';
 import { Ground } from './scene-map';
 
-/** What is open beside the scene: how it is shown, what in it was derived, or where conductors are too close. */
-export type ScenePanel = 'settings' | 'assumed' | 'clearances' | null;
+/** What is open beside the scene: how it is shown, what in it was derived, where conductors are too close, or photographs. */
+export type ScenePanel = 'settings' | 'assumed' | 'clearances' | 'captures' | null;
 
 const PAGE = 20;
 
@@ -17,7 +18,7 @@ const PAGE = 20;
 @Component({
   selector: 'app-scene-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DecimalPipe, SceneClearancesComponent],
+  imports: [DecimalPipe, SceneClearancesComponent, SceneCapturesComponent],
   template: `
     @if (detail(); as d) {
       <section class="panel card" data-testid="scene-element" [attr.data-kind]="d.kind" [attr.data-id]="d.id" aria-label="Selected element">
@@ -53,6 +54,9 @@ const PAGE = 20;
     }
     @if (open() === 'clearances') {
       <app-scene-clearances [scene]="scene()" [feeder]="feeder()" [feeders]="feeders()" (show)="clearance.emit($event)" (closed)="closed.emit()" />
+    }
+    @if (open() === 'captures') {
+      <app-scene-captures [centre]="centre()" (go)="capture.emit($event)" (closed)="closed.emit()" />
     }
     @if (open() === 'assumed') {
       <section class="panel" data-testid="scene-assumed" aria-label="What is assumed">
@@ -117,8 +121,11 @@ export class ScenePanelComponent {
   readonly buildings = model.required<boolean>();
   readonly lowVoltage = model.required<boolean>();
   readonly phases = model.required<boolean>();
+  /** Where the map looks. */
+  readonly centre = input.required<() => [number, number]>();
   readonly show = output<PlacedElement>();
   readonly clearance = output<Clearance | null>();
+  readonly capture = output<CaptureInfo>();
   readonly dismiss = output<void>();
   readonly closed = output<void>();
 

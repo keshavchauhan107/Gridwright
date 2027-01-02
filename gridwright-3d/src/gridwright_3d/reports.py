@@ -19,7 +19,7 @@ from gridwright_3d.clearance import BUILDING, THROUGH, VOLTAGES, ClearanceCheck,
 from gridwright_3d.rules import Rules
 from gridwright_3d.store import SceneStore
 from gridwright_3d.surroundings import USUAL_HEIGHT, TileSource
-from gridwright_3d.terrain import ElevationModel
+from gridwright_3d.terrain import Elevations
 from gridwright_3d.wording import advice, distance, doubts, span
 
 log = structlog.get_logger("gridwright_3d.reports")
@@ -35,10 +35,8 @@ def _read(path: Path, changed: float) -> dict[str, Any]:
 
 
 class ClearanceReports:
-    def __init__(
-        self, store: SceneStore, rules: Rules, ground: ElevationModel | None, source: TileSource | None
-    ) -> None:
-        self.store, self.rules, self.ground, self.source = store, rules, ground, source
+    def __init__(self, store: SceneStore, rules: Rules, elevations: Elevations, source: TileSource | None) -> None:
+        self.store, self.rules, self.elevations, self.source = store, rules, elevations, source
         self.one_at_a_time = threading.Lock()  # a check keeps the processor busy for seconds
 
     def page(
@@ -89,7 +87,8 @@ class ClearanceReports:
         if feeder is not None:
             its = [names[n]["feeder"] == feeder for n in conductors.feature.tolist()]
             conductors = conductors.only(np.flatnonzero(np.array(its, dtype=bool)))
-        check = ClearanceCheck(conductors, self.rules, self.ground)
+        ground, _ = self.elevations.now()
+        check = ClearanceCheck(conductors, self.rules, ground)
         near = check.surroundings(source) if source and len(conductors.feature) else None
         found = check.run(near) if len(conductors.feature) else []
         for f in found:
@@ -108,10 +107,10 @@ class ClearanceReports:
             "scene": scene_id,
             "seconds": round(time.perf_counter() - started, 1),
             "spans": spans,
-            "terrain": bool(self.ground),
+            "terrain": bool(ground),
             "surroundings": {"used": bool(near and near.tiles), "missing": near.missing if near else 0},
             "sources": {v: self.rules.sources[s] for v, s in self.rules.data["clearances"]["sources"].items()},
-            "notes": self._notes(bool(near and near.tiles)),
+            "notes": self._notes(bool(near and near.tiles), terrain=bool(ground)),
             "findings": found,
         }
         log.info("clearances checked", scene_id=scene_id, feeder=feeder, seconds=report["seconds"], findings=len(found))
@@ -133,7 +132,7 @@ class ClearanceReports:
             if n in count
         ]
 
-    def _notes(self, surroundings: bool) -> list[str]:
+    def _notes(self, surroundings: bool, *, terrain: bool) -> list[str]:
         """What the distances rest on."""
         low, high = (self.rules.data["heat"][kind]["hot"] for kind in ("bare", "high"))
         notes = [
@@ -141,7 +140,7 @@ class ClearanceReports:
             f"high voltage at {high} °C",
             "Where a line hangs on its poles, and how much it sags, comes from construction standards",
         ]
-        if self.ground:
+        if terrain:
             notes.append(
                 "The ground comes from an elevation model of about 30 m resolution, which is some metres too high near "
                 "trees and houses"

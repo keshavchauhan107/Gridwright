@@ -21,5 +21,10 @@ export const PANEL_STYLES = `
   .element, .next { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 3px 0 3px 14px; font: inherit; cursor: pointer; }
   .element { color: #1c5fa8; overflow: hidden; text-overflow: ellipsis; }
   .element:hover { background: #f3f5f7; }
-  .next { color: var(--brand); font-weight: 600; }
+  .next, .plain { color: var(--brand); font-weight: 600; }
+  .plain, .main { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; cursor: pointer; align-self: flex-start; }
+  .main { padding: 6px 12px; border-radius: 7px; background: var(--brand); color: #fff; }
+  .main:disabled { opacity: .5; cursor: default; }
+  input[type=text] { width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid #d5dadf; border-radius: 6px; font: inherit; }
+  input[type=file] { width: 100%; font: inherit; }
 `;

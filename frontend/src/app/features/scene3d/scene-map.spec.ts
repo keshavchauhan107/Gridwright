@@ -1,6 +1,8 @@
 import type { FeatureCollection, GeoFeature, StudyOverlay } from '../../core/models';
-import { Clearance } from './scene-api';
-import { ABOVE, compareLess, followGround, groundFor, groundLines, sceneStyle } from './scene-map';
+import { CaptureInfo, Clearance, Terrain } from './scene-api';
+import {
+  ABOVE, buildingsFilter, changeGround, compareLess, creditsOf, followGround, groundFor, groundLines, sceneStyle,
+} from './scene-map';
 
 const collection = (...features: Partial<GeoFeature>[]) => ({ type: 'FeatureCollection', bbox: null, properties: {}, features }) as FeatureCollection;
 const line = (layer: string, id: string, feeder: string, more = {}): GeoFeature =>
@@ -16,11 +18,13 @@ describe('the map a scene stands on', () => {
       route: [[0, 0], [2, 2]],
       study: null,
       clearance: null,
+      captured: [],
+      points: [],
     });
     expect(lines.features.map((f) => [f.properties['kind'], f.properties['id']])).toEqual([
       ['hv', 'H1'], ['line', 'S1'], ['cable', 'C1'], ['route', undefined],
     ]);
-    expect(groundLines({ feeders: [], overview: null, grid: null, details: [null], route: null, study: null, clearance: null }).features).toEqual([]);
+    expect(groundLines({ feeders: [], overview: null, grid: null, details: [null], route: null, study: null, clearance: null, captured: [], points: [] }).features).toEqual([]);
   });
 
   it('colours lines, cables and nodes of the studied feeder as the map does, and marks open switches', () => {
@@ -38,7 +42,7 @@ describe('the map a scene stands on', () => {
         point('device', 'SW1', 'RVS-01', { state: 'open' }), point('device', 'SW2', 'RVS-01', { state: 'closed' })),
       collection(section('S1', 'RVS-02', 'cable')), // the same id in another feeder
     ];
-    const { features } = groundLines({ feeders: [], overview: null, grid: null, details, route: null, study, clearance: null });
+    const { features } = groundLines({ feeders: [], overview: null, grid: null, details, route: null, study, clearance: null, captured: [], points: [] });
     expect(features.map((f) => [f.properties['kind'], f.properties['id'] ?? f.properties['label'], f.properties['colour']])).toEqual([
       ['cable', 'C1', '#00ff00'], ['study', 'S1', '#ff0000'], ['study', 'C1', '#00ff00'], ['value', 'N1', '#00ff00'], ['open', 'SW1', undefined],
       ['cable', 'S1', undefined], ['marker', 'lowest 0.900 pu', undefined],
@@ -47,7 +51,8 @@ describe('the map a scene stands on', () => {
 
   it('measures from the ground to a conductor that hangs too low, and on to where it should be', () => {
     const at = (more: Partial<Clearance>) => groundLines({ feeders: [], overview: null, grid: null, details: [], route: null, study: null,
-      clearance: { lonlat: [-50, -60], text: '4.2 m above the ground, 6 m needed', distance_m: 4.2, required_m: 6, span_m: 35, ...more } as Clearance }).features;
+      clearance: { lonlat: [-50, -60], text: '4.2 m above the ground, 6 m needed', distance_m: 4.2, required_m: 6, span_m: 35, ...more } as Clearance,
+      captured: [], points: [] }).features;
     const [marker, now, missing] = at({});
     expect(marker.properties).toMatchObject({ kind: 'marker', label: '4.2 m above the ground, 6 m needed' });
     expect([now, missing].map((f) => [f.properties['kind'], f.properties['base'], f.properties['top']])).toEqual([['measure', 0, 4.2], ['measure', 4.2, 6]]);
@@ -116,6 +121,41 @@ describe('the map a scene stands on', () => {
     expect(tiles._renderableTilesKeys).toBe(all);
     // another version of MapLibre
     for (const other of [null, {}, { tileManager: {} }, { tileManager: { _getTerrainCoordsForRegularTile: 1 } }]) compareLess({ terrain: other } as never);
+  });
+
+  it('outlines photographed places, numbers the points of one that is being placed, and leaves its buildings out', () => {
+    const ring: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 0]];
+    const { features } = groundLines({ feeders: [], overview: null, grid: null, details: [], route: null, study: null, clearance: null,
+      captured: [ring], points: [{ at: [0.5, 0.5], label: '1' }] });
+    expect(features.map((f) => [f.properties['kind'], f.geometry.type, f.properties['label']])).toEqual([
+      ['capture', 'LineString', undefined], ['marker', 'Point', '1'],
+    ]);
+    expect(JSON.stringify(buildingsFilter([ring]))).toContain('MultiPolygon');
+    expect(buildingsFilter([])).toEqual(['!=', ['get', 'hide_3d'], true]);
+  });
+
+  it('names who made the captures, whatever stands in their credit', () => {
+    const by = (credit: string) => ({ credit }) as CaptureInfo;
+    expect(creditsOf([by('Somebody. https://example.org/a'), by('Somebody. https://example.org/a'), by('<img src=x>'), by('')]))
+      .toBe('<a href="https://example.org/a" target="_blank" rel="noopener">Somebody.</a> | &lt;img src=x&gt;');
+  });
+
+  it('puts another ground under an open map', () => {
+    const told: unknown[] = [];
+    const there = new Set(['relief', 'ground']);
+    const map = {
+      setTerrain: (t: unknown) => told.push(t), getLayer: (id: string) => there.has(id), getSource: (id: string) => there.has(id),
+      removeLayer: (id: string) => told.push(`- layer ${id}`), removeSource: (id: string) => told.push(`- ${id}`),
+      addSource: (id: string, s: { tiles: string[] }) => told.push(`+ ${id} ${s.tiles[0]}`),
+      addLayer: (l: { id: string }, before: string) => told.push(`+ layer ${l.id} below ${before}`), setSourceTileLodParams: () => told.push('coarser'),
+    };
+    changeGround(map as never, { tiles: ['new'], tileSize: 256, maxzoom: 15, bounds: [0, 0, 1, 1], attribution: '' } as unknown as Terrain, 'map');
+    expect(told).toEqual([null, '- layer relief', '- ground', '- relief', '+ ground new', '+ relief new', '+ layer relief below capture',
+      { source: 'ground', exaggeration: 1 }, 'coarser']);
+    told.length = 0;
+    there.clear();
+    changeGround(map as never, null, 'map');
+    expect(told).toEqual([null]);
   });
 
   it('starts on the ground that is most like the map of the 2D view', () => {

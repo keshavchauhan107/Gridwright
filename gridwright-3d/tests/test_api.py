@@ -297,7 +297,7 @@ def test_terrain(client: TestClient) -> None:
 
 
 def test_without_an_elevation_model(tmp_path: Path) -> None:
-    settings = Settings(_env_file=None, scenes_dir=tmp_path)  # type: ignore[call-arg]
+    settings = Settings(_env_file=None, scenes_dir=tmp_path, captures_dir=tmp_path / "captures")  # type: ignore[call-arg]
     with TestClient(create_app(settings, inline=True)) as c:
         assert c.get("/health").json()["terrain"] is False
         assert c.get("/v1/terrain").status_code == 404

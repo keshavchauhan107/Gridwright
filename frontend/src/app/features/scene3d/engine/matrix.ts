@@ -17,6 +17,25 @@ export function multiply(a: ArrayLike<number>, b: ArrayLike<number>): Mat4 {
   return out;
 }
 
+/** What undoes a matrix. */
+export function inverse(m: ArrayLike<number>): Mat4 {
+  // Gauss-Jordan elimination on the rows of the matrix beside the identity
+  const rows = [0, 1, 2, 3].map((r) => [...row(m, r), ...[0, 1, 2, 3].map((k) => (k === r ? 1 : 0))]);
+  for (let c = 0; c < 4; c++) {
+    const best = [...rows.keys()].slice(c).reduce((a, b) => (Math.abs(rows[b][c]) > Math.abs(rows[a][c]) ? b : a));
+    [rows[c], rows[best]] = [rows[best], rows[c]];
+    rows[c] = rows[c].map((x) => x / rows[c][c]);
+    for (let r = 0; r < 4; r++) if (r !== c) rows[r] = rows[r].map((x, i) => x - rows[r][c] * rows[c][i]);
+  }
+  return Float64Array.from({ length: 16 }, (_, i) => rows[i % 4][4 + (i >> 2)]);
+}
+
+/** A point moved by a matrix, with its perspective. */
+export function transform(m: ArrayLike<number>, [x, y, z]: Vec3): Vec3 {
+  const [a, b, c, w] = [0, 1, 2, 3].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+  return [a / w, b / w, c / w];
+}
+
 const row = (m: ArrayLike<number>, r: number) => [m[r], m[4 + r], m[8 + r], m[12 + r]];
 
 /** The point all rays of a perspective matrix pass through: where x, y and w of the result are zero. */
@@ -38,12 +57,14 @@ export function pixelsAtOne(m: ArrayLike<number>, width: number): number {
   return ((Math.hypot(m[0], m[4], m[8]) / depthPerUnit(m)) * width) / 2;
 }
 
-/** The six planes of the view; a point is inside where every plane gives a positive value. */
-export function planes(m: ArrayLike<number>): number[][] {
+/** The six planes of the view, or of one so many times wider and higher; a point is inside where every plane gives a
+ *  positive value. */
+export function planes(m: ArrayLike<number>, wider = 1): number[][] {
   const w = row(m, 3);
   return [0, 1, 2].flatMap((r) => {
     const v = row(m, r);
-    return [w.map((x, i) => x + v[i]), w.map((x, i) => x - v[i])];
+    const by = r < 2 ? wider : 1;
+    return [w.map((x, i) => x * by + v[i]), w.map((x, i) => x * by - v[i])];
   });
 }
 
@@ -52,6 +73,16 @@ export function outside(view: number[][], box: Box): boolean {
   return view.some(
     ([a, b, c, d]) => a * box[a > 0 ? 3 : 0] + b * box[b > 0 ? 4 : 1] + c * box[c > 0 ? 5 : 2] + d < 0,
   );
+}
+
+/** Roughly which part of a box lies inside all planes, from 18 points in it; never nothing. */
+export function shareInside(view: number[][], box: Box): number {
+  let count = 0;
+  for (let i = 0; i < 18; i++) {
+    const at = [((i % 3) + 0.5) / 3, ((i / 9) | 0) / 2 + 0.25, (((i / 3) | 0) % 3) / 3 + 1 / 6].map((t, k) => box[k] + (box[k + 3] - box[k]) * t);
+    if (view.every(([a, b, c, d]) => a * at[0] + b * at[1] + c * at[2] + d > 0)) count++;
+  }
+  return Math.max(count, 0.5) / 18;
 }
 
 export function distance(p: Vec3, box: Box): number {
@@ -101,6 +132,12 @@ export function placeOnMap([lon, lat, height]: Vec3, perMetre: number): Mat4 {
   m[14] = height * perMetre;
   m[15] = 1;
   return m;
+}
+
+/** Longitude, latitude and height of a point given in metres from an origin (x east, y up, z south). */
+export function metresToPlace([lon, lat, height]: Vec3, [x, y, z]: Vec3): Vec3 {
+  const [kx, ky] = radii(lat);
+  return [lon + x / kx / RAD, lat - z / ky / RAD, height + y];
 }
 
 /** A box in the frame of a tile as a box in Mercator coordinates; its heights stay metres. */

@@ -73,6 +73,31 @@ gives for each number:
 A viewer colours, selects and picks by these numbers. `GET /v1/scenes/{id}/elements/{kind}/{id}` tells more about an element
 ([api.md](api.md#one-element)).
 
+## Captures
+
+A [capture](captures.md) is a tileset of its own with one tree of tiles, `refine: REPLACE`. Every tile is a GLB with one node and one
+primitive of mode `POINTS` with
+[`KHR_gaussian_splatting`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_gaussian_splatting), at most
+16,384 splats:
+
+| Attribute | Type |
+|---|---|
+| `POSITION` | 3 × 16 bits, whole steps; the node's `scale` and `translation` make metres of them (`KHR_mesh_quantization`) |
+| `KHR_gaussian_splatting:ROTATION` | 4 × 16 bits normalised (x, y, z, w) |
+| `KHR_gaussian_splatting:SCALE` | 3 × 16 bits, the same steps: standard deviation along each axis |
+| `KHR_gaussian_splatting:OPACITY` | 8 bits normalised |
+| `KHR_gaussian_splatting:SH_DEGREE_0_COEF_0` | 3 × 32-bit float; there are no higher degrees |
+
+The leaves hold every splat once. A coarser tile holds merged ones: neighbours in a cube become one splat with their mean place, spread
+and colour, weighted by the light that they send to the eye. `geometricError` is the side of these cubes in metres. Colours
+are blended as they are displayed (`srgb_rec709_display`).
+
+The root's `transform` puts the capture on the ellipsoid; until it is placed, it is the identity. A viewer of a flat map uses `placement` of
+[`GET /v1/captures/{capture_id}`](api.md#captures) instead.
+
 ## Checked with
 
-The Khronos glTF Validator and the 3D Tiles Validator report no errors. The scenes were also opened in CesiumJS.
+Scenes: the Khronos glTF Validator and the 3D Tiles Validator report no errors. The scenes were also opened in CesiumJS.
+
+Captures (2026-12-28): neither validator knows `KHR_gaussian_splatting` yet. Both call its four attribute names invalid and find
+nothing else. Captures have only been opened in the app, not in another viewer.

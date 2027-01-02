@@ -45,7 +45,8 @@ async def get_scene(services: ServicesDep, scene_id: SceneId, wait: Wait = 0) ->
     return found
 
 
-async def _file(services: Services, request: Request, path: str, **params: Any) -> StreamingResponse:
+async def passed_on(services: Services, request: Request, path: str, **params: Any) -> StreamingResponse:
+    """A file of the 3D service, as it sends it."""
     upstream = await scene_client(services).file(path, request.headers, **params)
     headers = {k: v for k in PASSED_ON if (v := upstream.headers.get(k))}
     return StreamingResponse(
@@ -56,13 +57,13 @@ async def _file(services: Services, request: Request, path: str, **params: Any) 
 @router.get("/scenes/{scene_id}/tileset.json")
 async def tileset(services: ServicesDep, request: Request, scene_id: SceneId) -> StreamingResponse:
     """The scene as 3D Tiles 1.1, which other viewers can open too."""
-    return await _file(services, request, f"/v1/scenes/{scene_id}/tileset.json")
+    return await passed_on(services, request, f"/v1/scenes/{scene_id}/tileset.json")
 
 
 @router.get("/scenes/{scene_id}/parts.bin")
 async def parts(services: ServicesDep, request: Request, scene_id: SceneId) -> StreamingResponse:
     """The shapes all tiles share."""
-    return await _file(services, request, f"/v1/scenes/{scene_id}/parts.bin")
+    return await passed_on(services, request, f"/v1/scenes/{scene_id}/parts.bin")
 
 
 @router.get("/scenes/{scene_id}/t/{name}")
@@ -72,7 +73,7 @@ async def tile(
     scene_id: SceneId,
     name: Annotated[str, Path(pattern=r"^[0-9-]{1,40}\.glb$")],
 ) -> StreamingResponse:
-    return await _file(services, request, f"/v1/scenes/{scene_id}/t/{name}")
+    return await passed_on(services, request, f"/v1/scenes/{scene_id}/t/{name}")
 
 
 @router.get("/scenes/{scene_id}/elements/{kind}/{element_id:path}")
@@ -135,4 +136,4 @@ async def terrain(services: ServicesDep, request: Request) -> dict[str, Any]:
 async def terrain_tile(
     services: ServicesDep, request: Request, z: int, x: int, y: int, v: str | None = None
 ) -> StreamingResponse:
-    return await _file(services, request, f"/v1/terrain/{z}/{x}/{y}.png", v=v)
+    return await passed_on(services, request, f"/v1/terrain/{z}/{x}/{y}.png", v=v)

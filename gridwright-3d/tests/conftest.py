@@ -46,7 +46,7 @@ def tiles(scene: Scene) -> TileSet:
 
 @pytest.fixture
 def settings(tmp_path: Path, elevation: Path) -> Settings:
-    caches = {"scenes_dir": tmp_path / "scenes", "tiles_dir": tmp_path / "tiles"}
+    caches = {"scenes_dir": tmp_path / "scenes", "tiles_dir": tmp_path / "tiles", "captures_dir": tmp_path / "captures"}
     return Settings(_env_file=None, terrain_dir=elevation, surroundings_url=None, **caches)  # type: ignore[call-arg]
 
 

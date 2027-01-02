@@ -7,8 +7,10 @@ pole stands on the drawn ground. GLO-30 is a surface model: near buildings and t
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,9 @@ class _Raster:
     cols: int
     rows: int
     nodata: float | None
+    # the ground of a capture: a small place in detail, with gaps where it says nothing. It is kept in memory, because a
+    # capture may be placed anew at any time
+    capture: NDArray[np.float32] | None = None
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -45,35 +50,42 @@ class _Raster:
 
 
 class ElevationModel:
-    """Every GeoTIFF of a folder. Safe to use from several threads."""
+    """Every GeoTIFF of a folder, and before them the ground of captures. Safe to use from several threads."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path | None, captures: Sequence[Path] = ()) -> None:
         self._rasters: list[_Raster] = []
         self._blocks: OrderedDict[tuple[int, int, int, int], NDArray[np.float32]] = OrderedDict()
         self._lock = threading.Lock()
-        for path in sorted([*folder.glob("*.tif"), *folder.glob("*.tiff")]) if folder.is_dir() else []:
+        files = sorted([*folder.glob("*.tif"), *folder.glob("*.tiff")]) if folder and folder.is_dir() else []
+        for path in (*captures, *files):
             with rasterio.open(path) as src:
                 if src.crs is None or not src.crs.is_geographic or src.count < 1:
                     continue  # not in longitude and latitude
                 t = src.transform
-                self._rasters.append(
-                    _Raster(path, t.c + t.a / 2, t.f + t.e / 2, t.a, -t.e, src.width, src.height, src.nodata)
-                )
+                corner, size = (t.c + t.a / 2, t.f + t.e / 2), (src.width, src.height)
+                own = src.read(1).astype(np.float32) if path in captures else None
+                self._rasters.append(_Raster(path, *corner, t.a, -t.e, *size, src.nodata, own))
+        self._wide = [r for r in self._rasters if r.capture is None]
 
     def __bool__(self) -> bool:
         return bool(self._rasters)
 
     @property
+    def wide(self) -> bool:
+        """Whether there is more than the ground of captures."""
+        return bool(self._wide)
+
+    @property
     def bounds(self) -> tuple[float, float, float, float] | None:
-        """West, south, east, north of all models together."""
+        """West, south, east, north of all models together. Captures count where there is nothing else."""
         if not self._rasters:
             return None
-        b = [r.bounds for r in self._rasters]
+        b = [r.bounds for r in self._wide or self._rasters]
         return min(v[0] for v in b), min(v[1] for v in b), max(v[2] for v in b), max(v[3] for v in b)
 
     # ------------------------------------------------------------------ heights at points
     def at(self, lon: Floats, lat: Floats) -> Floats:
-        """Metres above the geoid at each point; NaN outside the model."""
+        """Metres above the geoid at each point; NaN outside the model. In the gaps of a raster the next one counts."""
         lon, lat = np.asarray(lon, dtype=float), np.asarray(lat, dtype=float)
         out = np.full(lon.shape, np.nan)
         for index, r in enumerate(self._rasters):
@@ -94,9 +106,11 @@ class ElevationModel:
         """Pixels of a model. Just outside it, those of the model next to it; where there is none, those at its edge."""
         out = self._pixels(index, r, np.clip(col, 0, r.cols - 1), np.clip(row, 0, r.rows - 1))
         beside = np.flatnonzero((col < 0) | (col >= r.cols) | (row < 0) | (row >= r.rows))
-        if len(beside) and len(self._rasters) > 1:
+        if len(beside) and r.capture is None and len(self._wide) > 1:
             lon, lat = r.west + col[beside] * r.dx, r.north - row[beside] * r.dy
             for i, other in enumerate(self._rasters):
+                if other.capture is not None:
+                    continue
                 c = np.round((lon - other.west) / other.dx).astype(int)
                 w = np.round((other.north - lat) / other.dy).astype(int)
                 found = (i != index) & (c >= 0) & (c < other.cols) & (w >= 0) & (w < other.rows)
@@ -105,6 +119,8 @@ class ElevationModel:
         return out
 
     def _pixels(self, index: int, r: _Raster, col: NDArray[Any], row: NDArray[Any]) -> Floats:
+        if r.capture is not None:
+            return np.asarray(r.capture[row, col], dtype=np.float64)
         out = np.empty(col.shape)
         bc, br = col // _BLOCK, row // _BLOCK
         for b in np.unique(br * 100_000 + bc):
@@ -143,18 +159,23 @@ class ElevationModel:
         takes it to be. Outside the model the ground continues at the height of its edge, so no cliff appears."""
         n = np.arange(TILE_SIZE) / TILE_SIZE
         lon, lat = np.meshgrid(tile_lon(x + n, zoom), tile_lat(y + n, zoom))
-        west, south, east, north = self.bounds or (0.0, 0.0, 0.0, 0.0)
-        margin = 1e-9
-        lon = np.clip(lon, west - margin, east - margin)
-        lat = np.clip(lat, south + margin, north)
+        if self._wide:
+            west, south, east, north = self.bounds or (0.0, 0.0, 0.0, 0.0)
+            margin = 1e-9
+            lon = np.clip(lon, west - margin, east - margin)
+            lat = np.clip(lat, south + margin, north)
         step = max(1, 2 ** (11 - zoom))  # far views read a coarser copy
         heights = self.at(lon, lat) if step == 1 else self._coarse(lon, lat, step)
+        if not self._wide:  # a capture on a flat world
+            return np.where(np.isnan(heights), 0.0, heights)
         return np.where(np.isnan(heights), np.nanmean(heights) if np.isfinite(heights).any() else 0.0, heights)
 
     def _coarse(self, lon: Floats, lat: Floats, step: int) -> Floats:
         out = np.full(lon.shape, np.nan)
         step = min(step, _BLOCK)
         for index, r in enumerate(self._rasters):
+            if r.capture is not None:  # from so far away it is smaller than a pixel
+                continue
             c, w = np.floor((lon - r.west) / r.dx + 0.5), np.floor((r.north - lat) / r.dy + 0.5)
             inside = np.isnan(out) & (c >= 0) & (c < r.cols) & (w >= 0) & (w < r.rows)
             col, row = (c[inside] // step).astype(int), (w[inside] // step).astype(int)
@@ -172,6 +193,35 @@ class ElevationModel:
             return False
         west, south, east, north = tile_bounds(zoom, x, y)
         return west < b[2] and east > b[0] and south < b[3] and north > b[1]
+
+
+def terrain_signature(folder: Path | None) -> str:
+    """Changes when the elevation model does."""
+    files = sorted(folder.glob("*.tif*")) if folder and folder.is_dir() else []
+    return hashlib.sha256("|".join(f"{p.name}:{p.stat().st_size}" for p in files).encode()).hexdigest()[:12]
+
+
+class Elevations:
+    """The elevation model as it is now, with the ground of the captures that have their place by now."""
+
+    def __init__(self, folder: Path | None, captures: Callable[[], Sequence[Path]] = tuple) -> None:
+        self._folder, self._captures = folder, captures
+        self._base = terrain_signature(folder)
+        self._lock = threading.Lock()
+        self._files: list[tuple[Path, int]] | None = None
+        self._model: ElevationModel | None = None
+        self._signature = self._base
+
+    def now(self) -> tuple[ElevationModel | None, str]:
+        """The model, or nothing if there is none, and a signature that changes with it."""
+        files = [(p, p.stat().st_mtime_ns) for p in self._captures()]
+        with self._lock:
+            if files != self._files:
+                found = ElevationModel(self._folder, [p for p, _ in files])
+                own = "|".join(f"{p.parent.name}:{changed}" for p, changed in files)
+                self._signature = hashlib.sha256(f"{self._base}|{own}".encode()).hexdigest()[:12] if own else self._base
+                self._files, self._model = files, found if found else None
+            return self._model, self._signature
 
 
 def terrarium(heights: NDArray[np.float64]) -> bytes:

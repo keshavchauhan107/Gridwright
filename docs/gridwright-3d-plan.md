@@ -1,14 +1,17 @@
 # Gridwright 3D: plan
 
-Status: **phases 0 to 4 are built** (2026-12-27); phase 5, splats of real places, is open. This page is the plan as it was
-written on 2026-12-25 and is kept for its reasons and sources. What was built is described in the
-[service's README](../gridwright-3d/README.md), [flow 29](flows/29-3d-view.md) and
-[ADR 0019](adr/0019-3d-view-own-layer-in-maplibre.md).
+Status: **all phases are built** (0 to 4 on 2026-12-27, 5 on 2026-12-28). This page is the plan as it was written on
+2026-12-25 and is kept for its reasons and sources. What was built is described in the
+[service's README](../gridwright-3d/README.md), the [guide to captures](../gridwright-3d/docs/captures.md),
+[flow 29](flows/29-3d-view.md), [ADR 0019](adr/0019-3d-view-own-layer-in-maplibre.md) and
+[ADR 0020](adr/0020-captures-as-gaussian-splats.md).
 
 What became different:
 
 | Planned | Built | Why |
 |---|---|---|
+| Splats trained with `gsplat` on an NVIDIA card | With Brush, on any graphics card | Neither the project nor most planners have an NVIDIA card ([ADR 0020](adr/0020-captures-as-gaussian-splats.md)) |
+| Splats drawn by Spark or CesiumJS | An own layer in MapLibre, like the scene | There is no three.js in the app |
 | MapLibre with three.js | An own WebGL layer in MapLibre, without a new library | The bridge between the two needs MapLibre 6 ([ADR 0019](adr/0019-3d-view-own-layer-in-maplibre.md)) |
 | Published models beside own ones | Own shapes only | Real sizes, few triangles, no licences to follow; published ones can still be added |
 | The substation's layout is stored with the import | Devices stand where the data has them, the rest is laid out by rules | The source has a place for most devices |

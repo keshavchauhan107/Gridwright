@@ -341,6 +341,18 @@ def inspect(path: Annotated[Path, typer.Argument(exists=True)]) -> None:
         typer.echo(f"... and {len(doc.networks) - 10} more feeders")
 
 
+@app.command("demo-network")
+def demo_network(
+    out: Annotated[Path, typer.Option(help="The .nahb file to write")] = Path("demo-network.nahb"),
+) -> None:
+    """Write a small made-up network for the demonstration capture of the 3D view; import it in the app."""
+    from gridwright.demo import demo_document
+    from gridwright.formats.nahb import write_nahb
+
+    write_nahb(demo_document(), out)
+    typer.echo(f"Wrote {out}")
+
+
 nahb_app = typer.Typer(
     help="Encryption of .nahb files (ADR 0013): keys, sealing, unpacking", no_args_is_help=True
 )

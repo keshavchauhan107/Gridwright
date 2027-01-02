@@ -9,7 +9,10 @@ from typing import Annotated
 
 import typer
 
+from gridwright_3d.captures.commands import app as captures
+
 app = typer.Typer(no_args_is_help=True, help="Gridwright 3D: feeders as 3D Tiles scenes")
+app.add_typer(captures, name="capture")
 
 
 @app.command()
@@ -38,6 +41,7 @@ def build(
 ) -> None:
     """Build a scene from a file, for any viewer of 3D Tiles."""
     from gridwright_3d.assemble import build_scene
+    from gridwright_3d.captures.store import CaptureStore
     from gridwright_3d.config import get_settings
     from gridwright_3d.errors import SceneError
     from gridwright_3d.jobs import parse
@@ -49,7 +53,7 @@ def build(
     s = get_settings()
     started = time.perf_counter()
     try:
-        ground = ElevationModel(s.terrain_dir) if s.terrain_dir else None
+        ground = ElevationModel(s.terrain_dir, CaptureStore(s.captures_dir).grounds())
         scene = build_scene(parse(request.read_bytes()), Rules(s.rules_file), ground or None)
     except SceneError as exc:
         typer.echo(json.dumps(exc.to_dict(), indent=1), err=True)

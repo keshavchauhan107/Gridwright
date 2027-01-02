@@ -59,7 +59,7 @@ connector, and the chat command `/status` shows which connectors are connected.
 | Study | `study_url`, `study_api_key`, `study_sync_wait`, `study_timeout_seconds` | `services/gridwright_study_client.py` | `agents/tools.py` (`run_study`, `what_if`, ...), study API routes |
 | Vision | `vision_url`, `vision_timeout_seconds` | `sketch/vision.py` | the drawing import (`sketch/`) |
 | Voice | `voice_url`, `voice_api_key`, `voice_timeout_seconds`, `voice_language`; the voice agent (in the app, not the connector): `voice_agent`, `voice_agent_send_audio`, `voice_agent_timeout_seconds`, `voice_agent_hedge_seconds`, `voice_agent_recent_turns`, `voice_agent_confirm_changes`, `voice_agent_max_steps`, `voice_agent_look`, `voice_agent_camera` | `services/gridwright_voice_client.py` | `voice/runtime.py`, `voice/stream.py`, `voice/agent.py`, `/api/v1/voice/*` |
-| 3D | `scene_url`, `scene_api_key`, `scene_timeout_seconds` | `services/gridwright_3d_client.py` | `/api/v1/scenes/*`, `/api/v1/terrain`, `agents/tools.py` (`check_clearances`) ([flow 29](flows/29-3d-view.md)) |
+| 3D | `scene_url`, `scene_api_key`, `scene_timeout_seconds` | `services/gridwright_3d_client.py` | `/api/v1/scenes/*`, `/api/v1/captures/*`, `/api/v1/terrain`, `agents/tools.py` (`check_clearances`) ([flow 29](flows/29-3d-view.md)) |
 | Relay | `relay_url`, `relay_api_key`, `relay_timeout_seconds` | `services/gridwright_relay_client.py` | Thread summaries only, via the OpenAI-compatible bearer header |
 
 ## Run a connector

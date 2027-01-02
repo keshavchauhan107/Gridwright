@@ -1,0 +1,20 @@
+# The capture that `gridwright-3d capture demo` fetches. It is not part of this repository: 73 MB, CC BY 4.0.
+#
+# The splat was made from 123 photos of a drone survey. Its axes are those of the survey's camera poses: metres, x east,
+# y north, z up, with the origin at lon and lat. The camera flew 200 m away from the middle, so a pixel covers 7 cm.
+
+name: Houses in Plymouth, Minnesota
+url: https://huggingface.co/datasets/cfahlgren1/plymouth-splat/resolve/e0423b458899f78174c94c89bc6a2698f1a27d86/plymouth.sog
+sha256: e0b534588732e2990757cf5a4164b3fbd50e98866fc2674f57cf371b80a9da20
+bytes: 73176010
+retrieved: 2026-12-27
+licence: CC BY 4.0
+credit: >-
+  Thirteen Mission Waypoint Drone Survey | Plymouth, Minnesota, USA - Matthew Guertin, 2026. CC BY 4.0.
+  https://github.com/Matt1Up/plymouth-mn-residential-survey-photogrammetry-dataset.
+  Splat by cfahlgren1, cropped and cut into tiles by Gridwright
+source_url: https://huggingface.co/datasets/cfahlgren1/plymouth-splat
+lon: -93.4158
+lat: 45.0352
+georeferenced: true
+pixel: 0.073

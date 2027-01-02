@@ -4,9 +4,11 @@ import { of } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import type { FeatureCollection, TreeNode } from '../../core/models';
 import { MAP_DETAIL_LIMIT, MapCommand, MapViewport, WorkspaceStore } from '../../core/workspace.store';
+import { Captures } from './captures';
+import { CaptureLayer, CaptureOnMap, Met } from './engine/capture-layer';
 import { ElementRef } from './engine/glb';
 import { SceneLayer, SceneLayerOptions } from './engine/scene-layer';
-import { Clearance, SceneApi, SceneInfo } from './scene-api';
+import { CaptureInfo, Clearance, Match, Placement, SceneApi, SceneInfo } from './scene-api';
 import { SceneViewComponent } from './scene-view.component';
 
 /** MapLibre without a graphics card: remembers what it was told. */
@@ -33,7 +35,10 @@ class FakeMap {
   fire = (name: string, e?: unknown) => this.listeners.filter(([n]) => n === name).forEach(([, listener]) => listener(e));
   getCanvas = () => this.canvas;
   getContainer = () => ({ clientWidth: 1000 });
-  addLayer = (l: SceneLayer) => this.layers.push(l);
+  addLayer = (l: SceneLayer, before?: string) => {
+    const at = this.layers.findIndex((x) => x.id === before);
+    this.layers.splice(at < 0 ? this.layers.length : at, 0, l);
+  };
   getLayer = () => ({});
   removeLayer = (id: string) => this.layers.splice(this.layers.findIndex((l) => l.id === id), 1);
   getSource = (id: string) => ({ setData: (d: FeatureCollection) => (this.data[id] = d) });
@@ -49,7 +54,12 @@ class FakeMap {
   cameraForBounds = ([[w, s], [e, n]]: number[][]) => ({ center: new FakeLngLat((w + e) / 2, (s + n) / 2), zoom: 15 });
   queryRenderedFeatures = () => [] as unknown[];
   addControl = () => undefined;
-  setFilter = () => undefined;
+  readonly filters: Record<string, unknown> = {};
+  setFilter = (id: string, filter: unknown) => (this.filters[id] = filter);
+  readonly grounds: unknown[] = [];
+  setTerrain = (t: unknown) => this.grounds.push(t);
+  addSource = () => undefined;
+  removeSource = () => undefined;
   setLayoutProperty = (id: string, _: string, value: unknown) => (this.visible[id] = value);
   setSourceTileLodParams = () => (this.coarser = this.styled); // MapLibre applies it to the sources there are
   remove = () => (this.removed = true);
@@ -81,9 +91,13 @@ describe('SceneViewComponent', () => {
   let open: (feeders: string[], onBuild: (previous?: string) => void) => Promise<SceneInfo>;
   let under: ElementRef | null;
   let flat: MapViewport | null; // where the 2D map looks
+  let photographed: CaptureInfo[];
+  let placed: unknown[];
 
   beforeEach(async () => {
     flat = { center: [-49.96875, -20.001], zoom: 13, bbox: [-50.1, -20.1, -49.9, -19.9] };
+    photographed = [];
+    placed = [];
     opened = [];
     open = (feeders) => Promise.resolve({ id: feeders.join('+'), status: 'done' });
     under = null;
@@ -96,6 +110,12 @@ describe('SceneViewComponent', () => {
       },
       scene: (id) => (id === 'gone' ? Promise.reject(new Error('No such scene')) : Promise.resolve({ id, status: 'done' })),
       clearances: () => new Promise(() => undefined), // still measuring
+      captures: () => Promise.resolve([...photographed]),
+      placeCapture: (id: string, where: object, save: boolean) => {
+        placed.push([where, save]);
+        const placement = { lon: -50, lat: -20, height: 1, turn: 2, scale: 1, by: 'points', points: [], ...where } as Placement;
+        return Promise.resolve({ ...photographed.find((c) => c.id === id)!, placement });
+      },
       element: (_, e) => Promise.resolve({ ...e, lonlat: [-50, -20], height_m: 11, facts: { height_above_ground_m: 9.3 }, derived: [] }),
     };
     globalThis.localStorage?.clear();
@@ -365,5 +385,62 @@ describe('SceneViewComponent', () => {
     store.mapCommands.next({ kind: 'highlight', ids: ['overhead_line:S1'], severity: 'error' });
     await settle();
     expect([...paint.mock.lastCall![0]!.keys()]).toContain('section/RVS-01/S1');
+  });
+
+  describe('with a photographed place', () => {
+    const ring: [number, number][] = [[-50.001, -20.001], [-49.999, -20.001], [-49.999, -19.999], [-50.001, -20.001]];
+    let drawn: string[][];
+    let met: Met | null;
+    beforeEach(() => {
+      const placement: Placement = { lon: -50, lat: -20, height: 0, turn: 0, scale: 1, by: 'photos', points: [] };
+      photographed = [{ id: 'yard', name: 'Yard', status: 'done', credit: 'Somebody', area: [], placement, on_map: ring, bounds: [-50.001, -20.001, -49.999, -19.999] }];
+      drawn = [];
+      met = null;
+      vi.spyOn(CaptureLayer.prototype, 'show').mockImplementation((all: readonly CaptureOnMap[]) => void drawn.push(all.map((c) => c.id)));
+      vi.spyOn(CaptureLayer.prototype, 'fade').mockReturnValue();
+      vi.spyOn(CaptureLayer.prototype, 'pick').mockImplementation(() => Promise.resolve(met));
+    });
+
+    it('draws it below the model, and no buildings of the map there', async () => {
+      const map = await start();
+      expect(map.layers.map((l) => l.id)).toEqual(['captures-3d', 'scene-RVS-01+RVS-02']);
+      expect(drawn.at(-1)).toEqual(['yard']);
+      expect(JSON.stringify(map.filters['buildings'])).toContain('MultiPolygon');
+      expect(map.data['network'].features.filter((f) => f.properties['kind'] === 'capture').length).toBe(1);
+      TestBed.inject(Captures).toggle('yard');
+      await settle();
+      expect(drawn.at(-1)).toEqual([]);
+      expect(JSON.stringify(map.filters['buildings'])).not.toContain('MultiPolygon');
+    });
+
+    it('needs no graphics memory for photographs when there are none', async () => {
+      photographed = [];
+      expect((await start()).layers.map((l) => l.id)).toEqual(['scene-RVS-01+RVS-02']);
+      expect(drawn).toEqual([]);
+    });
+
+    it('places it: first in the photographs, then in the model or on the map', async () => {
+      const map = await start();
+      const captures = TestBed.inject(Captures);
+      await captures.place(captures.all()[0], [-50, -20]);
+      await settle();
+      expect(map.visible['scene-RVS-01+RVS-02']).toBe('none'); // it would stand before the photographs
+      await click(map, null); // where they show nothing
+      expect(captures.placing()!.seen).toBeNull();
+      met = { capture: 'yard', at: [1, 2, 3], place: [-50.0001, -20, 0] };
+      await click(map, null);
+      expect(captures.placing()!.seen).toEqual(met);
+      expect(map.visible['scene-RVS-01+RVS-02']).toBe('visible');
+      expect(map.data['network'].features.map((f) => f.properties['label']).filter(Boolean)).toEqual(['1?']);
+      await click(map, { kind: 'structure', id: 'P1', feeder: 'RVS-01' });
+      const [{ points }] = placed.at(-1) as [{ points: Match[] }];
+      expect(points).toEqual([{ at: [1, 2, 3], lon: -50, lat: -20, name: expect.stringContaining('P1') as string }]);
+      expect(store.selected()).toBeNull(); // the click selects nothing
+      const before = map.grounds.length;
+      await captures.save();
+      await settle();
+      expect(placed.at(-1)).toEqual([{ points }, true]);
+      expect(map.grounds.length).toBeGreaterThan(before); // it stands on another ground now
+    });
   });
 });

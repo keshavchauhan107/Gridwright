@@ -29,33 +29,48 @@ _TILE = re.compile(r"\d{1,2}-\d{1,8}-\d{1,8}\.glb")
 STATUS, ELEMENTS, REQUEST, CONDUCTORS = "scene.json", "elements.sqlite", "request.json", "conductors.npz"
 
 
-class SceneStore:
-    def __init__(self, root: Path, keep: int = 30) -> None:
-        self.root, self.keep = root, keep
-
-    def folder(self, scene_id: str) -> Path:
-        if not _ID.fullmatch(scene_id):
-            raise NotFound("No such scene")
-        return self.root / scene_id
-
-    # ------------------------------------------------------------------ status
-    def status(self, scene_id: str) -> dict[str, Any]:
+def put(new: Path, path: Path) -> None:
+    """Puts a finished file in the place of an older one: readers see the old or the new content, never half of it."""
+    for attempt in range(50):
         try:
-            found: dict[str, Any] = json.loads((self.folder(scene_id) / STATUS).read_text(encoding="utf-8"))
+            new.replace(path)
+            return
+        except PermissionError:  # Windows: someone is reading the old one at this moment
+            if attempt == 49:
+                raise
+            time.sleep(0.05)
+
+
+class Folders:
+    """A folder for each scene or capture, with a file that says what is known about it."""
+
+    thing, status_file = "scene", STATUS
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def folder(self, id_: str) -> Path:
+        if not _ID.fullmatch(id_):
+            raise NotFound(f"No such {self.thing}")
+        return self.root / id_
+
+    def status(self, id_: str) -> dict[str, Any]:
+        try:
+            found: dict[str, Any] = json.loads((self.folder(id_) / self.status_file).read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
-            raise NotFound("No such scene") from None
+            raise NotFound(f"No such {self.thing}") from None
         return found
 
-    def exists(self, scene_id: str) -> bool:
+    def exists(self, id_: str) -> bool:
         try:
-            return bool(self.status(scene_id))
+            return bool(self.status(id_))
         except NotFound:
             return False
 
-    def set_status(self, scene_id: str, **values: Any) -> dict[str, Any]:
-        path = self.folder(scene_id) / STATUS
+    def set_status(self, id_: str, **values: Any) -> dict[str, Any]:
+        path = self.folder(id_) / self.status_file
         path.parent.mkdir(parents=True, exist_ok=True)
-        old = self.status(scene_id) if path.exists() else {"id": scene_id, "created_at": int(time.time())}
+        old = self.status(id_) if path.exists() else {"id": id_, "created_at": int(time.time())}
         new = old | values
         self.write(path, new)
         return new
@@ -64,7 +79,32 @@ class SceneStore:
     def write(path: Path, data: dict[str, Any]) -> None:
         waiting = path.with_suffix(".tmp")
         waiting.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        waiting.replace(path)  # readers see the old or the new content, never half of it
+        put(waiting, path)
+
+    def folders(self) -> list[Path]:
+        """Of all, the one that was used last first."""
+        found = [p for p in self.root.iterdir() if _ID.fullmatch(p.name)] if self.root.is_dir() else []
+        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def all(self) -> Iterator[dict[str, Any]]:
+        """What is known about each, beginning with the one that was used last."""
+        for folder in self.folders():
+            try:
+                yield self.status(folder.name)
+            except NotFound:
+                continue
+
+    def delete(self, id_: str) -> None:
+        folder = self.folder(id_)
+        if not folder.is_dir():
+            raise NotFound(f"No such {self.thing}")
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+class SceneStore(Folders):
+    def __init__(self, root: Path, keep: int = 30) -> None:
+        super().__init__(root)
+        self.keep = keep
 
     # ------------------------------------------------------------------ writing
     def save(self, scene_id: str, scene: Scene, tiles: TileSet, rules: Rules) -> None:
@@ -100,29 +140,10 @@ class SceneStore:
             db.execute("CREATE INDEX element_id ON element (id, kind)")
         Conductors.of(scene).save(folder / CONDUCTORS)
 
-    def _folders(self) -> list[Path]:
-        """Of all scenes, the one that was opened last first."""
-        found = [p for p in self.root.iterdir() if _ID.fullmatch(p.name)] if self.root.is_dir() else []
-        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
-
     def prune(self) -> None:
         """Deletes the scenes that were not opened for the longest time."""
-        for old in self._folders()[self.keep :]:
+        for old in self.folders()[self.keep :]:
             shutil.rmtree(old, ignore_errors=True)
-
-    def all(self) -> Iterator[dict[str, Any]]:
-        """What is known about every scene, beginning with the one that was opened last."""
-        for folder in self._folders():
-            try:
-                yield self.status(folder.name)
-            except NotFound:
-                continue
-
-    def delete(self, scene_id: str) -> None:
-        folder = self.folder(scene_id)
-        if not folder.is_dir():
-            raise NotFound("No such scene")
-        shutil.rmtree(folder, ignore_errors=True)
 
     # ------------------------------------------------------------------ reading
     def file(self, scene_id: str, name: str) -> Path:
@@ -213,7 +234,8 @@ def _rule(name: str, rules: Rules) -> dict[str, Any]:
 
 
 def _places(scene: Scene) -> dict[int, tuple[float, float, float]]:
-    """Longitude, latitude and height above the ground of the middle of every element that is drawn."""
+    """Longitude, latitude and height above the ground of every element that is drawn: of its middle, but what holds
+    others stands where its foot is."""
     count = len(scene.features)
     foot = np.array([(s.x, s.y) for s in scene.supports]).reshape(-1, 2)
     p, w = columns(scene.parts, PlacedPart), columns(scene.wires, Wire)
@@ -227,10 +249,12 @@ def _places(scene: Scene) -> dict[int, tuple[float, float, float]]:
     places = np.concatenate([parts, middles])
     weight = np.bincount(owner, minlength=count)
     total = np.stack([np.bincount(owner, places[:, k], count) for k in range(3)], axis=-1)
+    middle = total / np.maximum(weight, 1)[:, None]
+    middle[[s.feature for s in scene.supports], :2] = foot
     drawn = np.flatnonzero(weight)
-    mean = total[drawn] / weight[drawn, None]
-    lon, lat = Frame(scene.lon, scene.lat).to_lonlat(mean[:, 0], mean[:, 1])
-    return {int(n): (float(x), float(y), float(z)) for n, x, y, z in zip(drawn, lon, lat, mean[:, 2], strict=True)}
+    x, y, z = middle[drawn].T
+    lon, lat = Frame(scene.lon, scene.lat).to_lonlat(x, y)
+    return {int(n): (float(e), float(b), float(h)) for n, e, b, h in zip(drawn, lon, lat, z, strict=True)}
 
 
 def summary(scene: Scene, tiles: TileSet, *, terrain: bool) -> dict[str, Any]:

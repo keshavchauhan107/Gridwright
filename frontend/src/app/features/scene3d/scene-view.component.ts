@@ -6,12 +6,15 @@ import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent } from 'maplibre-
 
 import { MAP_DETAIL_LIMIT, MapCommand, MapViewport, WorkspaceStore, findingRefs } from '../../core/workspace.store';
 import { loadMapSettings } from '../map/map-settings';
-import { boundsOf, deviceOf, elementOf, featuresOf, linear, nearestOn, refOf, studyColours } from './elements';
+import { Captures } from './captures';
+import { boundsOf, deviceOf, elementOf, featuresOf, linear, nearestOn, refOf, studyColours, titleOf } from './elements';
+import { CaptureLayer } from './engine/capture-layer';
 import { ElementRef } from './engine/glb';
 import { SceneLayer, keyOf } from './engine/scene-layer';
-import { Clearance, SceneApi, SceneInfo } from './scene-api';
+import { CaptureInfo, Clearance, SceneApi, SceneInfo } from './scene-api';
 import {
-  ABOVE, GROUNDS, Ground, MAX_PITCH, ON, cableFilter, compareLess, followGround, groundFor, groundLines, sceneStyle, shown,
+  ABOVE, GROUNDS, Ground, MAX_PITCH, ON, buildingsFilter, cableFilter, changeGround, coarserFarAway, compareLess, creditsOf, followGround,
+  groundFor, groundLines, sceneStyle, shown,
 } from './scene-map';
 import { ScenePanel, ScenePanelComponent } from './scene-panel.component';
 
@@ -54,6 +57,8 @@ const FLIGHT = 10_000;
 const PANEL = 352;
 /** Of the ground per tile, in both directions; MapLibre's 128 are finer than the elevation model close by. */
 const MESH = 64;
+/** Elements that are in no single place. */
+const LINES = ['section', 'lv_segment', 'hv_segment'];
 
 const middle = ([w, s, e, n]: readonly number[]): [number, number] => [(w + e) / 2, (s + n) / 2];
 
@@ -66,7 +71,7 @@ const middle = ([w, s, e, n]: readonly number[]): [number, number] => [(w + e) /
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [ScenePanelComponent],
   template: `
-    <div #mapEl class="map" [class.hit]="!!hovered()" data-testid="scene-map"></div>
+    <div #mapEl class="map" [class.hit]="!!hovered()" [class.aim]="!!captures.placing()" data-testid="scene-map"></div>
     @if (note(); as n) {
       <div class="note" [class.problem]="n.problem" [attr.role]="n.problem ? 'alert' : 'status'" data-testid="scene-note">
         @if (n.busy) { <span class="spinner"></span> }
@@ -76,13 +81,14 @@ const middle = ([w, s, e, n]: readonly number[]): [number, number] => [(w + e) /
     }
     <app-scene-panel [scene]="scene()" [element]="selected()" [open]="panel()" [study]="study()" [(ground)]="ground"
       [(buildings)]="settings.buildings" [(lowVoltage)]="settings.lowVoltage" [(phases)]="settings.phases" [grounds]="grounds"
-      [feeder]="store.activeFeeder()" [feeders]="feeders().length" (show)="show($event)" (clearance)="measure($event)" (dismiss)="choose(null)"
-      (closed)="panelClosed.emit()" />
+      [feeder]="store.activeFeeder()" [feeders]="feeders().length" [centre]="centre" (show)="show($event)" (clearance)="measure($event)"
+      (capture)="visit($event)" (dismiss)="choose(null)" (closed)="panelClosed.emit()" />
   `,
   styles: `
     :host { position: absolute; inset: 0 0 26px 0; display: block; background: #dfe6ea; }
     .map { position: absolute; inset: 0; }
     .map.hit ::ng-deep canvas { cursor: pointer; }
+    .map.aim ::ng-deep canvas { cursor: crosshair; }
     /* the sources of the ground in one or two lines at the bottom, clear of the view bar on the right */
     .map ::ng-deep .maplibregl-ctrl-bottom-left { bottom: 0; max-width: calc(100% - 330px); }
     .map ::ng-deep .maplibregl-ctrl-attrib { margin: 0 0 6px 8px; line-height: 1.35; }
@@ -115,6 +121,8 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
   private lib: typeof import('maplibre-gl') | null = null;
   private layer: SceneLayer | null = null;
   private leaving: SceneLayer[] = []; // shown until the present one has loaded
+  private photographs: CaptureLayer | null = null; // since there has been something to show
+  private standing = ''; // the captures whose ground is in the elevation model
   private readonly gone = new AbortController();
   private opening: AbortController | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -128,6 +136,7 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
   protected readonly grounds = GROUNDS;
   protected readonly ground = signal<Ground>(groundFor(loadMapSettings().basemap));
   protected readonly settings = inject(SceneSettings);
+  protected readonly captures = inject(Captures);
   protected readonly study = computed(() => !!this.store.studyOverlay());
   protected readonly scene = signal<SceneInfo | null>(null);
   protected readonly note = signal<{ text: string; busy?: boolean; problem?: boolean } | null>({ text: 'Opening the 3D view…', busy: true });
@@ -160,11 +169,16 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
     });
     effect(() => {
       if (!this.ready()) return;
-      const { store } = this;
+      const { store, captures } = this;
+      const placing = captures.placing();
+      const points = (placing?.points ?? []).map((p, i) => ({ at: [p.lon, p.lat] as [number, number], label: `${i + 1}` }));
+      if (placing?.seen) points.push({ at: [placing.seen.place[0], placing.seen.place[1]], label: `${points.length + 1}?` });
       const lines = groundLines({ feeders: this.feeders(), overview: store.overview(), grid: store.gridOverview(),
         details: [store.activeGeojson(), store.mapDetails()], route: store.route(), study: store.studyOverlay(),
-        clearance: this.clearance() });
-      (this.map!.getSource('network') as GeoJSONSource).setData(lines as never);
+        clearance: this.clearance(), captured: captures.shown().map((c) => c.on_map ?? []), points });
+      const source = this.map!.getSource('network') as GeoJSONSource;
+      source.attribution = creditsOf(captures.shown());
+      source.setData(lines as never);
     });
     effect(() => this.ready() && this.map!.setFilter('cable-selected', cableFilter(this.selected())));
     effect(() => {
@@ -175,6 +189,23 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
     });
     effect(() => { if (this.ready() && this.store.overview()) untracked(() => this.arrive()); });
     effect(() => this.ready() && this.map!.setLayoutProperty('buildings', 'visibility', shown(this.settings.buildings()).visibility));
+    // the photographs, and what they stand for
+    effect(() => {
+      const drawn = this.captures.drawn();
+      if (this.ready() && (drawn.length || this.photographs)) this.photographsLayer().show(drawn);
+    });
+    effect(() => { this.captures.drawn(); this.photographs?.fade(this.captures.strength()); });
+    effect(() => this.ready() && this.map!.setFilter('buildings', buildingsFilter(this.captures.shown().map((c) => c.on_map ?? []))));
+    effect(() => {
+      const ground = this.captures.ground();
+      if (this.ready() && ground !== this.standing) untracked(() => void this.standOn(ground));
+    });
+    // nothing stands before what is to be clicked in the photographs
+    effect(() => {
+      this.scene();
+      const placing = this.captures.placing();
+      if (this.layer) this.map!.setLayoutProperty(this.layer.id, 'visibility', shown(!placing || !!placing.seen).visibility);
+    });
     // the scene; `scene` is read so that a new one gets it all
     effect(() => { this.scene(); this.layer?.select(this.selected()); });
     effect(() => { this.scene(); this.layer?.showLowVoltage(this.settings.lowVoltage()); });
@@ -198,8 +229,9 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
 
   async ngAfterViewInit(): Promise<void> {
     try {
-      const [module, terrain] = await Promise.all([import('maplibre-gl'), this.api.terrain(this.gone.signal)]);
+      const [module, terrain] = await Promise.all([import('maplibre-gl'), this.api.terrain(this.gone.signal), this.captures.load()]);
       if (this.gone.signal.aborted) return;
+      this.standing = untracked(this.captures.ground);
       const lib = (this.lib = ((module as { default?: unknown }).default ?? module) as typeof import('maplibre-gl')); // CommonJS bundle
       const place = untracked(() => this.start());
       const { center, zoom } = place ?? this.from()() ?? { center: [0, 0] as [number, number], zoom: 2 };
@@ -218,7 +250,8 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
         }));
         map.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left');
         // for browser tests
-        Object.defineProperties(this.mapEl().nativeElement, { maplibre: { value: map }, sceneLayer: { get: () => this.layer } });
+        Object.defineProperties(this.mapEl().nativeElement,
+          { maplibre: { value: map }, sceneLayer: { get: () => this.layer }, captureLayer: { get: () => this.photographs } });
         map.on('terrain', () => {
           if (map.terrain) map.terrain.meshSize = MESH;
           compareLess(map);
@@ -228,9 +261,7 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
         map.on('idle', () => this.arrived());
         // not `load`, which waits for the pictures of the whole ground
         map.on('style.load', () => {
-          // coarser ground towards the horizon: otherwise MapLibre paints all of it again in every frame (docs/adr/0019).
-          // It applies to the sources that there are
-          map.setSourceTileLodParams(14, 3);
+          coarserFarAway(map);
           this.zone.run(() => this.ready.set(true));
         });
         map.on('move', () => this.tell());
@@ -339,6 +370,31 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
     for (const layer of this.leaving.splice(0)) this.map?.removeLayer(layer.id);
   }
 
+  /** The layer of the photographs, below the model. Without a capture there is none, as it takes room on the graphics card. */
+  private photographsLayer(): CaptureLayer {
+    if (this.photographs) return this.photographs;
+    this.photographs = new CaptureLayer({
+      load: (capture, name, signal) => this.api.captureFile(capture, name, signal),
+      worker: () => new Worker(new URL('./engine/splat.worker', import.meta.url), { type: 'module' }),
+      onError: (error) => this.zone.run(() => this.fail(error)),
+    });
+    this.map!.addLayer(this.photographs, [...this.leaving, this.layer].find((l) => l)?.id ?? ABOVE);
+    return this.photographs;
+  }
+
+  /** A capture was placed or deleted: the ground is another one there, and what stands on it. */
+  private async standOn(ground: string): Promise<void> {
+    this.standing = ground;
+    try {
+      const terrain = await this.api.terrain(this.gone.signal);
+      if (this.gone.signal.aborted) return;
+      changeGround(this.map!, terrain, this.ground());
+      this.later();
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
   private fail(error: unknown): void {
     if (this.gone.signal.aborted) return;
     this.note.set({ text: error instanceof Error ? error.message : 'The 3D view could not be loaded', problem: true });
@@ -402,9 +458,7 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
     const { map } = this;
     if (!map) return;
     if (c.kind === 'fit') {
-      const [w, s, e, n] = c.bbox;
-      const camera = map.cameraForBounds([[w, s], [e, n]], { padding: 80, maxZoom: 19.5 });
-      if (camera?.center && camera.zoom !== undefined) this.go({ center: this.lib!.LngLat.convert(camera.center).toArray(), zoom: camera.zoom });
+      this.frame(c.bbox);
     } else if (c.kind === 'fly') {
       this.go({ center: c.lonlat, zoom: Math.max(c.zoom ?? 18, OPEN_ZOOM) }, 1500);
     } else if (c.kind === 'zoom') {
@@ -420,6 +474,18 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
       else if (refs.length) this.store.notify('Not drawn in 3D (only in the network data)', 'info');
     }
   }
+
+  private frame([w, s, e, n]: readonly number[], pitch?: number): void {
+    const camera = this.map!.cameraForBounds([[w, s], [e, n]], { padding: 80, maxZoom: 19.5 });
+    if (camera?.center && camera.zoom !== undefined) this.go({ center: this.lib!.LngLat.convert(camera.center).toArray(), zoom: camera.zoom, pitch });
+  }
+
+  /** Goes to a photographed place. */
+  protected visit(c: CaptureInfo): void {
+    if (this.map && c.bounds) this.frame(c.bounds, OPEN_PITCH);
+  }
+
+  protected readonly centre = (): [number, number] => this.map?.getCenter().toArray() ?? [0, 0];
 
   /** Goes to an element of a list and selects it. */
   protected show(e: ElementRef & { lonlat: [number, number] }): void {
@@ -448,7 +514,8 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
   }
 
   private async look(): Promise<void> {
-    if (this.picking || !this.layer || this.map!.isMoving()) return;
+    const inPhotographs = this.captures.placing()?.seen === null;
+    if (this.picking || !this.layer || this.map!.isMoving() || inPhotographs) return;
     this.picking = true;
     try {
       while (this.pointer && this.layer) {
@@ -478,7 +545,24 @@ export class SceneViewComponent implements AfterViewInit, OnDestroy {
   }
 
   private async click(e: MapMouseEvent): Promise<void> {
-    await this.choose(await this.elementAt(e.point.x, e.point.y));
+    const { x, y } = e.point;
+    const placing = this.captures.placing();
+    if (!placing) await this.choose(await this.elementAt(x, y));
+    else if (placing.seen) await this.match(e);
+    else {
+      const seen = await this.photographs?.pick(x, y);
+      if (seen) this.captures.look(seen);
+      else this.store.notify('The photographs show nothing there', 'info');
+    }
+  }
+
+  /** What was clicked for a point of a capture that is being placed: something in the model, or a place on the map. */
+  private async match({ point: { x, y }, lngLat }: MapMouseEvent): Promise<void> {
+    const [found, scene] = [await this.layer?.pick(x, y), this.scene()];
+    const known = found && scene && !LINES.includes(found.kind) ? await this.api.element(scene.id, found).catch(() => null) : null;
+    const [lon, lat] = known?.lonlat ?? lngLat.toArray();
+    const { kind, id } = known ? titleOf(known, known.facts) : { kind: '', id: '' };
+    if (this.captures.placing()?.seen) await this.captures.match({ lon, lat, name: `${kind} ${id}`.trim() });
   }
 
   /** The element becomes the selection of the whole app, so its properties open as on the map. */

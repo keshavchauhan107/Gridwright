@@ -38,6 +38,7 @@ from gridwright.services.gridwright_3d_client import SceneClient
 from gridwright.store.memory import MemoryStore
 
 SCENE = "0123456789abcdef0123"
+CAPTURE = "fedcba98765432100123"
 TILE = b"glTF" + bytes(3000)
 REPORT = {
     "checked": {"lv": 2, "mv": 10, "hv": 0},
@@ -109,6 +110,8 @@ class Service:
             # as a stream: a response with a finished body cannot be passed on unread
             data = gzip.compress(TILE) if packed else TILE
             return httpx.Response(200, headers=headers, stream=httpx.ByteStream(data))
+        if path == "/v1/captures" and request.method == "GET":
+            return httpx.Response(200, json=[{"id": CAPTURE, "name": "Yard"}])
         if path == "/v1/terrain":
             return httpx.Response(200, json={"tiles": ["v1/terrain/{z}/{x}/{y}.png?v=abc"], "maxzoom": 15})
         if path.endswith(".png"):
@@ -322,6 +325,68 @@ def ctx(services: Services, service: Service) -> ToolContext:
     services.extras["scenes"] = scenes
     geo, knowledge = GeoService(services.settings), KnowledgeService(services)
     return ToolContext(services=services, geo=geo, knowledge=knowledge, thread=Thread(), emit=emit)
+
+
+# ---------------------------------------------------------------------- captures
+
+
+def test_a_capture_is_passed_on_piece_by_piece(client: TestClient, service: Service) -> None:
+    data = bytes(range(256)) * 5000
+    about = {"name": "Yard & street", "credit": "Nobody", "api_key": "of this app"}
+    answer = client.post("/api/v1/captures", params=about, content=data)
+    assert answer.status_code == 200, answer.text
+    (sent,) = service.asked
+    assert sent.content == data
+    assert sent.headers["content-length"] == str(len(data))
+    assert dict(sent.url.params) == {"name": "Yard & street", "credit": "Nobody"}
+    assert sent.headers["authorization" if "authorization" in sent.headers else "x-api-key"].endswith(
+        "secret"
+    )
+
+
+def test_an_upload_is_not_sent_twice(client: TestClient, service: Service) -> None:
+    service.breaks = [httpx.ReadError("closed")]  # the file has gone by then
+    assert client.post("/api/v1/captures", content=b"splats").status_code == 503
+    assert len(service.asked) == 1
+
+
+def test_a_capture_is_placed_changed_and_deleted(client: TestClient, service: Service) -> None:
+    place = {"points": [{"at": [1, 2, 3], "lon": -93.0, "lat": 45.0, "name": "T1"}]}
+    url = f"/api/v1/captures/{CAPTURE}"
+    assert client.put(f"{url}/placement?save=false", json=place).json()["query"] == {"save": "false"}
+    assert client.put(f"{url}/placement", json=place).json()["query"] == {"save": "true"}
+    assert client.patch(url, json={"name": "Garden"}).status_code == 200
+    assert client.delete(url).status_code == 204
+    assert [(r.method, r.url.path) for r in service.asked] == [
+        ("PUT", f"/v1/captures/{CAPTURE}/placement"),
+        ("PUT", f"/v1/captures/{CAPTURE}/placement"),
+        ("PATCH", f"/v1/captures/{CAPTURE}"),
+        ("DELETE", f"/v1/captures/{CAPTURE}"),
+    ]
+    assert json.loads(service.asked[0].content) == place
+
+
+def test_captures_and_their_tiles_are_read(client: TestClient, service: Service) -> None:
+    assert client.get("/api/v1/captures").json() == [{"id": CAPTURE, "name": "Yard"}]
+    assert client.get("/api/v1/captures/room?bytes=9").json()["query"] == {"bytes": "9"}
+    assert client.get(f"/api/v1/captures/{CAPTURE}?wait=2").json()["query"] == {"wait": "2.0"}
+    tile = client.get(f"/api/v1/captures/{CAPTURE}/t/012.glb")
+    assert tile.content == TILE
+    assert tile.headers["cache-control"] == "immutable"
+    before = len(service.asked)
+    for path in ("captures/xyz", f"captures/{CAPTURE}/t/a.glb", f"captures/{CAPTURE}/t/..%2F1.glb"):
+        assert client.get(f"/api/v1/{path}").status_code in (404, 422)
+    assert len(service.asked) == before
+
+
+@pytest.mark.parametrize("code", [413, 507])
+def test_a_capture_that_there_is_no_room_for(client: TestClient, service: Service, code: int) -> None:
+    service.answer = httpx.Response(
+        code, json={"error": "x", "message": "There is too little room on the disk"}
+    )
+    answer = client.get("/api/v1/captures/room?bytes=9")
+    assert answer.status_code == 422
+    assert "too little room" in answer.text
 
 
 async def test_the_assistant_checks_clearances(ctx: ToolContext) -> None:

@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import AsyncIterable, Iterable, Mapping
 from typing import Any
 from urllib.parse import quote
 
@@ -41,6 +41,8 @@ PASSED_ON = (
 )
 #: The first clearance check of a scene measures all its conductors: seconds for a feeder, a minute for very many.
 CHECK_TIMEOUT = httpx.Timeout(300.0, connect=3.0)
+#: A capture is a large file: the time counts for each piece of it, and for the answer when all of it is written.
+UPLOAD_TIMEOUT = httpx.Timeout(300.0, connect=3.0)
 #: The service closes a connection that was idle for some seconds, maybe while the next request is on its way. Then it is
 #: sent again, which is safe: the same order gives the same scene.
 BROKEN = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
@@ -76,11 +78,15 @@ class SceneClient:
         await self.http.aclose()
 
     # ------------------------------------------------------------------ requests
-    async def _send(self, request: httpx.Request, *, stream: bool = False) -> httpx.Response:
+    async def _send(
+        self, request: httpx.Request, *, stream: bool = False, again: bool = True
+    ) -> httpx.Response:
         try:
             try:
                 response = await self.http.send(request, stream=stream)
             except BROKEN:
+                if not again:
+                    raise
                 response = await self.http.send(request, stream=stream)
             if response.status_code >= 400:
                 await response.aread()
@@ -97,13 +103,31 @@ class SceneClient:
             raise NotFoundError(message)
         if response.status_code == 409:
             raise ConflictError(message)
-        if response.status_code == 422:
+        if response.status_code in (413, 422, 507):  # too large, not valid, no room on the disk
             raise ValidationFailedError(message, details=body.get("details"))
         raise DependencyUnavailableError(message)
 
     async def get(self, path: str, **params: Any) -> Any:
         given = {k: v for k, v in params.items() if v is not None}
         return (await self._send(self.http.build_request("GET", path, params=given))).json()
+
+    async def change(self, method: str, path: str, content: dict[str, Any] | None = None) -> Any:
+        """Changes something in the service; the same change twice does no harm."""
+        response = await self._send(self.http.build_request(method, path, json=content))
+        return response.json() if response.content else None
+
+    async def upload(
+        self, path: str, body: AsyncIterable[bytes], length: str | None, params: Mapping[str, str]
+    ) -> dict[str, Any]:
+        """Passes a file on while it arrives, so that it never lies in memory as a whole."""
+        headers = {"content-type": "application/octet-stream"} | (
+            {"content-length": length} if length else {}
+        )
+        request = self.http.build_request(
+            "POST", path, content=body, params=dict(params), headers=headers, timeout=UPLOAD_TIMEOUT
+        )
+        found: dict[str, Any] = (await self._send(request, again=False)).json()
+        return found
 
     async def file(self, path: str, headers: Mapping[str, str], **params: Any) -> httpx.Response:
         """A file as the service sends it, not read yet: the caller passes ``aiter_raw()`` on and closes it."""

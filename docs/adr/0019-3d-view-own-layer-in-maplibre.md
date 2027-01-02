@@ -58,7 +58,7 @@ after 2 s. Its first build takes 50 s.
   change of the tile format needs that file made again; a test says so.
 - `followGround()` and `compareLess()` in `scene-map.ts` repair faults of MapLibre 5 through fields that are not public. Check
   them at every MapLibre upgrade; without these fields they do nothing.
-- Splats (phase 5) would need a sorting pass in the layer, or CesiumJS for that view.
+- Splats (phase 5) got a layer of their own, with a sorting worker ([ADR 0020](0020-captures-as-gaussian-splats.md)).
 
 ### What to know about MapLibre 5 when changing the view
 Found by measuring; each point costs a multiple of the frame time or leaves the camera in the wrong place when ignored.

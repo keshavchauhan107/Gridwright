@@ -3,9 +3,10 @@ import type { ExpressionFilterSpecification, Map as MapLibreMap, StyleSpecificat
 
 import type { FeatureCollection, GeoFeature, StudyOverlay } from '../../core/models';
 import { FONT, GLYPHS, HV_COLOR, MARKER_COLORS, MARKER_TEXT } from '../map/map-styles';
+import { creditOf } from './captures';
 import { colourAt } from './elements';
 import type { ElementRef } from './engine/glb';
-import type { Clearance, Terrain } from './scene-api';
+import type { CaptureInfo, Clearance, Terrain } from './scene-api';
 
 export type Ground = 'map' | 'satellite' | 'plain';
 export const GROUNDS: { id: Ground; label: string }[] = [
@@ -32,15 +33,37 @@ const BUILDINGS = 'https://tiles.openfreemap.org/planet';
 
 const raster = (tiles: string, attribution: string) => ({ type: 'raster' as const, tiles: [tiles], tileSize: 256, maxzoom: 19, attribution });
 
+/** The elevation model as two sources of the same tiles: a relief that shares the ground's source makes MapLibre redraw
+ *  without end when it is hidden. */
+function heights({ tiles, tileSize, maxzoom, bounds, attribution }: Terrain) {
+  const dem = { type: 'raster-dem' as const, tiles, tileSize, maxzoom, encoding: 'terrarium' as const, bounds };
+  return { ground: { ...dem, attribution }, relief: dem };
+}
+const relief = (ground: Ground) => ({ id: 'relief', type: 'hillshade' as const, source: 'relief',
+  layout: shown(ON.relief.includes(ground)), paint: { 'hillshade-exaggeration': 0.3 } });
+const STANDS_ON = { source: 'ground', exaggeration: 1 };
+
+/** Coarser ground towards the horizon: otherwise MapLibre paints all of it again in every frame (docs/adr/0019). It
+ *  applies to the sources that there are. */
+export const coarserFarAway = (map: MapLibreMap): void => void map.setSourceTileLodParams(14, 3);
+
+/** Puts another elevation model under an open map, or none. */
+export function changeGround(map: MapLibreMap, terrain: Terrain | null, ground: Ground): void {
+  map.setTerrain(null);
+  if (map.getLayer('relief')) map.removeLayer('relief');
+  for (const id of ['ground', 'relief']) if (map.getSource(id)) map.removeSource(id);
+  if (!terrain) return;
+  for (const [id, source] of Object.entries(heights(terrain))) map.addSource(id, source);
+  map.addLayer(relief(ground), 'capture');
+  map.setTerrain(STANDS_ON);
+  coarserFarAway(map);
+}
+
 /**
  * First everything that lies on the ground, in one run: MapLibre paints each run into its own textures, of which it
  * keeps 30, so a point or label between them would double the work of every frame (docs/adr/0019).
  */
 export function sceneStyle(ground: Ground, terrain: Terrain | null): StyleSpecification {
-  const dem = terrain && {
-    type: 'raster-dem' as const, tiles: terrain.tiles, tileSize: terrain.tileSize, maxzoom: terrain.maxzoom,
-    encoding: 'terrarium' as const, bounds: terrain.bounds,
-  };
   return {
     version: 8,
     glyphs: GLYPHS,
@@ -49,8 +72,7 @@ export function sceneStyle(ground: Ground, terrain: Terrain | null): StyleSpecif
       map: raster('https://tile.openstreetmap.org/{z}/{x}/{y}.png', '&copy; OpenStreetMap contributors'),
       satellite: raster('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         'Imagery &copy; Esri, Maxar, Earthstar Geographics'),
-      // two sources of the same tiles: a relief that shares the ground's source makes MapLibre redraw without end when hidden
-      ...(dem ? { ground: { ...dem, attribution: terrain.attribution }, relief: dem } : {}),
+      ...(terrain ? heights(terrain) : {}),
       network: { type: 'geojson', data: EMPTY as never },
       buildings: { type: 'vector', url: BUILDINGS, minzoom: 14 }, // coarser tiles, for places far away, have no heights
     },
@@ -58,8 +80,10 @@ export function sceneStyle(ground: Ground, terrain: Terrain | null): StyleSpecif
       { id: 'plain', type: 'background', paint: { 'background-color': '#c3c8ae' } },
       { id: 'map', type: 'raster', source: 'map', layout: shown(ON.map.includes(ground)), paint: { 'raster-saturation': -0.25 } },
       { id: 'satellite', type: 'raster', source: 'satellite', layout: shown(ON.satellite.includes(ground)) },
-      ...(dem ? [{ id: 'relief', type: 'hillshade' as const, source: 'relief', layout: shown(ON.relief.includes(ground)),
-        paint: { 'hillshade-exaggeration': 0.3 } }] : []),
+      ...(terrain ? [relief(ground)] : []),
+      // where photographs show the place, for those who look from too far away to see them
+      { id: 'capture', type: 'line', source: 'network', filter: isKind('capture'), maxzoom: 16.5,
+        paint: { 'line-color': '#7048e8', 'line-width': 2, 'line-dasharray': [3, 2] } },
       // nearby only a trace: the scene shows the line itself, but not beyond the area around its feeders
       { id: 'hv', type: 'line', source: 'network', filter: isKind('hv'),
         paint: { 'line-color': HV_COLOR, 'line-width': 3, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.7, 16, 0.2] } },
@@ -78,7 +102,7 @@ export function sceneStyle(ground: Ground, terrain: Terrain | null): StyleSpecif
         paint: { 'line-color': '#1a8754', 'line-width': 4, 'line-dasharray': [2, 1] } },
       // from here on nothing lies on the ground any more
       { id: 'buildings', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', minzoom: 15,
-        filter: ['!=', ['get', 'hide_3d'], true],
+        filter: buildingsFilter([]),
         paint: { 'fill-extrusion-color': '#ddd8cd', 'fill-extrusion-height': ['get', 'render_height'],
           'fill-extrusion-base': ['get', 'render_min_height'] } },
       { id: 'measure', type: 'fill-extrusion', source: 'network', filter: isKind('measure'),
@@ -94,7 +118,7 @@ export function sceneStyle(ground: Ground, terrain: Terrain | null): StyleSpecif
       { id: 'open', type: 'symbol', source: 'network', filter: isKind('open'), minzoom: 16,
         layout: { ...LABEL, 'text-field': 'Open', 'text-offset': [0, 0.4] }, paint: { ...HALO, 'text-color': '#2b8a3e' } },
     ],
-    ...(dem ? { terrain: { source: 'ground', exaggeration: 1 } } : {}),
+    ...(terrain ? { terrain: STANDS_ON } : {}),
     sky: { 'sky-color': '#8fb8e0', 'horizon-color': '#e8eef2', 'fog-color': '#e8eef2', 'sky-horizon-blend': 0.6,
       'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.9 },
   };
@@ -180,10 +204,14 @@ export interface OnGround {
   study: StudyOverlay | null;
   /** A place where a conductor is too close to something. */
   clearance: Clearance | null;
+  /** The outlines of the photographed places. */
+  captured: readonly [number, number][][];
+  /** The points with which one of them is being placed. */
+  points: readonly { at: [number, number]; label: string }[];
 }
 
 /** All of it as one source, because every source costs MapLibre time in every frame (docs/adr/0019). */
-export function groundLines({ feeders, overview, grid, details, route, study, clearance }: OnGround): FeatureCollection {
+export function groundLines({ feeders, overview, grid, details, route, study, clearance, captured, points }: OnGround): FeatureCollection {
   const shownFeeders = new Set(feeders);
   const stops = study?.legend.stops ?? [];
   const values = new Map(stops.length ? study!.values.map((v) => [v.id, Number(v.value)]) : []);
@@ -210,6 +238,10 @@ export function groundLines({ feeders, overview, grid, details, route, study, cl
       ]),
       ...(study?.markers?.features ?? []).map(({ geometry, properties: { kind: marker, label } }, i): GeoFeature =>
         ({ type: 'Feature', id: `marker:${i}`, geometry, properties: { kind: 'marker', marker, label } })),
+      ...captured.map((ring, i): GeoFeature =>
+        ({ type: 'Feature', id: `capture:${i}`, geometry: { type: 'LineString', coordinates: ring }, properties: { kind: 'capture' } })),
+      ...points.map(({ at, label }, i): GeoFeature =>
+        ({ type: 'Feature', id: `point:${i}`, geometry: { type: 'Point', coordinates: at }, properties: { kind: 'marker', marker: 'placement', label } })),
       ...(clearance ? measured(clearance) : []),
       ...(route ? [line('route', { type: 'Feature', id: 'route', geometry: { type: 'LineString', coordinates: route }, properties: {} })] : []),
     ],
@@ -237,6 +269,21 @@ function measured(f: Clearance): GeoFeature[] {
 }
 
 const isKind = (kind: string): ExpressionFilterSpecification => ['==', ['get', 'kind'], kind];
+
+const ESCAPED: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+const escaped = (text: string) => text.replace(/[&<>"]/g, (c) => ESCAPED[c]);
+
+/** Who made the captures that are shown, for the corner of the map with the sources. */
+export const creditsOf = (captures: readonly CaptureInfo[]): string =>
+  [...new Set(captures.flatMap((c) => creditOf(c) ?? []).map(({ text, url }) =>
+    (url ? `<a href="${escaped(url)}" target="_blank" rel="noopener">${escaped(text)}</a>` : escaped(text))))].join(' | ');
+
+/** The buildings of the map, but none where photographs show the real ones. */
+export function buildingsFilter(captured: readonly [number, number][][]): ExpressionFilterSpecification {
+  const all: ExpressionFilterSpecification = ['!=', ['get', 'hide_3d'], true];
+  const photographed = { type: 'MultiPolygon' as const, coordinates: captured.map((ring) => [ring]) };
+  return captured.length ? ['all', all, ['>', ['distance', photographed], 0]] : all;
+}
 
 export const cableFilter = (e: ElementRef | null): ExpressionFilterSpecification =>
   ['all', isKind('cable'), ['==', ['get', 'id'], e?.id ?? ''], ['==', ['get', 'feeder'], e?.feeder ?? '']];

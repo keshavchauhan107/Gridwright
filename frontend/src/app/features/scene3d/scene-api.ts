@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { API } from '../../core/api.service';
 import { ElementRef } from './engine/glb';
+import { Vec3 } from './engine/matrix';
 
 /** A scene of the 3D service (gridwright-3d/docs/api.md). */
 export interface SceneInfo {
@@ -78,6 +79,61 @@ export interface Terrain {
   attribution: string;
 }
 
+/** Something that was found in a capture and in the network or on the map. */
+export interface Match {
+  /** In the capture: metres east, north and up from its origin. */
+  at: Vec3;
+  lon: number;
+  lat: number;
+  name: string;
+  /** How far the capture is off there; the service says it. */
+  error_m?: number;
+  /** How far it would be off if only the other points were used; from four points on. */
+  without_it_m?: number;
+}
+/** Where a capture lies. `by`: from matched points, from the positions of its photos, or only roughly, by hand. */
+export interface Placement {
+  lon: number;
+  lat: number;
+  height: number;
+  turn: number;
+  scale: number;
+  by: 'points' | 'photos' | 'hand';
+  points: Match[];
+  rms_m?: number;
+  worst_m?: number;
+  /** With fewer points the errors say nothing about the place. */
+  enough_points?: boolean;
+}
+/** A place that was photographed from all sides, as Gaussian splats (gridwright-3d/docs/captures.md). */
+export interface CaptureInfo {
+  id: string;
+  status: 'queued' | 'preparing' | 'done' | 'failed';
+  /** While it is prepared: what is being done, and which part of the work is done. */
+  step?: string | null;
+  progress?: number;
+  error?: { error: string; message: string } | null;
+  name: string;
+  credit?: string;
+  licence?: string;
+  source_url?: string;
+  /** The ground it covers: a convex outline, metres from its origin. */
+  area?: [number, number][];
+  placement?: Placement | null;
+  bounds?: [number, number, number, number];
+  /** Its outline on the map, closed. */
+  on_map?: [number, number][];
+}
+/** What is known about a file with splats. `georeferenced`: `lon` and `lat` are the place of its origin, and its axes
+ *  look east, north and up; otherwise it is put there with its middle, for the time being. */
+export interface NewCapture {
+  name: string;
+  credit: string;
+  lon: number;
+  lat: number;
+  georeferenced: boolean;
+}
+
 const path = (id: string) => id.split('/').map(encodeURIComponent).join('/');
 
 @Injectable({ providedIn: 'root' })
@@ -138,13 +194,50 @@ export class SceneApi {
     return firstValueFrom(this.http.get<Credit[]>(`${API}/scenes/credits`));
   }
 
-  private async json<T>(url: string, signal: AbortSignal, body?: unknown): Promise<T> {
-    return (await this.fetch(url, signal, body)).json() as Promise<T>;
+  // ------------------------------------------------------------------ captures
+  captures(): Promise<CaptureInfo[]> {
+    return this.json<CaptureInfo[]>('/captures');
   }
 
-  private async fetch(url: string, signal: AbortSignal, body?: unknown): Promise<Response> {
-    const init = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
-    return checked(await fetch(API + url, { ...init, signal }));
+  capture(id: string): Promise<CaptureInfo> {
+    return this.json<CaptureInfo>(`/captures/${id}`);
+  }
+
+  async captureFile(id: string, name: string, signal: AbortSignal): Promise<ArrayBuffer> {
+    return (await this.fetch(`/captures/${id}/${name}`, signal)).arrayBuffer();
+  }
+
+  /** Sends a file with splats. `onSent` is told which part of it has arrived. */
+  async addCapture(file: Blob, about: NewCapture, onSent: (share: number) => void, signal: AbortSignal): Promise<CaptureInfo> {
+    await this.json(`/captures/room?bytes=${file.size}`, signal); // says that a file is too large before it is sent
+    const answer = await new Promise<Response>((done, fail) => {
+      const request = new XMLHttpRequest(); // `fetch` does not tell how much has been sent
+      request.open('POST', `${API}/captures?${new URLSearchParams(Object.entries(about).map(([k, v]) => [k, String(v)]))}`);
+      request.upload.onprogress = (e) => onSent(e.loaded / e.total);
+      request.onload = () => done(new Response(request.responseText, { status: request.status }));
+      request.onerror = request.onabort = () => fail(new Error('The file could not be sent'));
+      signal.addEventListener('abort', () => request.abort());
+      request.send(file);
+    });
+    return (await checked(answer)).json() as Promise<CaptureInfo>;
+  }
+
+  /** Puts a capture where the points say, or its middle at a place. Without `save` it is only told how it would be. */
+  placeCapture(id: string, where: { points: Match[] } | { lon: number; lat: number }, save: boolean): Promise<CaptureInfo> {
+    return this.json<CaptureInfo>(`/captures/${id}/placement?save=${save}`, undefined, where, 'PUT');
+  }
+
+  async deleteCapture(id: string): Promise<void> {
+    await this.fetch(`/captures/${id}`, undefined, undefined, 'DELETE');
+  }
+
+  private async json<T>(url: string, signal?: AbortSignal, body?: unknown, method?: string): Promise<T> {
+    return (await this.fetch(url, signal, body, method)).json() as Promise<T>;
+  }
+
+  private async fetch(url: string, signal?: AbortSignal, body?: unknown, method = body ? 'POST' : 'GET'): Promise<Response> {
+    const content = body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+    return checked(await fetch(API + url, { method, signal, ...content }));
   }
 }
 

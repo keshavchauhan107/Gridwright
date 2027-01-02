@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     scenes_keep: int = 30  # the oldest scenes beyond this many are deleted
     workers: int = 1
 
+    # Captures of real places (Gaussian splats). Not a cache: what is deleted here is gone.
+    captures_dir: Path = Path.home() / ".gridwright-3d" / "captures"
+    capture_mb: int = 4000  # largest file that can be uploaded
+
     rules_file: Path = PROJECT_DIR / "defaults" / "construction.yaml"
     library_file: Path = PROJECT_DIR / "assets" / "library.yaml"
 
@@ -49,7 +53,9 @@ class Settings(BaseSettings):
     def _blank(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
-    @field_validator("scenes_dir", "tiles_dir", "rules_file", "library_file", "terrain_dir", mode="after")
+    @field_validator(
+        "scenes_dir", "tiles_dir", "captures_dir", "rules_file", "library_file", "terrain_dir", mode="after"
+    )
     @classmethod
     def _absolute(cls, value: Path | None) -> Path | None:
         return value if value is None or value.is_absolute() else PROJECT_DIR / value

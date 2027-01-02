@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -46,13 +47,19 @@ def assets(library: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def credits(settings: Settings, rules: Rules, *, terrain: bool) -> list[dict[str, Any]]:
+def credits(
+    settings: Settings, rules: Rules, *, terrain: bool, captures: Iterable[dict[str, Any]] = ()
+) -> list[dict[str, Any]]:
     """Everything that has to be named beside a scene."""
     found: list[dict[str, Any]] = []
     if terrain:
         found.append({"what": "Ground elevation", "text": settings.terrain_credit})
     if settings.surroundings_url:
         found.append({"what": "Buildings and streets", "text": settings.surroundings_credit})
+    for capture in captures:
+        if capture.get("credit") or capture.get("licence"):
+            text = " ".join(filter(None, (capture["name"], capture["credit"], capture["licence"])))
+            found.append({"what": "Photos", "text": text} | ({"url": u} if (u := capture.get("source_url")) else {}))
     for entry in load_library(settings.library_file)["parts"].values():
         if entry.get("licence", "own") != "own":
             text = f"{entry['title']} by {entry['author']}, {entry['licence']}"

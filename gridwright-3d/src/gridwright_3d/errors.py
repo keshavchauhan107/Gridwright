@@ -32,3 +32,11 @@ class NotFound(SceneError):
 
 class NotReady(SceneError):
     code, status = "not_ready", 409
+
+
+class TooLarge(SceneError):
+    code, status = "too_large", 413
+
+
+class NoRoom(SceneError):
+    code, status = "no_room", 507

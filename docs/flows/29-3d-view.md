@@ -1,31 +1,37 @@
 # 3D view (Gridwright 3D)
 
-> Part of the [flow docs](README.md). Last verified against the code: 2026-12-27.
+> Part of the [flow docs](README.md). Last verified against the code: 2026-12-28.
 
 ## 1. What it does
 
 The button **3D** beside Map and Schematic shows the ticked feeders as they stand in the street: poles at their height on
 real ground, conductors with their sag, transformers and switches on their poles, the substation yard and the
 high-voltage towers. A click opens the same properties as on the map, a study colours the conductors like the map, and
-"What is assumed?" lists every value that is not in the data.
+**Assumptions** lists every value that is not in the data.
 
-**Check clearances** measures how far the conductors are from the ground, streets and buildings when they are hottest, and
+**Clearances** measures how far the conductors are from the ground, streets and buildings when they are hottest, and
 says what would help where they are too close. The assistant can do the same.
 
+**Captures** shows real places under the model as they were photographed (Gaussian splats). How they are made is in the
+[guide](../../gridwright-3d/docs/captures.md).
+
 The geometry is made by the separate service [`gridwright-3d/`](../../gridwright-3d/README.md) (port 8097). Without it there is no 3D
-button and everything else works. Why the view is built this way: [ADR 0019](../adr/0019-3d-view-own-layer-in-maplibre.md).
+button and everything else works. Why the view is built this way: [ADR 0019](../adr/0019-3d-view-own-layer-in-maplibre.md); captures:
+[ADR 0020](../adr/0020-captures-as-gaussian-splats.md).
 
 ## 2. Entry points
 
 | Trigger | Where | Calls |
 |---|---|---|
 | Button "3D" (shown when `GET /api/v1/meta` says `scenes: true`) | [map-view.component.ts](../../frontend/src/app/features/map/map-view.component.ts) | `WorkspaceStore.setView('geo', null, true)` |
-| Buttons "Check clearances" and "What is assumed?" in the 3D view | same | `togglePanel()` |
+| Buttons "Clearances", "Assumptions" and "Captures" in the 3D view | same | `togglePanel()` |
 | "Show … in 3D" in the chat | tool `change_view` with `view: "3d"` ([tools.py](../../backend/src/gridwright/agents/tools.py)) | UI action `focus_feeder` |
 | "Check the clearances of …", `/clearances [feeder]` | tool `check_clearances` | UI actions `focus_feeder`, `show_clearances` |
 | Card button "See in 3D", `/overlay <study> [name] 3d` | tool `show_study_overlay` with `view: "3d"` | UI action `show_overlay` |
 | `POST /api/v1/scenes` and the other routes of [scenes.py](../../backend/src/gridwright/api/v1/scenes.py) | any client | the service |
-| `gridwright-3d serve \| build \| parts` | [cli.py](../../gridwright-3d/src/gridwright_3d/cli.py) | the service without the app |
+| `/api/v1/captures` and its routes in [captures.py](../../backend/src/gridwright/api/v1/captures.py) | any client | the service |
+| `gridwright demo-network` | [demo.py](../../backend/src/gridwright/demo.py) | writes the made-up network for the example capture |
+| `gridwright-3d serve \| build \| parts \| capture` | [cli.py](../../gridwright-3d/src/gridwright_3d/cli.py) | the service without the app |
 
 ## 3. Flow at a glance
 
@@ -57,7 +63,7 @@ sequenceDiagram
     U->>V: click on a transformer
     V->>V: pick, then WorkspaceStore.selected
     V-->>U: the app's properties panel
-    U->>V: Check clearances
+    U->>V: Clearances
     V->>A: GET /scenes/{id}/clearances
     A->>S: the same, online = not geo_offline
     S-->>V: findings by rule
@@ -131,6 +137,28 @@ sequenceDiagram
     has them all, waits up to 25 s, gives the model the numbers and the two worst places of each rule, shows a card and
     opens the 3D view at the findings.
 
+### 4.6 Captures
+
+22. When the view opens, `Captures.load()` ([captures.ts](../../frontend/src/app/features/scene3d/captures.ts)) reads the list. Only
+    if one has its place does `CaptureLayer`
+    ([capture-layer.ts](../../frontend/src/app/features/scene3d/engine/capture-layer.ts)) join the map, below the model; it takes
+    80 MB on the graphics card.
+23. In every frame `choose()` picks the tiles that show most within the number of splats this device can draw: one million while the
+    camera rests, 120,000 to a million while it moves, told from the time that frames take. A worker (`splat-tiles.ts`) reads tiles
+    and sorts the splats, farthest first.
+24. The splats are drawn into a picture of their own, which is laid over the map. While the camera moves it can be smaller than
+    the screen; when it rests, it is made once in full size.
+25. **Adding** (`Captures.add()`): the browser asks `/captures/room`, sends the file with its progress, and asks for the state
+    until the import is done. The backend passes the file on piece by piece and never holds it as a whole.
+26. **Placing** (`Captures.place()`, `look()`, `match()`): a click in the photographs asks the worker where the ray meets the
+    surface (`meet()`); the next click takes the place of the element under the pointer (`GET /scenes/{id}/elements/…`), or that on the
+    map. After every point the service says with `save=false` where the capture would lie and how far each point is off, and the layer
+    moves it there. Only "Save this place" stores it.
+27. A saved place changes the elevation model. `standOn()` then puts the new ground under the map and orders the scene anew, so
+    poles stand on the photographed street. The camera stays.
+28. Buildings of the map are left out where a capture shows the real ones (`buildingsFilter()`), and who made the captures is named in
+    the corner of the map (`creditsOf()`).
+
 ## 5. Data contracts
 
 - Scene request, answers and errors of the service: [`api.md`](../../gridwright-3d/docs/api.md) and
@@ -149,6 +177,9 @@ Routes of the app, all under `/api/v1`:
 | `GET /scenes/{id}/clearances?feeder=&rule=&offset=&limit=` | Clearance report |
 | `GET /scenes/credits` | Whom to name |
 | `GET /terrain`, `/terrain/{z}/{x}/{y}.png` | Elevation tiles; 404 without an elevation model |
+| `GET`, `POST /captures`, `GET /captures/room?bytes=` | All captures; add one, its file as the body; whether it would fit |
+| `GET`, `PATCH`, `DELETE /captures/{id}`, `PUT /captures/{id}/placement?save=` | One capture: state, name and credit, place |
+| `GET /captures/{id}/tileset.json`, `/captures/{id}/t/{name}` | Its files |
 
 UI actions: `focus_feeder`, `set_view` and `show_overlay` take `view: "3d"`; new is
 `{"type": "show_clearances", "feeder": "…"}`. Map commands: `look` (camera handed back) and `clearances` (open the panel).
@@ -163,6 +194,8 @@ and `sharing_poles(feeder)`.
   time.
 - `revision()` changes with every edit. Saving equipment or the grid raises the version of all feeders for that
   (`mark_feeders_changed`), so no old scene is shown afterwards.
+- Captures lie in the service's folder `~/.gridwright-3d/captures` with their files. This is not a cache, and not in the app's database or
+  backups. Every user of the app sees them and can add, place and delete them.
 - The browser keeps tiles in its cache. Buildings, low-voltage lines and phase colours stay as chosen until the page is
   reloaded (`SceneSettings`).
 - For the clearance check, the service fetches map tiles of the area from the internet and keeps them for 30 days.
@@ -182,6 +215,11 @@ and `sharing_poles(feeder)`.
 | A tile cannot be loaded | Asked for twice more, then the note |
 | Browser without WebGL 2, graphics card reset | A note; Map and back opens the view again |
 | Scene not finished within 25 s in the chat | The tool says so and asks to try again in a minute |
+| Capture larger than allowed, or the disk is full | Said before the file is sent |
+| File without splats, or damaged | The capture is `failed` with the reason; "Remove" takes it off the list |
+| Service stopped during an import | `failed` with `interrupted`: add it again |
+| Click where the photographs show nothing | A note; click again |
+| A point more than 0.3 m from where the others put it | It is marked, and the panel asks whether it is the same thing |
 | No map tiles for the clearance check | Only the ground is checked, and the report and card say so |
 
 A clearance finding says where to look, not that something is wrong. What it rests on is described in the
@@ -204,9 +242,11 @@ The service has its own settings ([api.md](../../gridwright-3d/docs/api.md#setti
 | Tests | What they check |
 |---|---|
 | `gridwright-3d/tests` | Every rule of construction, sag against the standards' tables, tiles, terrain, clearances, HTTP API, contract; made-up street "Riverside" |
+| `gridwright-3d/tests/test_captures.py`, `test_capture_make.py` | File formats, up, ground, edge, tiles, place and errors, HTTP API; the steps from photos with stand-ins for COLMAP and Brush |
+| `backend/tests/unit/test_demo.py` | The network for the example capture |
 | `backend/tests/unit/test_scenes.py` | What is sent and what is not, keys, passing files on, errors, the assistant's check and which questions start it |
 | `backend/tests/integration/test_postgres.py`, `unit/test_grid_model.py` | `surroundings`, `sharing_poles`, `revision` in both stores |
-| `frontend/src/app/features/scene3d/**/*.spec.ts` | Reading tiles, camera mathematics, choosing tiles, picking, panels, opening and closing |
+| `frontend/src/app/features/scene3d/**/*.spec.ts` | Reading tiles, camera mathematics, choosing tiles, picking, panels, opening and closing; reading, sorting and pointing at splats, adding and placing captures. **The drawing of the splats has no automatic test** |
 
 ```bash
 cd gridwright-3d && uv run pytest -q
@@ -221,6 +261,8 @@ cd frontend && npx ng test --watch=false --include 'src/app/features/scene3d/**/
 - **More data in a scene**: `model.py` of the service, then `NETWORK_FIELDS` or `GRID_FIELDS` in `gridwright_3d_client.py`.
 - **Tile format**: `tiles.py` and `engine/glb.ts` together, then `SCENE_FORMAT` and the browser's test file
   ([README](../../gridwright-3d/README.md#develop)).
+- **Tiles of captures**: `captures/tiles.py` and `engine/splat-tiles.ts` together, then `CAPTURE_FORMAT`.
+- **How much of a capture is drawn**: `LEVELS` and `AT_REST` in `capture-layer.ts`.
 - **A new clearance rule**: `clearances` in `construction.yaml`; for something else than streets and buildings also
   `surroundings.py`.
 - **A new map layer in 3D**: `sceneStyle()`. Read the list of MapLibre's traps in
@@ -230,4 +272,5 @@ cd frontend && npx ng test --watch=false --include 'src/app/features/scene3d/**/
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-28 | Captures of real places: adding, placing with matched points, drawing under the model; shorter names of the buttons; `demo-network` | `gridwright-3d/src/gridwright_3d/captures/`, `features/scene3d/captures.ts`, `scene-captures.component.ts`, `capture-placing.component.ts`, `engine/capture-layer.ts`, `engine/splat-*.ts`, `api/v1/captures.py`, `demo.py` |
 | 2026-12-27 | Created: the service `gridwright-3d`, the 3D view, study colours in 3D, clearance check with suggestions, planned feeders in 3D | `gridwright-3d/`, `frontend/src/app/features/scene3d/`, `api/v1/scenes.py`, `services/gridwright_3d_client.py`, `agents/tools.py` |

@@ -31,7 +31,7 @@ import { SldViewComponent } from '../sld/sld-view.component';
 import { SceneViewComponent } from '../scene3d/scene-view.component';
 import type { CameraMove, SceneViewComponent as SceneView } from '../scene3d/scene-view.component';
 
-type Panel = 'none' | 'settings' | 'assumed' | 'clearances';
+type Panel = 'none' | 'settings' | 'assumed' | 'clearances' | 'captures';
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [], bbox: null, properties: {} };
 /** Opening view before any network data is loaded; the map then frames the data (no built-in location). */
 const WORLD_VIEW = { center: [0, 20] as [number, number], zoom: 1.5 };
@@ -119,9 +119,11 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
       @if (threeD()) {
         <button type="button" class="beside" [class.on]="panel() === 'clearances'" [attr.aria-expanded]="panel() === 'clearances'"
           title="How far the conductors are from the ground, streets and buildings" data-testid="scene-clearances-button"
-          (click)="togglePanel('clearances')">Check clearances</button>
+          (click)="togglePanel('clearances')">Clearances</button>
         <button type="button" class="beside" [class.on]="panel() === 'assumed'" [attr.aria-expanded]="panel() === 'assumed'"
-          data-testid="scene-assumed-button" (click)="togglePanel('assumed')">What is assumed?</button>
+          title="What the data does not say and was filled in" data-testid="scene-assumed-button" (click)="togglePanel('assumed')">Assumptions</button>
+        <button type="button" class="beside" [class.on]="panel() === 'captures'" [attr.aria-expanded]="panel() === 'captures'"
+          title="Photographed places behind the model" data-testid="scene-captures-button" (click)="togglePanel('captures')">Captures</button>
       }
     </div>
 

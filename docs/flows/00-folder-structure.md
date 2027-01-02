@@ -86,7 +86,8 @@ gridwright/                      repository root (ADR 0004)
 │                                backend/ (ADR 0019) [29]
 │   ├── src/gridwright_3d/       model (scene request), assemble (network → scene; circuits, supports, rigging,
 │   │                            transmission, fittings, yard), parts/ (shapes), tiles + gltf, terrain, clearance +
-│   │                            surroundings + reports, store + jobs, api, cli, config
+│   │                            surroundings + reports, store + jobs, api, cli, config; captures/ (photographed places:
+│   │                            file formats, upright, ground, tiles, place, photos → splats) (ADR 0020)
 │   ├── defaults/ · assets/      construction.yaml (construction rules with sources); library.yaml (shapes, licences)
 │   ├── docs/ · tools/           api.md, tiles.md, contracts/scene-request.schema.json; contracts.py writes that schema
 │   └── tests/                   285 tests with a made-up street ("Riverside"), no internet; browser_fixture.py writes the
@@ -392,6 +393,7 @@ backend/src/gridwright/
         ├── sketches.py (177)    /sketches: catalogue, upload, from-attachment, job, files, process, corrections,
         │                        approve, reject, cim.xml                                                               [21]
         ├── studies.py           /studies: study result and overlays, proxied to Gridwright Study                             [27]
+        ├── captures.py          /captures: photographed places, proxied to Gridwright 3D                              [29]
         ├── scenes.py            /scenes, /terrain: scenes, clearances and elevation tiles, proxied to Gridwright 3D          [29]
         ├── voice.py             /voice: status, commands, route, look, WS stream (proxied to Gridwright Voice)                [28]
         └── extensions_router.py (11)  routers(): chat, geo, knowledge and sketches routers mounted by main.py           [01]
@@ -633,8 +635,11 @@ frontend/
             │   ├── scene-view.component.ts   a MapLibre map of its own: opening, camera, picking, study colours
             │   ├── scene-map.ts              its style; lines and markers on the ground
             │   ├── scene-panel.component.ts, scene-clearances.component.ts  settings, assumptions, element, findings
+            │   ├── captures.ts               photographed places: list, adding, placing
+            │   ├── scene-captures.component.ts, capture-placing.component.ts  their panel and the placing tool
             │   ├── scene-api.ts, elements.ts, panel-styles.ts  requests; scene elements ↔ the app's devices and texts
-            │   └── engine/                   without Angular: scene-layer.ts (WebGL 2 layer), glb.ts, matrix.ts, shaders.ts
+            │   └── engine/                   without Angular: scene-layer.ts (WebGL 2 layer), glb.ts, matrix.ts, shaders.ts;
+            │                             capture-layer.ts, splat-tiles.ts, splat-work.ts + splat.worker.ts, splat-shaders.ts
             ├── chat/            the assistant panel (OpenUI AgentInterface structure)
             │   ├── chat-panel.component.ts (+ .html, .css)  layout, scrolling, drag-and-drop photos               [12]
             │   ├── composer/composer.component.ts (+ .css)  input, photo upload, mic + Command / Dictate toggle,
@@ -715,6 +720,7 @@ docs/
 | [0017](../adr/0017-cim-grid-model-and-bdgd-import.md) | The hierarchy follows IEC CIM; the grid around the feeders is one model with its own tables. |
 | [0018](../adr/0018-gridwright-etl.md) | Imports are a package of their own with one pipeline; the platform is its library. |
 | [0019](../adr/0019-3d-view-own-layer-in-maplibre.md) | The 3D view is an own WebGL layer in MapLibre, fed with 3D Tiles by a separate service. |
+| [0020](../adr/0020-captures-as-gaussian-splats.md) | Captures of real places are Gaussian splats in 3D Tiles, drawn by an own layer below the model. |
 
 ---
 
@@ -802,6 +808,7 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-10-11 | Repository layout decided (backend/, frontend/, docs/ at the root) | ADR 0004 |
 | 2026-10-19 | Folder structure documented | — |
 | 2026-12-13 | `backend/src/gridwright/domain/der.py` (DER attribute convention and checks); gridwright-study `core/economics.py`, `core/multifeeder.py`, `core/tcc.py`, `core/yearly.py`, `studies/{protection_coordination,arc_flash,motor_starting,yearly_energy,microgrid_island}/` |
+| 2026-12-28 | `gridwright_3d/captures/`, `api/v1/captures.py`, `demo.py`, `features/scene3d/` (captures), ADR 0020 ([29](29-3d-view.md)) |
 | 2026-12-27 | `gridwright-3d/`, `features/scene3d/`, `api/v1/scenes.py`, `services/gridwright_3d_client.py`, `tests/unit/test_scenes.py`, ADR 0019 ([29](29-3d-view.md)) |
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |
 | 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |
