@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from contract_checks import errors, validator
+from gridwright_study.core.revision import input_revision
 from gridwright_study.digest import digest
 from gridwright_study.errors import InvalidRequest, NotFound, PlaceUnresolved, UnknownId
 from gridwright_study.jobs import Jobs
@@ -290,6 +291,27 @@ def test_equipment_a_scenario_asks_for():
     }
     assert scenario_equipment(scenario) == {("cable", "BIG"), ("overhead_line", "BIG"), ("transformer", "TX")}
     assert scenario_equipment(None) == set()
+
+
+def test_borrowed_equipment_does_not_make_the_network_look_edited(small):
+    """The same network with and without a library conductor that only the scenario uses has one revision."""
+    network, equipment = small["network"], small["equipment"]
+    earlier = what_if(small, [{"op": "scale_load", "target": {"feeder": True}, "factor": 1.1}]).result
+    big = {
+        "type": "cable",
+        "id": "BIG",
+        "rated_current_a": 600,
+        "params": {"r1_ohm_per_km": 0.05, "x1_ohm_per_km": 0.1},
+    }
+    edit = {"op": "replace_conductor", "target": {"section": "S1"}, "equipment_id": "BIG"}
+    request = StudyRequest(
+        network=network, equipment=[*equipment, big], scenario={"edits": [edit]}, compare_with="st_a"
+    )  # fmt: skip
+    r = run(request, "st_b", {**earlier, "study_id": "st_a"}).result
+    assert r["input_revision"] == earlier["input_revision"] and r["compared_with"]["same_network"]
+    # equipment the network does use still counts
+    changed = [{**e, "rated_current_a": 1} if e["id"] == "CBL_300" else e for e in equipment]
+    assert input_revision(network, changed) != input_revision(network, equipment) == earlier["input_revision"]
 
 
 def test_conductor_that_is_not_on_the_feeder_yet(small):

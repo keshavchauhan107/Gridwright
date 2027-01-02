@@ -18,7 +18,7 @@
     "input_revision": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$",
-      "description": "SHA-256 of supplied network, equipment and substation inputs, shared with /export."
+      "description": "SHA-256 of the supplied network, the equipment it uses and the substation, shared with /export. Equipment only a scenario names does not count."
     },
     "capacity": {
       "type": "object",
