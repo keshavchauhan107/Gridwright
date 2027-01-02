@@ -1,6 +1,6 @@
 # Gridwright Relay
 
-Relay is an optional, single-host Python inference router. Version 0.3 adds bounded queues and shared token budgets for parallel requests, including streams. The main app can delegate thread summaries. Other clients can use the chat profile directly. The [long-term design](../docs/gridwright-relay.md) describes the planned shared service.
+Relay is an optional, single-host Python inference router. Version 0.4 adds named providers and on-demand model discovery to the queues and shared token budgets of 0.3. The main app can delegate thread summaries. Other clients can use the chat profile directly. The [long-term design](../docs/gridwright-relay.md) describes the planned shared service.
 
 ## Start on Windows
 
@@ -32,6 +32,8 @@ For a manually started backend, supply the same GRIDWRIGHT_RELAY_API_KEY and set
 | GET /health | Public process health. Does not probe a model |
 | POST /v1/chat/completions | Bearer token required. Select a profile in model. [Request](docs/contracts/chat.json) and [response](docs/contracts/completion.json) |
 | GET /v1/usage | Same token. [Last 24 hours of usage](docs/contracts/usage.json) grouped by profile, route, pool and outcome |
+| GET /v1/routes | Same token. Each route's provider, model and usable inputs, with the last discovery result. [Entry](docs/contracts/routeinfo.json). Never contacts a provider |
+| POST /v1/routes/NAME/refresh | Same token. Ask that route's provider about its model. Returns the same entry |
 | GET /v1/queues | Same token. [Current running and waiting counts](docs/contracts/queues.json) for each pool |
 
 Example body for a local inference call. Send it with an Authorization header containing Bearer followed by the service token.
@@ -66,6 +68,22 @@ Enable `images = true` or `audio = true` on a route only after verifying the ups
 
 These inputs are supplied as a complete request. Output is text. Bidirectional live microphone, video and synthesized audio sessions require a future realtime transport. The backend summary pilot remains non-streaming.
 
+## Named providers
+
+Set `provider` on a route to `gemini`, `groq`, `nvidia` or `openrouter`. Leave out `url` and `remote`: Relay fills in the provider's own endpoint, marks the route remote and rejects any other address. Keys, free eligibility and pool limits still come from you. See the [example](examples/providers.toml). The default, `compatible`, is any OpenAI-compatible server and needs a `url`.
+
+| Provider | What Relay changes in the request |
+| --- | --- |
+| groq | Sends the output limit as max_completion_tokens |
+| openrouter | Sets provider.require_parameters, so a host that would ignore part of the request is not used |
+| gemini, nvidia, compatible | Nothing |
+
+### Model discovery
+
+Relay never looks up models by itself. `POST /v1/routes/NAME/refresh` reads the provider's model list once and keeps the answer for 15 minutes. A repeated call within that time returns the kept answer. The lookup follows the same rules as a chat request: X-Local-Only and X-Free-Only apply, it waits for no queue, and it counts as one request of the pool (profile `@catalog` in /v1/usage). A 429 cools the pool, and a 401 disables the key until restart.
+
+A fresh answer can switch off `images` or `audio` when the provider says that the model lacks them. It never switches them on. Context size, output limit and tool support are for information. `listed: false` means the model was not in the list, which can be incomplete, so the route stays in use. Errors are 403 (route restricted), 404 (unknown route), 429 (no capacity), 502 (lookup failed) and 503 (no usable key).
+
 ## Configure routing
 
 Copy relay.toml to relay.local.toml and set GRIDWRIGHT_RELAY_CONFIG to its path, or pass --config. Restart after changes. The [multi-account example](examples/multi-account.toml) uses fictional hosts and illustrative limits. The roadmap YAML is a design sketch and cannot be loaded.
@@ -74,7 +92,7 @@ Copy relay.toml to relay.local.toml and set GRIDWRIGHT_RELAY_CONFIG to its path,
 | --- | --- |
 | free_only, max_attempts | Default true and two total upstream attempts, including rejected keys. Remote free eligibility is an operator assertion. Relay cannot verify billing |
 | pools.NAME | Positive rpm and rpd, optional tpm and tpd, concurrency (default one), max_pending (default zero, maximum 1,000). Limits apply across all routes and credentials sharing that name |
-| routes.NAME | OpenAI-compatible base url, upstream model and pool. For remote endpoints set remote=true, use HTTPS and supply keys as RELAY_KEY_* environment names. Set free=true only after verifying the account and model |
+| routes.NAME | provider (see above) or an OpenAI-compatible base url, upstream model and pool. For remote endpoints set remote=true, use HTTPS and supply keys as RELAY_KEY_* environment names. Set free=true only after verifying the account and model |
 | profiles.NAME | Ordered routes, local_only (default true), max_output (512 tokens), deadline (30 seconds across all attempts), priority (realtime, interactive or background), queue_wait_ms (default zero) |
 
 Profiles default to interactive. Set both max_pending and queue_wait_ms above zero to enable waiting. The multi-account example includes seven illustrative profiles. They do not connect the backend's planning, voice, 3D or ETL features to Relay automatically.
@@ -87,7 +105,7 @@ Provider totals replace reservations when available. Relay also accepts a comple
 
 In /v1/usage, reported_tokens sums known totals, accounted_tokens includes outstanding estimates, and unreported_attempts counts rows missing totals. The estimate can differ from provider tokenization. Actual usage can exceed a reservation. Treat the limits as local controls, without assuming they enforce a provider's billing rules.
 
-Use one pool for credentials sharing a quota. Use a separate route per account and model. Keys rotate within a route. A 401 or 403 disables that key reference until restart. A 429 cools the pool for numeric Retry-After seconds or 60 seconds by default. Transport failures, invalid responses and 5xx advance to the next route. No prompt or response body is written to the ledger. The backend /usage panel and Relay /v1/usage are separate in this pilot.
+Use one pool for credentials sharing a quota. Use a separate route per account and model. Keys rotate within a route. A 401 or 403 disables that key reference until restart. A 429 cools the pool for numeric Retry-After seconds or 60 seconds by default. Transport failures, invalid responses, 404 (no such model, or no host for the request) and 5xx advance to the next route. No prompt or response body is written to the ledger. The backend /usage panel and Relay /v1/usage are separate in this pilot.
 
 ## Operational limits
 

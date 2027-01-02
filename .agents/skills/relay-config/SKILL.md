@@ -5,7 +5,7 @@ description: Design or update Gridwright Relay TOML profiles, loopback or HTTPS 
 
 # Configure Gridwright Relay
 
-Read gridwright-relay/AGENTS.md and README.md. Use the component directory. The runtime format is TOML. Start from relay.toml or examples/multi-account.toml.
+Read gridwright-relay/AGENTS.md and README.md. Use the component directory. The runtime format is TOML. Start from relay.toml, examples/providers.toml (Gemini, Groq, NVIDIA, OpenRouter: set provider, leave out url) or examples/multi-account.toml.
 
 1. Identify the workload and allowed data destinations. Preserve local-only defaults unless the user explicitly requests remote routing. Use only environment variable names for upstream keys.
 2. Map accounts sharing a quota to the same pool. Set conservative rolling limits and concurrency. Never infer independent allowances from the number of credentials.

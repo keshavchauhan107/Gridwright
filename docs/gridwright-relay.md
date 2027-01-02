@@ -2,7 +2,7 @@
 
 Architecture roadmap · [Running pilot and TOML configuration](../gridwright-relay/README.md) · [Future configuration sketch](relay.example.yaml)
 
-Relay 0.3 includes bounded workload queues and shared rolling token budgets alongside parallel streaming, optional image and audio inputs and opt-in backend summaries. Scheduling is per pool in a single Python process. Tenant-level fairness and distributed reservations remain future work. Use the component README for current capabilities.
+Relay 0.4 includes named providers with on-demand model discovery, bounded workload queues and shared rolling token budgets alongside parallel streaming, optional image and audio inputs and opt-in backend summaries. Scheduling is per pool in a single Python process. Tenant-level fairness and distributed reservations remain future work. Use the component README for current capabilities.
 
 ### Runtime decision
 

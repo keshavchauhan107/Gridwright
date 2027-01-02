@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, NonNegativeInt, model_validator
 
 from .config import Config, Strict
 from .ledger import Ledger
+from .providers import Catalog, RouteInfo, completion_request, retry_seconds
 from .scheduler import Scheduler
 
 
@@ -146,6 +147,7 @@ class Router:
         self.cursor: Counter[str] = Counter()
         self.cooldown: dict[str, float] = {}
         self.disabled: set[str] = set()
+        self.catalog = Catalog(config, ledger, http, self.schedulers)
 
     async def dispatch(
         self, chat: Chat, local_only: bool, free_only: bool
@@ -167,7 +169,9 @@ class Router:
             route = self.cfg.routes[name]
             if chat.stream and not route.streaming:
                 continue
-            if ("image_url" in parts and not route.images) or ("input_audio" in parts and not route.audio):
+            # A fresh catalog entry can withdraw a configured input type. It never adds one.
+            info = self.catalog.info(name)
+            if ("image_url" in parts and not info.images) or ("input_audio" in parts and not info.audio):
                 continue
             if route.remote and (local_only or (free_only and not route.free)):
                 continue
@@ -206,27 +210,18 @@ class Router:
                     try:
                         payload = chat.model_dump(exclude_none=True)
                         payload.update(model=route.model, max_tokens=chat.max_tokens or profile.max_output)
-                        headers = {"Authorization": "Bearer " + os.environ[key]} if key else {}
-                        request = self.http.build_request(
-                            "POST",
-                            str(route.url).rstrip("/") + "/chat/completions",
-                            json=payload,
-                            headers=headers,
-                        )
+                        request = completion_request(self.http, route, key, payload)
                         res = await self.http.send(request, stream=True)
                         status = str(res.status_code)
                         if res.status_code == 429:
-                            delay = res.headers.get("retry-after", "")
-                            seconds = (
-                                int(delay) if delay.isascii() and delay.isdigit() and len(delay) < 10 else 60
-                            )
-                            self.cooldown[route.pool] = monotonic() + max(1, seconds)
+                            self.cooldown[route.pool] = monotonic() + retry_seconds(res)
                             limited = True
                             break
                         if res.status_code in (401, 403) and key:
                             self.disabled.add(key)
                             continue
-                        if res.status_code >= 500:
+                        # 404: this route has no such model, or no host supporting every parameter.
+                        if res.status_code == 404 or res.status_code >= 500:
                             break
                         if res.status_code != 200:
                             raise HTTPException(502, "Upstream rejected request")
@@ -257,6 +252,9 @@ class Router:
         if limited:
             raise HTTPException(429, "Route capacity unavailable")
         raise HTTPException(503, "No eligible route available")
+
+    async def refresh(self, name: str, local_only: bool, free_only: bool) -> RouteInfo:
+        return await self.catalog.refresh(name, local_only, free_only, self.disabled, self.cooldown)
 
     async def complete(self, chat: Chat, local_only: bool, free_only: bool) -> Completion:
         if chat.model not in self.cfg.profiles:

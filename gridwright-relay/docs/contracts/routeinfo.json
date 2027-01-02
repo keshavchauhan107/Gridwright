@@ -1,0 +1,120 @@
+{
+  "$defs": {
+    "Metadata": {
+      "properties": {
+        "listed": {
+          "title": "Listed",
+          "type": "boolean"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context"
+        },
+        "max_output": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Output"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inputs"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tools"
+        }
+      },
+      "required": [
+        "listed"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "remote": {
+      "title": "Remote",
+      "type": "boolean"
+    },
+    "streaming": {
+      "title": "Streaming",
+      "type": "boolean"
+    },
+    "images": {
+      "title": "Images",
+      "type": "boolean"
+    },
+    "audio": {
+      "title": "Audio",
+      "type": "boolean"
+    },
+    "discovered": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Metadata"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "stale": {
+      "default": false,
+      "title": "Stale",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "remote",
+    "streaming",
+    "images",
+    "audio"
+  ],
+  "title": "RouteInfo",
+  "type": "object"
+}

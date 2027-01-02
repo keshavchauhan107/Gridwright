@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from gridwright_relay.api import create_app
 from gridwright_relay.config import Config, load
 from gridwright_relay.ledger import Ledger
+from gridwright_relay.providers import RouteInfo
 from gridwright_relay.router import Chat, Chunk, Completion, Router
 
 TOKEN = "example-token-for-testing-only"
@@ -80,7 +81,7 @@ def test_contract_and_auth(cfg, tmp_path):
 
 
 def test_published_schemas():
-    for model in (Chat, Completion, Chunk):
+    for model in (Chat, Completion, Chunk, RouteInfo):
         path = Path("docs/contracts") / f"{model.__name__.lower()}.json"
         assert json.loads(path.read_text()) == model.model_json_schema()
 

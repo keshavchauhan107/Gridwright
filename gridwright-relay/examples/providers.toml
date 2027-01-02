@@ -1,0 +1,58 @@
+# Named providers fill in the endpoint and mark the route remote. Replace every model before use.
+# Set free = true only after checking the model and account tier. Relay cannot verify billing.
+# Limits are illustrative. Keys on one provider project usually share a quota, so share a pool.
+free_only = true
+max_attempts = 3
+
+[pools.openrouter]
+rpm = 18
+rpd = 45
+concurrency = 2
+
+[pools.gemini]
+rpm = 8
+rpd = 18
+
+[pools.groq]
+rpm = 20
+rpd = 500
+
+[pools.nvidia]
+rpm = 20
+rpd = 500
+
+[routes.openrouter]
+provider = "openrouter"
+model = "example/model:free"
+pool = "openrouter"
+keys = ["RELAY_KEY_OPENROUTER"]
+free = true
+streaming = true
+
+[routes.gemini]
+provider = "gemini"
+model = "example-model"
+pool = "gemini"
+keys = ["RELAY_KEY_GEMINI"]
+free = true
+streaming = true
+
+[routes.groq]
+provider = "groq"
+model = "example-model"
+pool = "groq"
+keys = ["RELAY_KEY_GROQ"]
+free = true
+streaming = true
+
+[routes.nvidia]
+provider = "nvidia"
+model = "example/model"
+pool = "nvidia"
+keys = ["RELAY_KEY_NVIDIA"]
+free = true
+streaming = true
+
+[profiles.chat]
+local_only = false
+routes = ["openrouter", "groq", "gemini", "nvidia"]

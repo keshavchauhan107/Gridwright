@@ -13,6 +13,7 @@ from starlette.types import Receive, Scope, Send
 
 from .config import Config
 from .ledger import Ledger
+from .providers import RouteInfo
 from .router import Chat, Chunk, Completion, Router
 
 
@@ -129,6 +130,18 @@ def create_app(
     async def queues() -> dict[str, dict[str, object]]:
         router: Router = app.state.router
         return {pool: scheduler.snapshot() for pool, scheduler in router.schedulers.items()}
+
+    @api.get("/routes")
+    async def routes() -> dict[str, RouteInfo]:
+        router: Router = app.state.router
+        return {name: router.catalog.info(name) for name in cfg.routes}
+
+    @api.post("/routes/{name}/refresh")
+    async def refresh(
+        name: str, x_local_only: bool = Header(False), x_free_only: bool = Header(False)
+    ) -> RouteInfo:
+        router: Router = app.state.router
+        return await router.refresh(name, x_local_only, x_free_only)
 
     @api.get("/usage")
     async def usage() -> list[dict[str, object]]:

@@ -69,7 +69,6 @@ Priority = Literal["realtime", "interactive", "background"]
 
 
 class Profile(Strict):
-    strategy: Literal["ordered", "adaptive"] = "ordered"
     routes: list[str] = Field(min_length=1)
     local_only: bool = True
     max_output: PositiveInt = 512
