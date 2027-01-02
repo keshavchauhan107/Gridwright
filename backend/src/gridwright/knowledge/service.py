@@ -122,6 +122,7 @@ class KnowledgeService:
             station_names = {s.code: s.name for s in h.substations}
             names = {f.code: (f.substation_code, f.name) for f in h.feeders}
             for code, (station, name) in names.items():
+                await asyncio.sleep(0)  # built at start-up: let waiting requests in between feeders
                 try:
                     net = await s.store.get_network(code)
                 except Exception:  # a broken feeder must not block the corpus

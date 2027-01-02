@@ -157,6 +157,20 @@ def test_api_key_and_rate_limit(test_settings: Settings, seeded_store: MemorySto
         assert codes == [200, 200, 200, 429]
 
 
+def test_overview_is_not_sent_again_until_something_changes(client: TestClient) -> None:
+    url = "/api/v1/feeders/overview/geojson"
+    first = client.get(url)
+    etag = first.headers["etag"]
+    assert first.json()["features"]
+    again = client.get(url, headers={"If-None-Match": etag})
+    assert (again.status_code, again.content) == (304, b"")
+    code = first.json()["features"][0]["properties"]["feeder"]
+    assert client.patch(f"/api/v1/feeders/{code}", json={"mode": "schematic"}).status_code == 200
+    changed = client.get(url, headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and changed.headers["etag"] != etag
+    assert code not in {f["properties"]["feeder"] for f in changed.json()["features"]}
+
+
 def test_feeder_rename(client: TestClient) -> None:
     """A feeder (e.g. one imported from a drawing and named by its import time) can be renamed; its code stays."""
     spec = {"substation_code": "RVSD", "name": "SLD 2026-11-13 14:05", "dt_count": 2, "mode": "schematic"}

@@ -4,6 +4,9 @@
 import { Todo, agentLabel, labelFor } from '../../core/chat.service';
 import { ChatStep } from '../../core/models';
 
+/** Action type of a follow-up chip; the assistant message turns it into its followUp output. */
+export const FOLLOW_UP = 'follow_up';
+
 type Node = [component: string, ...args: unknown[]];
 
 /** A value as an OpenUI Lang expression (strings as JSON, objects as {key: value}, null/undefined dropped). */

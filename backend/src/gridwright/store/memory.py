@@ -59,6 +59,9 @@ class MemoryStore:
             CommandRecord.model_validate(r) for r in (doc.provenance or {}).get("history", [])
         ]
         self._lock = asyncio.Lock()
+        self._overview: tuple[str, dict[str, Any]] | None = None  # (revision, collection)
+        self._overview_parts: dict[str, tuple[FeederNetwork, list[dict[str, Any]]]] = {}
+        self._overview_lock = asyncio.Lock()
         self._dirty = False
         self._flush_task: asyncio.Task[None] | None = None
         self.save_delay_s = 0.5
@@ -152,9 +155,30 @@ class MemoryStore:
             await self._save()
 
     async def overview(self) -> tuple[str | None, dict[str, Any]]:
-        from gridwright.services.geojson import overview_collection
+        """Cached until the workspace changes; then only the feeders that were saved are converted again.
 
-        return None, overview_collection(self._hierarchy.feeders, self._networks)
+        A large network takes seconds. Other requests get their turn between feeders. A thread would make them
+        wait longer: it competes with the event loop for the interpreter.
+        """
+        from gridwright.services.geojson import overview_collection, overview_features
+
+        async with self._overview_lock:
+            if self._overview is None or self._overview[0] != self._revision:
+                revision, feeders, networks = (
+                    self._revision,
+                    list(self._hierarchy.feeders),
+                    dict(self._networks),
+                )
+                parts: dict[str, tuple[FeederNetwork, list[dict[str, Any]]]] = {}
+                for code, net in networks.items():
+                    part = self._overview_parts.get(code)
+                    if part is None or part[0] is not net:  # a save stores a new network object
+                        await asyncio.sleep(0)
+                        part = (net, overview_features(net))
+                    parts[code] = part
+                collection = overview_collection(feeders, networks, lambda net: parts[net.feeder_code][1])
+                self._overview, self._overview_parts = (revision, collection), parts
+            return self._overview
 
     async def node_index(self) -> dict[str, set[str]]:
         return {code: {n.id for n in net.nodes} for code, net in self._networks.items()}

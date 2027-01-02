@@ -119,16 +119,10 @@ li.error .ico { border: 0; background: var(--danger); }
 li.skipped .ico { border-style: dashed; }
 @media (max-width: 900px) { .live-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; } .live-stages { max-height: 40%; } }
 
-/* the finished SLD grows outward from the source, once */
-.sld.reveal .sld-line:not(.open) { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .7s ease-out forwards; }
-.sld.reveal .sld-line.open, .sld.reveal .sld-node, .sld.reveal .sld-icon { animation: fade .5s ease-out both; }
-.sld.reveal .sld-icon { transform-box: fill-box; transform-origin: center; animation-name: pop; }
-
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(1.8); } to { opacity: 1; transform: none; } }
-@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes scan { from { transform: translateY(0); } to { transform: translateY(1300%); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .live-wire, .live-symbol, .scan, .sld.reveal *, li.running .ico { animation: none !important; stroke-dashoffset: 0 !important; }
+  .live-wire, .live-symbol, .scan, li.running .ico { animation: none !important; stroke-dashoffset: 0 !important; }
 }

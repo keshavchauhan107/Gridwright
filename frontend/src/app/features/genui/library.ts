@@ -12,7 +12,7 @@ import {
   injectTriggerAction,
 } from '@openuidev/angular-lang';
 import { firstValueFrom } from 'rxjs';
-import { z } from 'zod';
+import * as z from 'zod';
 
 import { ApiService } from '../../core/api.service';
 

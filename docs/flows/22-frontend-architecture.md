@@ -149,10 +149,14 @@ Presentational components (`ThreadHeader`, `WelcomeScreen`, `UserMessage`, `Assi
    the SLD editor's `projects/ngx-sldeditor/styles/sldeditor.css` (built by `npm run sld:styles`, which `npm run
    build` runs first). The editor library (`ngx-sldeditor`, a library project in the same workspace, imported from
    source through the tsconfig path) is loaded only through `@defer` blocks (`map-view` → `app-sld-view`, the
-   sketch review's `<sld-viewer>`), so it is a lazy chunk (~1.3 MB raw / 216 kB transferred; initial bundle
-   606 kB). Run the CLI through `node scripts/ng-run.mjs` (all npm scripts do): on Node 26 the Angular CLI does not
+   sketch review's `<sld-viewer>`), so it is a lazy chunk (~1.3 MB raw / 221 kB transferred; initial bundle
+   688 kB). Run the CLI through `node scripts/ng-run.mjs` (all npm scripts do): on Node 26 the Angular CLI does not
    exit by itself. Budgets: initial bundle warns at 700 kB and fails at
-   1.5 MB; a component stylesheet warns at 8 kB and fails at 16 kB.
+   800 kB; a component stylesheet warns at 8 kB and fails at 16 kB. One import is enough to pull a lazy chunk into the
+   initial bundle: code that loads at startup takes constants from `genui/chat-program.ts`, never from `chat-library.ts`
+   or `schema.ts`, and zod is imported as `import * as z from 'zod'` (`{ z }` bundles every error-message language).
+   A `@defer` block that the user waits for has an `@error` block that says so. Angular does not try a failed block
+   again, so the message asks for a reload.
 2. At startup `create_app()` calls `_mount_frontend(app, settings.static_dir)`
    ([main.py:96](../../backend/src/gridwright/main.py#L96)). If `index.html` is missing, nothing is mounted (API only).
    Otherwise a catch-all `GET /{path:path}` route (registered after every API router, so API routes win) serves:
@@ -645,6 +649,7 @@ steps, its Change history, the [README](README.md) change log.
 
 | Date | Change | Files |
 |---|---|---|
+| 2027-01-02 | Initial bundle 1.29 MB → 688 kB: zod and OpenUI load with the first answer that needs them, drawing import and review are lazy, the budget fails at 800 kB. Messages when the map tools, the import or the review cannot be loaded | `app.ts`, `features/genui/*`, `features/chat/thread/assistant-message.component.ts`, `features/map/map-view.component.ts`, `features/sketch/sketch-review.component.css`, `angular.json` |
 | 2026-12-27 | Voice agent V4.5 ([28](28-voice-control.md) §11): the camera panel, its button in the composer, signals `camera` and `voiceHelpOpen`, UI action `read_sketch`, panels `camera` and `help` | `features/camera/*`, `features/voice/*`, `core/workspace.store.ts`, `core/models.ts`, `app.ts`, `features/chat/composer/composer.component.ts` |
 | 2026-12-27 | 3D view: `features/scene3d/` (lazy chunk), signal `threeD`, UI action `show_clearances`, view `3d` in `focus_feeder`, `set_view` and `show_overlay`, map commands `look` and `clearances`; feeder maps are requested once and four at a time | `features/scene3d/*`, `features/map/map-view.component.ts`, `core/workspace.store.ts`, `core/models.ts` |
 | 2026-12-27 | `open_panel` / `close_panel` `map_toolbar` fold the toolbar that is on screen (`toolbarCollapsed`), in both views; `mapToolbarOpen`, which no component read, is gone. "What can I say?" gives every command of a section its turn (`groupCommands`) | core/workspace.store.ts, features/voice/screen-context.ts, features/voice/voice-help.component.ts |

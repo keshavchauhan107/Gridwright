@@ -11,7 +11,7 @@ Two views share one renderer:
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from typing import Any
 
@@ -174,31 +174,41 @@ def feeder_to_geojson(
     }
 
 
-def overview_collection(feeders: Iterable[Feeder], networks: Mapping[str, FeederNetwork]) -> dict[str, Any]:
+def overview_features(net: FeederNetwork) -> list[dict[str, Any]]:
+    """One feeder's sections and sources for the overview, with only the properties the map layer uses."""
+    features: list[dict[str, Any]] = []
+    for feature in feeder_to_geojson(net, View.GEO, include_nodes=False)["features"]:
+        props = feature["properties"]
+        if props["layer"] == "section":
+            feature["properties"] = {
+                "layer": "section",
+                "feeder": net.feeder_code,
+                "id": props["id"],
+                "phase": props["phase"],
+                "open": props["open"],
+            }
+            features.append(feature)
+        elif props["layer"] == "source":
+            features.append(feature)
+    return features
+
+
+def overview_collection(
+    feeders: Iterable[Feeder],
+    networks: Mapping[str, FeederNetwork],
+    built: Callable[[FeederNetwork], list[dict[str, Any]]] = overview_features,
+) -> dict[str, Any]:
     """Sections and sources of every georeferenced feeder in one collection (map context layer).
 
     Reference implementation for in-memory stores; ``gridwright.db.repository.load_overview`` builds the
-    same collection with set-based SQL.
+    same collection with set-based SQL. ``built`` gives one feeder's features (the in-memory store keeps them).
     """
     feeders = list(feeders)
     features: list[dict[str, Any]] = []
     for f in feeders:
         net = networks.get(f.code)
-        if f.mode is NetworkMode.SCHEMATIC or net is None:
-            continue
-        for feature in feeder_to_geojson(net, View.GEO, include_nodes=False)["features"]:
-            props = feature["properties"]
-            if props["layer"] == "section":
-                feature["properties"] = {
-                    "layer": "section",
-                    "feeder": f.code,
-                    "id": props["id"],
-                    "phase": props["phase"],
-                    "open": props["open"],
-                }
-                features.append(feature)
-            elif props["layer"] == "source":
-                features.append(feature)
+        if f.mode is not NetworkMode.SCHEMATIC and net is not None:
+            features += built(net)
     return {
         "type": "FeatureCollection",
         "features": features,
