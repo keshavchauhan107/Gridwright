@@ -24,7 +24,24 @@ EQUIPMENT_TYPE = {
 }
 
 
-def fetch_feeder(base_url: str, code: str, timeout: float = 30.0) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+#: Scenario operations that name equipment, and the library types it may be.
+NAMED_BY = {"replace_conductor": ("cable", "overhead_line"), "replace_transformer": ("transformer",)}
+
+
+def scenario_equipment(scenario: dict[str, Any] | None) -> set[tuple[str, str]]:
+    """Library items a scenario asks for; they need not be in use on the feeder."""
+    return {
+        (etype, str(e["equipment_id"]))
+        for e in (scenario or {}).get("edits") or []
+        if isinstance(e, dict) and e.get("equipment_id")
+        for etype in NAMED_BY.get(str(e.get("op")), ())
+    }
+
+
+def fetch_feeder(
+    base_url: str, code: str, timeout: float = 30.0, scenario: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The network and the equipment it uses, plus what the scenario asks for."""
     headers = {}
     if key := os.environ.get("GRIDWRIGHT_STUDY_GRIDWRIGHT_API_KEY"):
         headers["X-API-Key"] = key
@@ -43,6 +60,7 @@ def fetch_feeder(base_url: str, code: str, timeout: float = 30.0) -> tuple[dict[
         src = network.get("source") or {}
         if src.get("equipment_id"):
             wanted.add(("source", src["equipment_id"]))
+        wanted |= scenario_equipment(scenario)
         items = []
         for etype, eid in sorted(wanted):
             er = client.get(f"{base}/equipment/{etype}/{eid}")

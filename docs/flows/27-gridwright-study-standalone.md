@@ -21,6 +21,7 @@ a study card, coloured feeder on the map, and the new violations in the findings
 | Chat question (LLM) | supervisor delegates to `engineer` ([prompts.py](../../backend/src/gridwright/agents/prompts.py)) | `what_if` / `run_study` tools |
 | Chat question (built-in planner) | `_study_intent()` in [rules_planner.py](../../backend/src/gridwright/agents/rules_planner.py) | same tools |
 | Card buttons "Map: ..." | `UiBuilder._study_result` ([genui](../../backend/src/gridwright/agents/genui/__init__.py)) | chat message -> `show_study_overlay` |
+| "Which / top 5 / how many above" questions | `intent()` in [study_table.py](../../backend/src/gridwright/agents/study_table.py), or the model | `study_table` tool |
 | Legend chips, runs of this feeder, **Run again** | [study-legend.component.ts](../../frontend/src/app/features/map/study-legend.component.ts) | `WorkspaceStore.switchStudyOverlay()`, `showStudyOverlay()`, `rerunStudy()` |
 | `GET /api/v1/studies/{id}[/overlays/{name}]` | [api/v1/studies.py](../../backend/src/gridwright/api/v1/studies.py) | proxy to the service; a result also gets `network_state` |
 | `GET /api/v1/studies?feeder=`, `POST /api/v1/studies/{id}/rerun` | the same file | [study_history.py](../../backend/src/gridwright/services/study_history.py) |
@@ -57,7 +58,9 @@ sequenceDiagram
    no hit -> a `ValidationFailedError` the model reads. `studies` defaults to `der_impact` when an `add_der` edit is
    present, else `powerflow`.
 2. **Client** [gridwright_study_client.py](../../backend/src/gridwright/services/gridwright_study_client.py): `payload()` dumps the
-   network and only the equipment it references (`referenced_equipment`); `submit()` posts with `wait`, then polls
+   network, the equipment it references (`referenced_equipment`) and what the scenario asks for
+   (`scenario_equipment`: an id is found whatever its case, an unknown one is refused with the closest ids);
+   `submit()` posts with `wait`, then polls
    until done or `GRIDWRIGHT_STUDY_SYNC_WAIT`; HTTP errors become `DependencyUnavailableError` / `NotFoundError` /
    `ValidationFailedError`.
 3. **Service** ([studies.py](../../gridwright-study/src/gridwright_study/studies/runner.py) `run`): `build_feeder` orients the tree and
@@ -216,11 +219,29 @@ history and reruns: `gridwright-study/tests/test_history.py`, `backend/tests/uni
 - New scenario op: `gridwright-study/docs/scenario-dsl.md`, `Composer._op_<name>`, `STUDY_SCENARIO_HELP` in tools.py.
 - New overlay: `overlay.LEGENDS` in the service, `OVERLAYS` in the study legend component.
 
+### Results table, sweeps and comparisons (2027-01-02)
+
+- **Results table.** The service stores a row for every section, transformer, node, load, switching device and lateral
+  ([results-table.md](../../gridwright-study/docs/results-table.md)). `study_table` ranks, filters and looks up rows
+  through `GET /studies/{id}/elements`. Without a study id it runs a power flow of today's network first; after a what-if
+  "in that scenario" reads the scenario. The card is `UiBuilder._study_rows`; the model gets at most 4,500 characters of
+  rows. When the service is missing, questions about loading, losses and voltage drop fall back to the built-in load
+  flow.
+- **Sweep.** `scenario.sweep` steps one number through up to 30 values in one what-if. The card shows a line chart and
+  the value at which each limit is first broken.
+- **Comparison.** `what_if.compare_with` sets the scenario beside an earlier study, besides today's network.
+- **Far places.** More than 100 m from the network a straight new line is modelled, and the card shows its length and
+  the voltage at its end. Beyond 20 km the place is refused.
+- **Nothing is dropped in silence.** Values the scenario left open (power factor, battery energy, inverter size) are on
+  the card as "Assumed for this scenario" and reach the model as `scenario_defaults`; settings or edits without effect
+  are `warnings`.
+
 ## 11. Change history
 
 | Date | Change |
 |---|---|
 | 2027-01-02 | Results are traceable: `network_state`, runs of a feeder, `rerun_study` and **Run again**; a result of an earlier network opens over the current one instead of replacing it; the map shows studies of a whole substation again (the check of 2026-12-30 refused them, as they are named after the substation) |
+| 2027-01-02 | Results table and `study_table`; `sweep`, `compare_with`, switched capacitors and battery schedules; a new line to far places; any library conductor or transformer in a scenario; assumed values and ignored settings on the card |
 | 2026-12-27 | Overlays also colour the 3D view: card button "See in 3D", `/overlay <study> [name] 3d` |
 | 2026-12-26 | Values per region, the network's own frequency, measured load profiles, customer counts and energy; substation transformer with tap changer and its loading; settings file read once (whole-substation protection studies 4 times faster) |
 | 2026-12-13 | Phases 6-10 (in parallel): EV and load profiles (`set_profile`, `add_load.profile`), cost / benefit on recommendations, MAIFI / fuse-saving / customer weighting, spectra per class; `protection_coordination` (TCC), `arc_flash` (IEEE 1584-2018), `motor_starting` (locked rotor + IndMach012 dynamics), `yearly_energy` (representative days / 8760), `microgrid_island` and reliability islanding, several feeders of a substation (`networks`, `substation` tool argument, per-feeder card); stored PV / battery / generator devices exported like `add_der` and applicable; device ids keyed by type (fuse/cable id clash fixed) |

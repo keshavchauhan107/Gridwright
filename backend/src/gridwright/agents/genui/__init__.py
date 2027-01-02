@@ -20,6 +20,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from gridwright.agents import study_table
 from gridwright.agents.study_capacity import current_case, element_name, isolation_note, thermal_margin
 from gridwright.analysis.loadflow import loss_quantity, loss_text
 
@@ -48,6 +49,22 @@ def split_fenced(text: str) -> tuple[str, list[str]]:
     """Remove ```openui-lang fences from an LLM answer; return the remaining text and the programs."""
     programs = [m.group(1).strip() for m in _FENCE.finditer(text) if m.group(1).strip()]
     return _FENCE.sub("", text).strip(), programs
+
+
+#: How the values a scenario left open are named on a card.
+_OPEN_VALUES = {
+    "pf": "power factor {}",
+    "connection_line_m": "new line of {} m",
+    "inverter_kva": "inverter {} kVA",
+    "kwh": "battery {} kWh",
+    "on_pu": "switches on at {} pu",
+    "off_pu": "switches off at {} pu",
+}
+
+
+def rows_index(rows: list[dict[str, Any]], value: float) -> int:
+    """Where a swept value comes in the order it was tried."""
+    return next((i for i, x in enumerate(rows) if x["value"] == value), len(rows))
 
 
 @dataclass(frozen=True)
@@ -507,10 +524,21 @@ class UiBuilder:
                     "warn" if sc.get("max_voltage_pu", 0) > vmax_lim or sc.get("reverse_flow_kw", 0) > 0 else "info",
                 ))  # fmt: skip
             for res in (r.get("resolved") or [])[:3]:
-                if res.get("place") and res.get("distance_m") is not None:
+                if res.get("connection"):
+                    children.append(self._connection_note(res, lim))
+                elif res.get("place") and res.get("distance_m") is not None:
                     children.append(self.node(
                         "Callout", f"{res['place']} connected at the nearest network node, {res['distance_m']:.0f} m "
                         f"away ({res['summary']}).", "info"))  # fmt: skip
+                if states := res.get("state_by_level"):
+                    text = ", ".join(f"{float(lv) * 100:g} % load: {state}" for lv, state in states.items())
+                    children.append(self.node("Callout", f"{res['summary']}: {text}.", "info"))
+                elif res.get("note"):
+                    children.append(self.node("Callout", f"{res['summary']}: {res['note']}.", "info"))
+            for warning in (r.get("diagnostics") or {}).get("warnings") or []:
+                children.append(self.node("Callout", f"{warning}.", "warn"))
+            children += self._sweep(r, vmin_lim)
+            children += self._compared_with(r)
         new = r.get("violations_new") if scenario else r.get("violations")
         if new:
             rows = [[f["rule_id"], f["title"], f["message"][:90]] for f in new[:8]]
@@ -534,9 +562,18 @@ class UiBuilder:
             children.append(self._recs_table(recs))
         n_assume = len(r.get("assumptions") or [])
         if n_assume:
-            fields = sorted({a["field"] for a in r["assumptions"]})
-            children.append(self.node("Callout", f"Defaults used for missing data ({n_assume}): "
-                                                 f"{', '.join(fields[:5])}.", "info"))  # fmt: skip
+            # what the scenario itself left open comes first: those values are easy to give
+            own = [a for a in r["assumptions"] if str(a.get("element", "")).startswith("scenario:")]
+            if own:
+                text = ", ".join(
+                    _OPEN_VALUES.get(a["field"], a["field"].replace("_", " ") + " {}").format(a["value"])
+                    for a in own[:6]
+                )
+                children.append(self.node("Callout", f"Assumed for this scenario: {text}.", "info"))
+            if n_assume > len(own):
+                fields = sorted({a["field"] for a in r["assumptions"] if a not in own})
+                children.append(self.node("Callout", f"Defaults used for missing data ({n_assume - len(own)}): "
+                                                     f"{', '.join(fields[:5])}.", "info"))  # fmt: skip
         overlays = r.get("overlays") or {}
         shown = [name for name in ("delta_voltage", "voltage", "loading") if name in overlays]
         buttons = [self.button(f"Map: {name.replace('_', ' ')}", f"Show the {name} overlay of study {sid}")
@@ -560,6 +597,143 @@ class UiBuilder:
         # recommendations belong to the last one, as in the result)
         for k in phase2:
             self._study_phase2(r, k, key=f"study:{sid}:{k}", full=k == phase2[-1])
+
+    def _connection_note(self, res: dict[str, Any], limits: dict[str, Any]) -> Ref:
+        """The new line to a place away from the network, and the voltage at its end."""
+        line = res["connection"]
+        at_peak: dict[str, Any] = next(iter((line.get("by_level") or {}).values()), {})
+        volts = [x["voltage_pu"] for x in (line.get("by_level") or {}).values()]
+        ok = all(limits.get("vmin_pu", 0.95) <= v <= limits.get("vmax_pu", 1.05) for v in volts)
+        text = f"{res.get('place') or 'The connection point'} is {line['length_m'] / 1000:.2f} km from the network"
+        text += f": a straight new line from {line['from_node']} was added (default conductor)"
+        if at_peak:
+            text += (
+                f". At its end {at_peak['voltage_pu']:.3f} pu, line loaded to {at_peak['loading_pct']:.0f} %"
+            )
+        return self.node("Callout", text + ".", "info" if ok else "warn")
+
+    def _sweep(self, r: dict[str, Any], vmin: float) -> list[Ref | None]:
+        """One number of the scenario stepped through several values."""
+        sweep = (r.get("details") or {}).get("sweep")
+        if not sweep:
+            return []
+        unit = f" {sweep['unit']}" if sweep.get("unit") else ""
+        rows = sweep["rows"]
+        out: list[Ref | None] = [
+            self.node(
+                "LineChart",
+                f"{sweep['field']} stepped through {len(rows)} values",
+                [f"{x['value']:g}{unit}" for x in rows],
+                [
+                    {"name": "lowest voltage (pu)", "values": [x.get("min_voltage_pu") for x in rows]},
+                    {"name": "highest voltage (pu)", "values": [x.get("max_voltage_pu") for x in rows]},
+                    {
+                        "name": "line loading (%)",
+                        "values": [x.get("max_line_loading_pct") for x in rows],
+                        "axis": "right",
+                    },
+                ],
+                "pu",
+                "%",
+            )
+        ]
+        broken = sorted((sweep.get("first_break") or {}).items(), key=lambda kv: rows_index(rows, kv[1]))
+        if broken:
+            titles = sweep.get("titles") or {}
+            text = ", ".join(f"{titles.get(rule, rule)} at {value:g}{unit}" for rule, value in broken)
+            best = sweep.get("largest_without_new_violation")
+            text += (
+                f". Largest value tried without a new violation: {best:g}{unit}" if best is not None else ""
+            )
+            out.append(self.node("Callout", f"Limits first broken: {text}.", "warn"))
+        else:
+            out.append(self.node("Callout", "No value tried breaks a new limit.", "ok"))
+        return out
+
+    def _compared_with(self, r: dict[str, Any]) -> list[Ref | None]:
+        """The scenario beside an earlier study (``compare_with``)."""
+        other = r.get("compared_with")
+        if not other or not other.get("by_level"):
+            return []
+        level, figures = next(iter(other["by_level"].items()))
+        mine = ((r.get("by_level") or {}).get(level) or {}).get("scenario") or {}
+        name = other.get("scenario_name") or other["study_id"]
+        rows: list[list[Any]] = []
+        for label, key, digits in (
+            ("Lowest voltage (pu)", "min_voltage_pu", 3),
+            ("Highest voltage (pu)", "max_voltage_pu", 3),
+            ("Max line loading (%)", "max_line_loading_pct", 1),
+            ("Max transformer loading (%)", "max_transformer_loading_pct", 1),
+            ("Losses (kW)", "losses_kw", 1),
+        ):
+            a, b = figures["other"].get(key), mine.get(key)
+            if a is not None and b is not None:
+                d = round(b - a, digits) or 0.0  # not "-0"
+                rows.append([label, round(a, digits), round(b, digits), f"{'+' if d > 0 else ''}{d:g}"])
+        out: list[Ref | None] = [self.node("Table", ["", name[:28], "This scenario", "Change"], rows)]
+        if not other.get("same_network"):
+            out.append(self.node("Callout", f"The network has changed since {name} was studied.", "warn"))
+        return out
+
+    def _study_rows(self, r: dict[str, Any]) -> None:
+        """Rows of a study's results table (tool ``study_table``)."""
+        self._study_rows_card(r)
+        if r.get("network_state") == "changed":
+            self._earlier_result(r["study_id"])
+
+    def _study_rows_card(self, r: dict[str, Any]) -> None:
+        if not r.get("rows"):
+            text = study_table.answer(r)
+            self.block(
+                "study-rows",
+                self.card(study_table.heading(r), [self.node("Callout", text, "ok")], r["feeder"]),
+            )
+            return
+        columns = study_table.card_columns(r)
+        rows = []
+        for row in r["rows"][:15]:
+            cells = [study_table.element(row) if c == "id" else row.get(c) for c in columns]
+            rows.append(["" if v is None else v for v in cells])
+        children: list[Ref | None] = [
+            self.node("Table", [study_table.LABELS.get(c, c) for c in columns], rows)
+        ]
+        notes = []
+        if r["matched"] > len(rows):
+            notes.append(f"{len(rows)} of {r['matched']} shown")
+        elif r["matched"] < r["total"]:
+            notes.append(f"{r['matched']} of {r['total']} {r['kind']}")
+        if r["matched"] > 1 and (total := (r.get("totals") or {}).get(r["sort"])) is not None:
+            notes.append(f"together {total:,.1f} {r['unit']}".strip())
+        if stats := r.get("stats"):
+            notes.append(f"average {stats['mean']:,.4g} {r['unit']}".strip())
+        if r.get("not_found"):
+            notes.append("not found: " + ", ".join(r["not_found"]))
+        if notes:
+            children.append(self.node("Callout", "; ".join(notes) + ".", "info"))
+        first = str(r["rows"][0]["id"])
+        prefix = {"sections": "section:", "nodes": "node:", "laterals": "section:"}.get(r["kind"], "")
+        on_network = not first.startswith(("scenario:", "main"))
+        overlay = (
+            "loading"
+            if r["sort"] in ("loading_pct", "current_a", "max_loading_pct", "spare_a")
+            else "voltage"
+        )
+        children.append(
+            self.actions(
+                self.node("MapButton", f"Show {element_name(first)} in schematic", r.get("on_map") or r["feeder"], "schematic",
+                          f"{prefix}{first}") if on_network else None,
+                self.button(f"Map: {overlay}", f"Show the {overlay} overlay of study {r['study_id']}")
+                if overlay in (r.get("overlays") or []) else None,
+            )
+        )  # fmt: skip
+        today = "the network as it was" if r.get("network_state") == "changed" else "today's network"
+        case = {"base": today, "change": f"change from {today}"}.get(r["case"], "")
+        if r.get("scenario_name") and r["case"] != "base":
+            case = f"{r['scenario_name']}{', ' + case if case else ''}"
+        level = "peak load" if r["level"] == 1 else f"{r['level'] * 100:g} % load"
+        sub = f"OpenDSS · {r['feeder']} · {case or today} · {level}"
+        key = f"study-rows:{r['study_id']}:{r['kind']}:{r['sort']}:{r['case']}"
+        self.block(key, self.card(study_table.heading(r), children, sub))
 
     def _recs_table(self, recs: list[dict[str, Any]]) -> Ref:
         """Recommendations with their verified effect and, when priced, yearly benefit and payback."""

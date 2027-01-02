@@ -16,6 +16,20 @@ BATTERY_PREFIX = "gs_bess"
 
 
 @dataclass
+class Site:
+    """A connection point away from the network: the end of a new line from ``node`` (``core/scenario.py``). It is not
+    an element of the platform, so its results are kept apart from the nodes the map knows."""
+
+    index: int  # the edit it belongs to
+    label: str
+    node: str
+    line: str  # dss full name, lower case
+    kv_ln: float
+    length_m: float
+    rating_a: float | None = None
+
+
+@dataclass
 class Snapshot:
     """Results of one solve, in platform terms."""
 
@@ -40,6 +54,12 @@ class Snapshot:
     dead_nodes: list[str] = field(default_factory=list)  # should be energised but have no voltage
     off_nodes: list[str] = field(default_factory=list)  # de-energised by an open switch, as designed
     open_switches: dict[str, str] = field(default_factory=dict)  # solved switch uid -> section id
+    sites: dict[str, dict[str, Any]] = field(default_factory=dict)  # site bus -> voltage and loading of its new line
+    banks_on: dict[str, bool] = field(default_factory=dict)  # switched banks added by the scenario: in service or not
+
+    def highest_voltage(self) -> float:
+        """Highest voltage anywhere, the ends of new connection lines included."""
+        return max([*self.node_vmax_pu.values(), *(s["v_max_pu"] for s in self.sites.values())], default=0.0)
 
     def metrics(self) -> dict[str, Any]:
         live = {k: v for k, v in self.node_vmin_pu.items() if v > 0.05}
@@ -58,6 +78,9 @@ class Snapshot:
             "dead_nodes": len(self.dead_nodes),
             "deenergised_nodes": len(self.off_nodes),
         }
+        for name, p, q in (("source_pf", self.source_kw, self.source_kvar), ("load_pf", self.load_kw, self.load_kvar)):
+            if (pf := power_factor(p, q)) is not None:
+                out[name] = pf
         if live:
             n = min(live, key=live.__getitem__)
             out.update(min_voltage_pu=round(live[n], 5), min_voltage_node=n)
@@ -80,6 +103,12 @@ class Snapshot:
         return out
 
 
+def power_factor(kw: float, kvar: float) -> float | None:
+    """|kW| / kVA; None without power."""
+    kva = math.hypot(kw, kvar)
+    return round(abs(kw) / kva, 4) if kva > 1e-3 else None
+
+
 #: Below this load level a solve is a light-load check.
 LIGHT_LOAD = 0.5
 #: How close a tap changer brings the bus to its set point (pu).
@@ -97,6 +126,12 @@ class Engine:
         self.load_profiles: dict[str, list[float]] = {}
         self._profile_base: dict[str, tuple[float, float]] = {}
         self.named_profiles: dict[str, list[float]] = {}
+        # batteries with their own 24-hour schedule (add_der schedule): name -> (rated kW, kW in a single solve, kW
+        # per hour), + = discharge; they follow it in daily runs and keep the single value otherwise
+        self.battery_schedules: dict[str, tuple[float, float, list[float]]] = {}
+        self._battery_now: dict[str, float] = {}
+        self.sites: dict[str, Site] = {}  # bus (lower case) -> connection point at the end of a new line
+        self.switched_banks: set[str] = set()  # capacitors with a CapControl added by a scenario
         # stored PV whose data gives the sun at the moment of the loads (``attributes.snapshot_irradiance``)
         self.sunlit: dict[str, float] = dict(export.sunlit)
         # substation transformer inside the source: the source voltage that holds the bus, by (load level, hour)
@@ -120,6 +155,26 @@ class Engine:
             kw, kvar = self._profile_base[name]
             m = values[hour % len(values)] if hour is not None else load_mult
             dss.Text.Command(f"Edit Load.{name} kW={kw * m:.6g} kvar={kvar * m:.6g}")
+
+    def apply_batteries(self, hour: int | None) -> None:
+        for name, (rated, single, values) in self.battery_schedules.items():
+            kw = values[hour % len(values)] if hour is not None else single
+            if self._battery_now.get(name) == kw:  # an Edit forces a slower solve
+                continue
+            self._battery_now[name] = kw
+            share = abs(kw) / rated * 100 if rated else 0.0
+            if share < 1e-6:
+                state = "State=IDLING"
+            elif kw > 0:
+                state = f"State=DISCHARGING %Discharge={share:.6g}"
+            else:
+                state = f"State=CHARGING %Charge={share:.6g}"
+            dss.Text.Command(f"Edit Storage.{name} {state}")
+
+    def node_of(self, bus: str) -> str | None:
+        """The platform node of a bus; a connection point away from the network counts as the node it hangs on."""
+        site = self.sites.get(bus)
+        return site.node if site else self.names.buses.get(bus)
 
     def run(self, commands: list[str]) -> None:
         for cmd in commands:
@@ -158,6 +213,14 @@ class Engine:
             i = dss.Capacitors.Next()
         self._controlled = (bool(self._taps) and dss.RegControls.Count() > 0) or dss.CapControls.Count() > 0
 
+    def adopt_controls(self) -> None:
+        """Capacitors a scenario added start every solve from the state they were added in, like the compiled ones."""
+        for name in dss.Capacitors.AllNames() if dss.Capacitors.Count() else []:
+            if name not in self._caps:
+                dss.Capacitors.Name(name)
+                self._caps[name] = list(dss.Capacitors.States())
+        self._controlled = self._controlled or dss.CapControls.Count() > 0
+
     def _restore_controls(self) -> None:
         if not getattr(self, "_controlled", False):
             return
@@ -195,6 +258,8 @@ class Engine:
             self._apply_profiles(load_mult, hour)
         if self.sunlit:
             self._apply_sun(load_mult, hour)
+        if self.battery_schedules:
+            self.apply_batteries(hour)
         level = (round(load_mult, 6), hour)
         if self.tap_changer:
             self._set_emf(self._emf.get(level, self.tap_changer.pu))
@@ -286,6 +351,12 @@ class Engine:
                 else:
                     snap.off_nodes.append(nid)
 
+        for bus, site in self.sites.items():
+            snap.sites[bus] = self._read_site(bus, site)
+        for name in self.switched_banks:
+            dss.Capacitors.Name(name)
+            snap.banks_on[name] = any(dss.Capacitors.States())
+
         refs = names.elements
         # lines
         i = dss.Lines.First()
@@ -358,6 +429,24 @@ class Engine:
                 snap.der_kw += -sum(pw[0::2])
                 i = api.Next()
         return snap
+
+    @staticmethod
+    def _read_site(bus: str, site: Site) -> dict[str, Any]:
+        dss.Circuit.SetActiveBus(bus)
+        volts = [v / 1000 / site.kv_ln for v in dss.Bus.VMagAngle()[0::2]]
+        dss.Circuit.SetActiveElement(site.line)
+        amps = max(dss.CktElement.CurrentsMagAng()[0 : 2 * dss.CktElement.NumPhases() : 2], default=0.0)
+        return {
+            "index": site.index,
+            "label": site.label,
+            "node": site.node,
+            "length_m": round(site.length_m, 1),
+            "v_min_pu": min(volts, default=0.0),
+            "v_max_pu": max(volts, default=0.0),
+            "current_a": amps,
+            "loading_pct": amps / site.rating_a * 100 if site.rating_a else 0.0,
+            "losses_kw": dss.CktElement.Losses()[0] / 1000,
+        }
 
 
 def section_losses_kw(engine: Engine) -> dict[str, float]:

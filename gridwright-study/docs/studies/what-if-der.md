@@ -58,3 +58,4 @@ For a converged single-feeder comparison, `capacity.base` and `capacity.scenario
 | 2027-01-02 | Added capacity margins, open-switch isolation and input identity to comparisons. |
 | 2026-12-11 | First version |
 | 2026-12-12 | Implemented. Recommendations so far only for PV overvoltage: volt-var, and the largest verified export at the same node. A place resolves to the nearest energised MV node for 200 kW or more |
+| 2027-01-02 | Places away from the network get a new line; `sweep`, `compare_with` and battery `schedule` ([scenario DSL](../scenario-dsl.md)) |

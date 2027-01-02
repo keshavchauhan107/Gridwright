@@ -160,7 +160,36 @@ contingency_n1 and `by_feeder[Y].backfed_by`.
 
 Use the load scaling example above with `studies: ["powerflow"]`. Report the limiting thermal element and its loading margin in percentage points at the first load level. Use pu for the closest voltage bound. Give the violation count, isolated nodes, open boundaries and connected load from the corresponding case. Compare the input revision with the export when reporting a saved comparison.
 
+## 17. "Which transformers are loaded above 80 %?" / "What is the power factor of each lateral?"
+
+Tool: `study_table` `{kind: "transformers", sort: "loading_pct", at_least: 80}`, or `{kind: "laterals", sort: "pf"}`.
+Answer: how many of how many, then the first few with their value; the card holds the table. For "after the change" run
+the `what_if` first and pass its `study_id` (with `case: "change"`: what it changed most).
+
+## 18. "How big can a PV plant at N47 be: 500 kW, 1, 2 or 3 MW?"
+
+Tool: one `what_if` with the field left out of the edit and stepped through:
+
+```json
+{
+  "feeder": "RVSD-11KV-013272",
+  "scenario": {
+    "edits": [{"op": "add_der", "kind": "pv", "at": {"node": "N47"}}],
+    "sweep": {"edit": 0, "field": "kw", "values": [500, 1000, 2000, 3000]}
+  }
+}
+```
+
+Answer: the largest value without a new violation, and which limit breaks at which value. Without values in the question,
+`hosting_capacity` answers instead.
+
+## 19. "And with 1 MW instead? Is that better than the last one?"
+
+Tool: `what_if` with the new scenario and `compare_with` = the previous study id. Answer from `compared_with`: lowest
+voltage, loading and losses of both, and violations new or cleared against the earlier scenario.
+
 | Date | Change |
 |---|---|
 | 2027-01-02 | Added load-growth margin and isolation reporting. |
+| 2027-01-02 | Examples 17-19: results table, sweep, comparison with an earlier study. |
 

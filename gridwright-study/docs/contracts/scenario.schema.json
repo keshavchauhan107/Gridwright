@@ -31,26 +31,41 @@
         "null"
       ],
       "required": [
-        "edit",
         "field",
         "values"
       ],
       "properties": {
         "edit": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0,
+          "description": "Index of the edit"
         },
         "field": {
-          "type": "string"
+          "enum": [
+            "factor",
+            "kw",
+            "kwh",
+            "kva",
+            "kvar",
+            "pf",
+            "pu",
+            "mva_sc3",
+            "mva_sc1"
+          ],
+          "description": "A field the edit's operation uses"
         },
         "values": {
           "type": "array",
           "items": {
             "type": "number"
           },
-          "minItems": 1
+          "minItems": 1,
+          "maxItems": 30
         }
-      }
+      },
+      "description": "Solves the scenario once per value of one field of one edit and reports the first value at which each limit is newly broken (details.sweep). The field may be left out of its edit: the scenario itself is then solved at the last value.",
+      "additionalProperties": false
     }
   },
   "$defs": {
@@ -223,7 +238,8 @@
             "type": "number"
           },
           "minItems": 24,
-          "maxItems": 24
+          "maxItems": 24,
+          "description": "add_der bess: kW at each hour (+ discharges, - charges), within kw and kwh; followed by daily and yearly studies. A single solve keeps kw."
         },
         "switched": {
           "type": "object",
@@ -234,7 +250,8 @@
             "off_pu": {
               "type": "number"
             }
-          }
+          },
+          "description": "add_capacitor: a voltage control switches the bank on below on_pu and off above off_pu (defaults: assumptions.yaml#capacitor.switched)"
         },
         "device": {
           "type": "string"
@@ -249,7 +266,8 @@
           ]
         },
         "equipment_id": {
-          "type": "string"
+          "type": "string",
+          "description": "replace_conductor: a cable or overhead line of the request's equipment list; replace_transformer: a transformer of it. It need not be in use on the feeder."
         },
         "profile": {
           "oneOf": [
@@ -269,7 +287,8 @@
           "description": "set_control: regulator {vreg, band} (volts on 120 V), capacitor {on_pu, off_pu, state: on|off}"
         },
         "kvll": {
-          "type": "number"
+          "type": "number",
+          "description": "set_source: not used (reported in resolved[].ignored); set pu instead"
         },
         "pu": {
           "type": "number"

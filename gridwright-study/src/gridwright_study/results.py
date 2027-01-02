@@ -4,6 +4,7 @@
     <results>/<study_id>/result.json     StudyResult
     <results>/<study_id>/status.json     {status, progress, error} while queued/running
     <results>/<study_id>/overlays/<name>@<level>.json
+    <results>/<study_id>/tables/<kind>@<level>.json.gz   a row per element (core/tables.py)
     <results>/<study_id>/feeder.dss      the compiled script
     <results>/index.sqlite              study_run: one row per study; study_origin: what it was solved on and by
 
@@ -14,6 +15,7 @@ Several worker processes write here; each writes only its own study folder, and 
 
 from __future__ import annotations
 
+import gzip
 import json
 import secrets
 import sqlite3
@@ -24,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from gridwright_study.core.revision import request_revision
-from gridwright_study.errors import NotFound
+from gridwright_study.errors import InvalidRequest, NotFound
 
 _SAFE_ID = set("abcdefghijklmnopqrstuvwxyz0123456789_")
 _ORIGIN = ("input_revision", "scenario_name", "engine_version", "service_version", "rerun_of")
@@ -126,7 +128,12 @@ class ResultStore:
                 )
 
     def save(
-        self, study_id: str, result: dict[str, Any], overlays: dict[str, dict[str, Any]], artifacts: dict[str, str]
+        self,
+        study_id: str,
+        result: dict[str, Any],
+        overlays: dict[str, dict[str, Any]],
+        artifacts: dict[str, str],
+        tables: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         """Keep a finished study. ``result`` gets its ``created`` and ``finished`` times here: solving has no clock."""
         folder = self.folder(study_id)
@@ -134,6 +141,10 @@ class ResultStore:
         with closing(self._db()) as db:
             row = db.execute("select created from study_run where id=?", (study_id,)).fetchone()
         result |= {"created": timestamp(row[0] if row else finished), "finished": timestamp(finished)}
+        for key, doc in (tables or {}).items():  # about a tenth of the size compressed
+            path = folder / "tables" / f"{key}.json.gz"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(gzip.compress(json.dumps(doc, ensure_ascii=False, default=str).encode(), 5))
         for key, ov in overlays.items():
             self._write(folder / "overlays" / f"{key}.json", ov)
         for name, text in artifacts.items():
@@ -225,6 +236,31 @@ class ResultStore:
         first = (res.get("levels") or [None])[0]
         pick = folder / f"{name}@{first:g}.json" if first is not None else files[0]
         return json.loads((pick if pick.exists() else files[0]).read_text(encoding="utf-8"))
+
+    def reference(self, compare_with: str) -> dict[str, Any] | None:
+        """The stored result a request compares with (``compare_with``); None for the base case."""
+        return None if compare_with == "base" else self.result(compare_with)
+
+    def elements(self, study_id: str, kind: str, level: float | None = None, **how: Any) -> dict[str, Any]:
+        """Rows of a study's results table: see :func:`gridwright_study.core.tables.query`."""
+        from gridwright_study.core.tables import KINDS, missing_tables, query
+
+        if kind not in KINDS:
+            raise InvalidRequest(f"kind is one of {', '.join(KINDS)} (got {kind!r})")
+        res = self.result(study_id)
+        if res.get("status") != "done":
+            raise InvalidRequest(f"Study {study_id} is {res.get('status')}: it has no results table")
+        have = (res.get("tables") or {}).get("levels") or []
+        if not have:
+            raise missing_tables(study_id)
+        if level is None:
+            first = (res.get("levels") or have)[0]
+            level = first if first in have else have[0]
+        path = self.folder(study_id) / "tables" / f"{kind}@{level:g}.json.gz"
+        if not path.exists():
+            raise NotFound(f"The results table of {study_id} has no load level {level:g}", {"levels": have})
+        doc = json.loads(gzip.decompress(path.read_bytes()))
+        return {"study_id": study_id, "feeder": res.get("feeder"), "levels": have, **query(doc, **how)}
 
     def artifact(self, study_id: str, name: str) -> Path:
         if "/" in name or "\\" in name or name.startswith("."):

@@ -28,7 +28,7 @@ def pv_limit_search(
             edits[idx] = e
             _, eng = fresh(req)
             apply(eng, req, Scenario(name=scenario.name, edits=edits, load_levels=levels))
-            return max(max(eng.solve(lv).node_vmax_pu.values(), default=0.0) for lv in levels)
+            return max(eng.solve(lv).highest_voltage() for lv in levels)
 
         limit = limits["vmax_pu"]
         if vmax_with(edit) <= limit:

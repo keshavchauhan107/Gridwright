@@ -24,7 +24,7 @@ followed by one or more studies, with an automatic comparison to the base. The l
 - Ordering matters: topology edits (`set_switch`, `disable_element`) first, equipment swaps second, loads and
   DER last, controls after the elements they control. The composer sorts; the author of a scenario need not.
 - A scenario that references an id not in the network is rejected with a 422 listing each bad id. Never guess.
-- Sweeps: a scenario may declare `sweep: {op_index, field, values}` for hosting-capacity and growth curves;
+- Sweeps: a scenario may declare `sweep: {edit, field, values}` for hosting-capacity and growth curves;
   each value is one run, results aggregated by `gridwright_study.studies.runner`.
 - Recommendations from optimisers (capacitor placement, BESS siting) are emitted **as scenario edits**
   (`add_capacitor`, `add_der kind=bess`) so the user can re-run them, edit them, or apply them in the main app.

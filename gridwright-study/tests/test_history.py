@@ -138,3 +138,26 @@ def test_a_service_of_version_0_1_can_share_the_store(client, small):
     assert [r["study_id"] for r in ResultStore(root).list()] == [res["study_id"], "st_later"]
     store.delete(res["study_id"])
     assert [r["study_id"] for r in store.list()] == ["st_later"]
+
+
+def test_running_again_keeps_the_equipment_the_scenario_borrowed(client, small):
+    """A scenario may name a library conductor the feeder does not use. The platform then sends today's network with
+    the equipment in use only, so the rerun takes the borrowed item from the earlier request."""
+    used = next(e for e in small["equipment"] if e["type"] == "overhead_line")
+    big = {**copy.deepcopy(used), "id": "OH_BIG", "rated_current_a": 900}
+    edit = {"op": "replace_conductor", "target": {"section": "S2"}, "equipment_id": "OH_BIG"}
+    body = {**small, "equipment": [*small["equipment"], big], "scenario": {"edits": [edit]}}
+    old = client.post("/what-if?wait=60", json=body).json()
+    assert old["status"] == "done", old
+
+    after = edited(small)
+    new = client.post(f"/studies/{old['study_id']}/rerun?wait=60", json=after).json()
+    assert new["status"] == "done", new
+    assert new["input_revision"] == client.post("/revision", json=after).json()["input_revision"]
+
+    todays = {**after, "equipment": [*after["equipment"], {**big, "rated_current_a": 950}]}
+    again = client.post(f"/studies/{old['study_id']}/rerun?wait=60", json=todays).json()
+    sent = ResultStore(get_settings().results_dir).request(again["study_id"])["equipment"]
+    assert [e["rated_current_a"] for e in sent if e["id"] == "OH_BIG"] == [
+        950
+    ]  # today's item wins over the earlier one

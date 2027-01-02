@@ -108,6 +108,7 @@ _STUDY_TOOLS = {
     "apply_study_recommendation",
     "compare_studies",
     "show_study_overlay",
+    "study_table",
 }
 _AFTER_TOOL_STUDY = {
     "run_study": [

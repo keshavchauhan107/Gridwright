@@ -31,12 +31,16 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
     server = MCPServer(name="gridwright_study", title="Gridwright Study", instructions=INSTRUCTIONS)
 
     def _inputs(
-        network: dict | None, equipment: list | None, feeder: str | None, gridwright_url: str | None
+        network: dict | None,
+        equipment: list | None,
+        feeder: str | None,
+        gridwright_url: str | None,
+        scenario: dict | None = None,
     ) -> tuple[dict, list]:
         if network:
             return network, equipment or []
         if feeder and gridwright_url:
-            return fetch_feeder(gridwright_url, feeder)
+            return fetch_feeder(gridwright_url, feeder, scenario=scenario)
         raise InvalidRequest("Give network (+ equipment), or feeder and gridwright_url")
 
     async def _run(body: dict[str, Any], wait_seconds: float) -> dict[str, Any]:
@@ -73,7 +77,8 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
 
     @server.tool(
         description="Apply a scenario (what-if edits) in memory, run the studies and compare with the base "
-        "case. scenario = {name, edits:[{op, ...}], load_levels?}."
+        "case. scenario = {name, edits:[{op, ...}], load_levels?, sweep?: {edit, field, values}}. compare_with: "
+        "a stored study_id of the same feeder, to compare with that study as well."
     )
     async def what_if(
         scenario: dict,
@@ -83,16 +88,18 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
         feeder: str | None = None,
         gridwright_url: str | None = None,
         limits: dict | None = None,
+        compare_with: str = "base",
         wait_seconds: float = 120,
     ) -> dict[str, Any]:
         try:
-            net, eq = await asyncio.to_thread(_inputs, network, equipment, feeder, gridwright_url)
+            net, eq = await asyncio.to_thread(_inputs, network, equipment, feeder, gridwright_url, scenario)
         except StudyError as exc:
             return exc.to_dict()
         body = {
             "network": net,
             "equipment": eq,
             "scenario": scenario,
+            "compare_with": compare_with,
             "studies": studies or ["powerflow"],
             "limits": limits or {},
         }
@@ -161,6 +168,41 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
         ov = dict(ov)
         ov["values"] = ov["values"][:200]
         return ov
+
+    @server.tool(
+        description="Rows of a study's results table. kind: sections, transformers, nodes, loads, devices or laterals. "
+        "sort: a column (loading_pct, losses_kw, pf, v_min_pu, drop_pct, spare_kva, ...); case: base, scenario or "
+        "change; at_least / at_most limit the sort column; where: {column: value}; ids: named elements."
+    )
+    async def get_elements(
+        study_id: str,
+        kind: str = "sections",
+        sort: str | None = None,
+        order: str | None = None,
+        top: int = 10,
+        case: str | None = None,
+        level: float | None = None,
+        ids: list[str] | None = None,
+        where: dict | None = None,
+        at_least: float | None = None,
+        at_most: float | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return store.elements(
+                study_id,
+                kind,
+                level,
+                case=case,
+                sort=sort,
+                order=order,
+                top=top,
+                ids=ids,
+                where=where,
+                at_least=at_least,
+                at_most=at_most,
+            )
+        except StudyError as exc:
+            return exc.to_dict()
 
     @server.tool(description="The vocabulary: study types (implemented or planned), scenario ops, overlays, rules.")
     async def catalogue() -> dict[str, Any]:

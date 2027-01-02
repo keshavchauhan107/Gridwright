@@ -72,7 +72,7 @@ def run(feeder: Feeder, engine: Engine, options: dict[str, Any], limits: dict[st
                 caps.append(
                     {
                         "capacitor": ref.device if ref and ref.device else name,
-                        "node": names.buses.get(bus),
+                        "node": engine.node_of(bus),
                         "kvar": kvar,
                         "mva_sc": round(mva_sc, 2),
                         "resonance_order": round(hr, 2),

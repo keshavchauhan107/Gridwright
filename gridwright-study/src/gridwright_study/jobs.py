@@ -12,6 +12,7 @@ import structlog
 
 from gridwright_study.errors import InvalidRequest, StudyError
 from gridwright_study.model import StudyRequest
+from gridwright_study.platform import scenario_equipment
 from gridwright_study.results import ResultStore, new_study_id
 
 log = structlog.get_logger("gridwright_study.jobs")
@@ -27,8 +28,9 @@ def execute(study_id: str, request: dict[str, Any], results_dir: str) -> str:
     store = ResultStore(Path(results_dir))
     store.set_status(study_id, "running", "solving")
     try:
-        outcome = run(StudyRequest.model_validate(request), study_id)
-        store.save(study_id, outcome.result, outcome.overlays, outcome.artifacts)
+        req = StudyRequest.model_validate(request)
+        outcome = run(req, study_id, store.reference(req.compare_with))
+        store.save(study_id, outcome.result, outcome.overlays, outcome.artifacts, outcome.tables)
         return "done"
     except StudyError as exc:
         store.set_status(study_id, "failed", error=exc.to_dict())
@@ -67,6 +69,7 @@ class Jobs:
             existing = self.store.find_request(req.request_id)
             if existing:
                 return existing, True
+        self.store.reference(req.compare_with)  # an unknown study is refused now, not after the solve
         study_id = new_study_id()
         data = req.model_dump(mode="json", exclude_none=True)
         self.store.create(study_id, data, req.feeder_code, req.kinds())
@@ -88,6 +91,11 @@ class Jobs:
         if "network" in inputs or "networks" in inputs:
             for key in ("network", "networks", "substation"):
                 request.pop(key, None)
+        if "equipment" in inputs:  # the network's own; what the scenario borrowed from the library comes along
+            given = {(e.get("type"), e.get("id")) for e in inputs["equipment"]}
+            borrowed = scenario_equipment(request.get("scenario")) - given
+            earlier = [e for e in request.get("equipment") or [] if (e.get("type"), e.get("id")) in borrowed]
+            inputs = inputs | {"equipment": [*inputs["equipment"], *earlier]}
         new_id, _ = self.submit(request | inputs | {"rerun_of": study_id})
         return new_id
 
