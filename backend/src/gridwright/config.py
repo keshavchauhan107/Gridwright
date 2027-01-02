@@ -166,6 +166,9 @@ class Settings(BaseSettings):
     # Thinking tokens count against the output cap, so Gemini calls get at least this many (free tier: no cost).
     gemini_min_max_tokens: int = 8192
     # --- self-hosted OpenAI-compatible server (llama.cpp, vLLM, Ollama): after OpenRouter by default ---
+    relay_url: str | None = None  # opt-in text summaries through Gridwright Relay
+    relay_api_key: SecretStr | None = None
+    relay_timeout_seconds: float = 35.0
     local_llm_base_url: str | None = None  # e.g. http://localhost:8080/v1
     local_llm_model: str = "local"  # llama.cpp serving one model answers whatever name is sent
     local_llm_api_key: SecretStr | None = None  # llama.cpp ``--api-key``; unset = no auth
@@ -313,6 +316,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "database_url",
+        "relay_url",
+        "relay_api_key",
         "local_llm_base_url",
         "local_llm_api_key",
         "gemini_reasoning_effort",

@@ -1,0 +1,82 @@
+# Configuration exercise only. Remote URLs are intentionally non-routable.
+free_only = false
+max_attempts = 3
+
+[pools.project_a]
+rpm = 6
+rpd = 30
+concurrency = 2
+max_pending = 16
+tpm = 20000
+tpd = 150000
+
+[pools.project_b]
+rpm = 4
+rpd = 20
+
+[pools.cpu]
+max_pending = 8
+rpm = 5
+rpd = 200
+
+[routes.account_a]
+streaming = true
+images = true
+url = "https://provider-a.example.invalid/v1"
+remote = true
+keys = ["RELAY_KEY_A1", "RELAY_KEY_A2"]
+model = "example-a"
+pool = "project_a"
+
+[routes.account_b]
+streaming = true
+audio = true
+url = "https://provider-b.example.invalid/v1"
+remote = true
+keys = ["RELAY_KEY_B1"]
+model = "example-b"
+pool = "project_b"
+
+[routes.local]
+streaming = true
+url = "http://127.0.0.1:8080/v1"
+model = "local"
+pool = "cpu"
+
+[profiles.summary]
+priority = "background"
+queue_wait_ms = 2000
+routes = ["local"]
+
+[profiles.chat]
+priority = "interactive"
+queue_wait_ms = 500
+local_only = false
+routes = ["local","account_a","account_b"]
+
+[profiles.what_if_explanation]
+local_only = false
+routes = ["account_b","account_a"]
+max_output = 1024
+
+[profiles.scene_3d_description]
+priority = "interactive"
+queue_wait_ms = 1000
+routes = ["local"]
+
+[profiles.voice_text]
+priority = "realtime"
+queue_wait_ms = 250
+deadline = 8
+routes = ["local"]
+
+[profiles.planning]
+priority = "interactive"
+queue_wait_ms = 1500
+routes = ["account_a", "account_b"]
+local_only = false
+
+[profiles.etl]
+priority = "background"
+queue_wait_ms = 5000
+routes = ["local"]

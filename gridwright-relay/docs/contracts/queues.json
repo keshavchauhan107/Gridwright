@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": {
+    "type": "object",
+    "required": ["running", "concurrency", "max_pending", "waiting"],
+    "additionalProperties": false,
+    "properties": {
+      "running": {"type": "integer", "minimum": 0},
+      "concurrency": {"type": "integer", "minimum": 1},
+      "max_pending": {"type": "integer", "minimum": 0},
+      "waiting": {
+        "type": "object",
+        "required": ["realtime", "interactive", "background"],
+        "maxProperties": 3,
+        "additionalProperties": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

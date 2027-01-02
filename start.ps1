@@ -30,6 +30,7 @@
   .\start.ps1 -NoStudy        # do not start Gridwright Study
   .\start.ps1 -NoVision       # do not start Gridwright Vision
   .\start.ps1 -NoVoice        # do not start Gridwright Voice (voice control uses browser speech)
+  .\start.ps1 -Relay          # use the local Relay thread summary pilot with a fresh app process
   .\start.ps1 -No3D           # do not start Gridwright 3D (no 3D view)
   .\start.ps1 -InstallAtLogon # also start automatically when you log in to Windows (scheduled task)
   .\start.ps1 -RemoveAtLogon  # remove that scheduled task
@@ -49,7 +50,9 @@ param(
     [switch]$Build,
     [switch]$NoBrowser,
     [switch]$InstallAtLogon,
-    [switch]$RemoveAtLogon
+    [switch]$RemoveAtLogon,
+    [switch]$Relay,
+    [int]$RelayPort = 8098
 )
 
 $ErrorActionPreference = 'Stop'
@@ -291,6 +294,22 @@ if ($studyUp) { $appEnv.GRIDWRIGHT_STUDY_URL = "http://127.0.0.1:$StudyPort" }
 if ($visionUp) { $appEnv.GRIDWRIGHT_VISION_URL = "http://127.0.0.1:$VisionPort" }
 if ($voiceUp) { $appEnv.GRIDWRIGHT_VOICE_URL = "http://127.0.0.1:$VoicePort" }
 if ($sceneUp) { $appEnv.GRIDWRIGHT_SCENE_URL = "http://127.0.0.1:$ScenePort" }
+if ($Relay) {
+    if (Test-PortBusy $AppPort) { throw 'Relay requires a fresh backend process. The app port is busy.' }
+    $relayPython = Join-Path $env:USERPROFILE '.venvs\gridwright-relay\Scripts\python.exe'
+    if (-not (Test-Path $relayPython)) { throw 'Run uv sync in gridwright-relay first (see its README).' }
+    if (Test-PortBusy $RelayPort) { throw "Relay port $RelayPort is busy. Use -RelayPort to select a free port." }
+    $relayKey = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    $relayServer = Start-Server 'gridwright-relay' $relayPython @('-m', 'gridwright_relay.cli', 'serve', '--port', "$RelayPort") `
+        (Join-Path $Root 'gridwright-relay') @{ GRIDWRIGHT_RELAY_API_KEY = $relayKey }
+    Save-Pid 'gridwright-relay' $relayServer.process.Id
+    if (-not (Wait-Health $RelayPort 30 'Gridwright Relay' $relayServer.log $relayServer.process)) {
+        throw 'Relay failed to start. See .run/gridwright-relay.err.log.'
+    }
+    $appEnv.GRIDWRIGHT_RELAY_URL = "http://127.0.0.1:$RelayPort"
+    $appEnv.GRIDWRIGHT_RELAY_API_KEY = $relayKey
+    Say "Gridwright Relay ready on port $RelayPort (local thread summaries)." Green
+}
 $mode = 'database'
 if (-not $Local) {
     $envFile = Join-Path $Root 'backend\.env'

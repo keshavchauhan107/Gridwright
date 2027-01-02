@@ -20,6 +20,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -41,6 +42,7 @@ from gridwright.knowledge.service import KnowledgeService
 from gridwright.llm.gateway import PREFERRED_MODEL, TURN_MODELS, LLMClient, Message
 from gridwright.llm.trace import MAX_QUESTION, TURN, Turn
 from gridwright.services.container import Services
+from gridwright.services.gridwright_relay_client import relay_summary
 from gridwright.voice.context import parse_context
 
 log = get_logger(__name__)
@@ -286,7 +288,12 @@ class ChatService:
         old = thread.messages[thread.summarised_until : cut]
         transcript = "\n".join(f"{m.role}: {m.content[:500]}" for m in old)
         summary = ""
-        if self.llm is not None and PREFERRED_MODEL.get() != BUILTIN_PLANNER:  # the user chose no AI model
+        settings = self.services.settings
+        if settings.relay_url and PREFERRED_MODEL.get() != BUILTIN_PLANNER:
+            # Relay owns retries. Use the extractive summary below if it is unavailable.
+            with suppress(DependencyUnavailableError):
+                summary = await relay_summary(settings, SUMMARISE, transcript)
+        elif self.llm is not None and PREFERRED_MODEL.get() != BUILTIN_PLANNER:
             try:
                 response = await self.llm.chat(
                     [{"role": "system", "content": SUMMARISE}, {"role": "user", "content": transcript}],

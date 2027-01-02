@@ -1,0 +1,26 @@
+[project]
+name = "gridwright-relay"
+version = "0.4.0"
+description = "Gridwright shared inference router"
+requires-python = ">=3.12"
+license = "AGPL-3.0-or-later"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.28", "pydantic>=2.9"]
+
+[project.scripts]
+gridwright-relay = "gridwright_relay.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13", "jsonschema>=4.23", "httpx2>=2.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 110
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+[tool.mypy]
+strict = true
+[tool.pytest.ini_options]
+testpaths = ["tests"]

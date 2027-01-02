@@ -1,0 +1,78 @@
+# Proposed configuration, not loaded by Gridwright today.
+# All limits are illustrative operator caps. Cloud routes start disabled.
+version: 1
+listen: "127.0.0.1:8098"
+auth:
+  service_token_ref: env:RELAY_SERVICE_TOKEN
+  tenant_source: verified_claims
+defaults:
+  free_only: true
+  unknown_price: deny
+  max_attempts_per_call: 2
+  max_attempts_per_turn: 12
+  log_content: false
+  on_no_route: fail_closed
+tenants:
+  development:
+    accounts: [laptop, lab, project_a, project_b]
+    daily_cost_usd: 0
+    max_inflight: 4
+    per_user_inflight: 2
+    data_routes:
+      restricted: [private]
+      public: [private, cloud]
+queues:
+  realtime: {weight: 6, max_wait_ms: 500, max_pending: 8}
+  interactive: {weight: 4, max_wait_ms: 5000, max_pending: 32}
+  background: {weight: 1, max_wait_ms: 60000, max_pending: 100}
+quota_pools:
+  shared_org: {rpm: 15}
+  project_a_flash: {rpm: 8, rpd: 15, input_tpm: 50000}
+  project_b_flash: {rpm: 8, rpd: 15, input_tpm: 50000}
+accounts:
+  laptop:
+    adapter: openai_compatible
+    url: "http://127.0.0.1:8080/v1"
+    trust: private
+    max_inflight: 1
+    billing: local
+    enabled: true
+  lab:
+    adapter: openai_compatible
+    url: "https://gpu.example.invalid/v1"
+    keys: [env:RELAY_GPU_TOKEN]
+    trust: private
+    max_inflight: 4
+    reserved_interactive: 1
+    billing: local
+    enabled: false
+  project_a:
+    adapter: gemini
+    trust: cloud
+    keys: [env:RELAY_A1, env:RELAY_A2]
+    pools: [shared_org, project_a_flash]
+    billing: unverified
+    enabled: false
+  project_b:
+    adapter: gemini
+    trust: cloud
+    keys: [env:RELAY_B1]
+    pools: [shared_org, project_b_flash]
+    billing: unverified
+    enabled: false
+# Verify model capabilities and context limits before enabling endpoints.
+models:
+  small: {accounts: [laptop], id: local, context: 4096, capabilities: [text]}
+  gpu: {accounts: [lab], id: example-gpu, context: 32768, capabilities: [text, tools, json]}
+  flash: {accounts: [project_a, project_b], id: gemini-3.6-flash, context: 32768, capabilities: [text, tools, json, image]}
+profiles:
+  chat: {queue: interactive, models: [small, gpu, flash], requires: [text], deadline_s: 60}
+  planning: {queue: interactive, models: [gpu, flash], requires: [tools, json], deadline_s: 90}
+  what_if: {queue: interactive, models: [gpu, flash], requires: [tools, json], deadline_s: 90}
+  scene_3d: {queue: interactive, models: [gpu, flash], requires: [tools], deadline_s: 30}
+  vision: {queue: interactive, models: [flash], requires: [image, json], deadline_s: 90}
+  voice_text: {queue: realtime, models: [gpu, flash], requires: [tools], deadline_s: 6}
+  voice_look: {queue: realtime, models: [flash], requires: [image], deadline_s: 10}
+  voice: {queue: realtime, models: [], requires: [audio], deadline_s: 6, enabled: false}
+  summary: {queue: background, models: [small, gpu, flash], requires: [text], deadline_s: 120}
+  etl: {queue: background, models: [gpu, flash], requires: [json], deadline_s: 180}

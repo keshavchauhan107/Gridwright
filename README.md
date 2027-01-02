@@ -137,6 +137,7 @@ talks to them over HTTP and finds them through one setting each.
 | **Gridwright Vision** | [`gridwright-vision/`](gridwright-vision/) | Exact, model-free reading of diagrams exported by Gridwright | `GRIDWRIGHT_VISION_URL=http://localhost:8090` | Drawings are read by the AI vision model instead |
 | **Gridwright Voice** | [`gridwright-voice/`](gridwright-voice/) | Private, local speech-to-text (Whisper) for voice control | `GRIDWRIGHT_VOICE_URL=http://localhost:8096` | The browser's own speech recognition is used |
 | **Gridwright 3D** | [`gridwright-3d/`](gridwright-3d/) | The network in 3D on real ground, and the clearance check | `GRIDWRIGHT_SCENE_URL=http://127.0.0.1:8097` | There is no "3D" button |
+| **Gridwright Relay** | [gridwright-relay/](gridwright-relay/README.md) | Optional local thread summaries and shared inference routing pilot | `GRIDWRIGHT_RELAY_URL=http://127.0.0.1:8098` and bearer token, or `.\start.ps1 -Relay` | Unset uses the existing gateway. Unavailable Relay falls back to extracted text |
 
 To start a connector by hand, for example Study:
 

@@ -1,8 +1,7 @@
 <#
 .SYNOPSIS
-  Stops Gridwright and the Gridwright Study, gridwright-vision, Gridwright Voice and Gridwright 3D services started by
-  start.ps1 (process ids in .run\pids.json). With -Ports it also stops whatever listens on the five ports (for servers
-  started another way).
+  Stops Gridwright and connectors including optional Relay using the process IDs saved by start.ps1.
+  -Ports also stops listeners on the app, Study, Vision, Voice and 3D ports. Relay uses its saved PID only.
 #>
 [CmdletBinding()]
 param([switch]$Ports, [int]$AppPort = 8010, [int]$StudyPort = 8095, [int]$VisionPort = 8090, [int]$VoicePort = 8096,

@@ -1,5 +1,7 @@
 # LLM gateway
 
+The optional [Relay pilot](../../gridwright-relay/README.md) handles thread summaries when `GRIDWRIGHT_RELAY_URL` is set. A built-in planner selection skips it. The backend requests a local route and falls back to extractive text on failure. Relay counts its own attempts in `/v1/usage`. Other calls continue through the original gateway.
+
 > Part of the [flow docs](README.md). Last verified against the code: 2026-10-19.
 
 ## 1. What it does
@@ -496,3 +498,6 @@ cd backend && uv run pytest tests/unit/test_llm_geo.py -k "Gateway or keys"
 | 2026-12-07 | `GRIDWRIGHT_LLM_PROVIDER_ORDER`; OpenRouter is tried first by default (Gemini's free tier answered 503 or hung for 90 s twice per turn, the local proxy was offline: a "hi" took 3 min of fallbacks) | config.py, llm/gateway.py, tests/unit/test_llm_geo.py, tests/conftest.py |
 | 2026-11-13 | 3 s connect timeout for every provider; unreachable providers skipped for 60 s; `llm call` timing logs; `TURN_MODELS` per chat turn | llm/gateway.py, config.py |
 | 2026-12-28 | Calls are traced while they run (`LlmTracer`), and `UsageService` serves metrics for `/usage`: `GET /chat/usage`, `GET /chat/usage/calls/{id}` | llm/trace.py, llm/usage.py, llm/gateway.py, store/postgres_rules.py, services/extensions.py, api/v1/chat.py, agents/narrate.py, agents/service.py |
+| 2027-01-01 | Optional local Relay summary pilot with extractive fallback. | agents/service.py, services/gridwright_relay_client.py |
+| 2027-01-01 | Relay 0.2 exposes parallel text streams and optional multimodal input to direct clients. Backend summaries still use a single JSON response. | gridwright-relay/src/gridwright_relay/api.py, router.py, ledger.py |
+| 2027-01-02 | Relay 0.3 schedules waiting requests by workload, reserves shared token budgets and exposes authenticated queue and usage metrics. Summary requests use the background class. | gridwright-relay/src/gridwright_relay/scheduler.py, ledger.py, router.py, api.py |

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["profile", "route", "pool", "status", "attempts", "reported_tokens", "accounted_tokens", "unreported_attempts"],
+    "additionalProperties": false,
+    "properties": {
+      "profile": {"type": "string"},
+      "route": {"type": "string"},
+      "pool": {"type": "string"},
+      "status": {"type": "string"},
+      "attempts": {"type": "integer", "minimum": 1},
+      "reported_tokens": {"type": ["integer", "null"], "minimum": 0},
+      "accounted_tokens": {"type": "integer", "minimum": 0},
+      "unreported_attempts": {"type": "integer", "minimum": 0}
+    }
+  }
+}
