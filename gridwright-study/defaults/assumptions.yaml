@@ -66,6 +66,15 @@ regulator:
 
 capacitor:
   bank_sizes_kvar: [150, 300, 450, 600]
+  switched: {on_pu: 0.98, off_pu: 1.03}   # voltage control of a switched bank without settings
+
+der:
+  pf: 1.0             # PV, battery or generator added by a scenario without a power factor
+
+connection:           # a load, DER or capacitor placed at a point on the map, away from the network
+  direct_m: 100       # up to this distance it is connected at the nearest node itself
+  max_km: 20          # beyond this the place is refused: it is not served by this feeder
+  # between the two a new line is modelled: straight, conductor.default
 
 harmonics:                     # IEEE 519-2022 voltage distortion limits at the point of common coupling
   orders: [3, 5, 7, 9, 11, 13]

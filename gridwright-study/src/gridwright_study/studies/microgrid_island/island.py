@@ -101,7 +101,7 @@ def circuit_der(engine: Engine) -> list[dict[str, Any]]:
                 {
                     "element": full,
                     "kind": kind,
-                    "node": engine.names.buses.get(bus),
+                    "node": engine.node_of(bus),
                     "kw": kw,
                     "kva": kva or (kw * settings()["generator_kva_over_kw"] if kind == "generator" else kw),
                     "kwh": _prop(full, "kwhrated") if kind == "bess" else 0.0,
@@ -559,6 +559,7 @@ def _island_flow(
         f"pu={vset:g} angle=0 R1=0.0001 X1=0.001 R0=0.0001 X0=0.001"
     )
     engine.sunlit.clear()  # the island's own weather
+    engine.battery_schedules.clear()  # and dispatch: a grid-connected schedule does not apply
     for d in der:
         if d["kind"] == "pv":
             engine.command(f"Edit {d['element']} irradiance={irr[h]:.6g}")

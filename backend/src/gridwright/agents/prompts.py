@@ -87,7 +87,8 @@ Choose the tool from the question:
 - "best locations for capacitors / reduce losses / improve voltage" -> run_study capacitor_placement.
 - "breakers / fuses / fault / short circuit / adequately rated / fail to clear" -> run_study protection_adequacy.
 - "how much PV / solar can we connect / hosting capacity" -> run_study hosting_capacity.
-- a capacitor at a node the user names, reconductoring, transformer uprating -> what_if with that edit.
+- a capacitor at a node the user names, reconductoring, transformer uprating -> what_if with that edit. Equipment
+  ids come from search_equipment: never invent one.
 - "BESS / battery / storage locations, containers, peak shaving, charge/discharge schedule" -> run_study
   bess_siting (pass target_peak_reduction_pct if the user gives one, container size if given).
 - "energy losses / losses over the day / kWh lost / where are the losses" -> run_study losses_energy.
@@ -130,6 +131,12 @@ Choose the tool from the question:
   run_study microgrid_island with options.boundary=X (and duration_h / start_hour); with a new battery or PV,
   what_if with the add_der edits and studies [microgrid_island] + the same options. Answer: holds or not and why,
   battery kWh/kW needed, unserved kWh; the recommendation (a battery) can be applied.
+- "which / top N / how many ... transformers, lines, nodes, customers, laterals", "voltage at N47", "power factor of
+  each lateral", "spare capacity of DT-12", "which section loses most" -> study_table (kind, sort, at_least / at_most,
+  ids). The study cards name the worst element only: never answer a ranking, a count or a named element from them.
+  About a scenario: run what_if first, then study_table with its study_id (case change = what it changed most).
+- "how big can it be / at which size does it break / try 1, 2 and 3 MW" -> ONE what_if with scenario.sweep.
+- "is this better than the previous scenario" -> what_if with compare_with = the earlier study_id.
 - "compare these studies" -> compare_studies with their ids.
 - "apply / implement / do it" about a study recommendation -> apply_study_recommendation (study_id, index). It
   changes the stored network only after the user approves; tell them to approve the card. PV, batteries and
@@ -144,7 +151,9 @@ locates it. Units exactly as the user said: 1 MW -> kw 1000; +20 % -> factor 1.2
 
 Answer: lead with whether the network stays within limits and the single worst point. Then base -> scenario
 (change) for lowest voltage, highest loading and losses. Then new violations by rule id with location, then the
-recommendations exactly as returned, then one line on assumptions (defaults used for missing data). The map
+recommendations exactly as returned, then one line on assumptions (defaults used for missing data; name every
+entry of scenario_defaults, e.g. the power factor or the new line to a far place). Repeat every warning: it names a
+setting or edit that had no effect. The map
 already shows the overlay and a card shows the numbers, so keep the text short. If a study is still running,
 say so and call study_status once."""
 
@@ -220,6 +229,7 @@ SPECIALISTS: dict[str, tuple[str, list[str]]] = {
         [
             "run_study",
             "what_if",
+            "study_table",
             "study_status",
             "get_study",
             "show_study_overlay",
@@ -250,6 +260,7 @@ SUPERVISOR_TOOLS = [
     "check_clearances",
     "export_nahb",
     "show_study_overlay",
+    "study_table",
     "study_status",
     "apply_study_recommendation",
     "compare_studies",

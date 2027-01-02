@@ -7,6 +7,7 @@ items it references. Results come back as JSON in the contract of ``gridwright-s
 from __future__ import annotations
 
 import asyncio
+import difflib
 import math
 import time
 from typing import Any
@@ -16,6 +17,8 @@ import httpx
 from gridwright.config import Settings
 from gridwright.core.errors import DependencyUnavailableError, NotFoundError, ValidationFailedError
 from gridwright.core.logging import get_logger
+from gridwright.domain.enums import EquipmentType
+from gridwright.domain.equipment import EquipmentLibrary
 from gridwright.domain.network import FeederNetwork
 from gridwright.formats.nahb.codec import referenced_equipment
 from gridwright.services.container import Services
@@ -25,7 +28,8 @@ log = get_logger(__name__)
 DIGEST_KEYS = (
     "min_voltage_pu", "min_voltage_node", "max_voltage_pu", "max_voltage_node", "max_line_loading_pct",
     "max_line_loading_section", "max_transformer_loading_pct", "max_transformer_loading_device",
-    "substation_transformer_loading_pct", "losses_kw", "losses_pct", "load_kw", "source_kw", "reverse_flow_kw",
+    "substation_transformer_loading_pct", "losses_kw", "losses_pct", "load_kw", "load_kvar", "load_pf",
+    "source_kw", "source_kvar", "source_pf", "reverse_flow_kw",
     "der_kw", "violations", "converged",
     # phase-2 studies
     "devices", "devices_failing_duty", "devices_failing_reach", "ratings_assumed", "ratings_implausible",
@@ -104,17 +108,21 @@ class GridStudyClient:
         return response
 
     @staticmethod
-    async def payload(services: Services, feeder_code: str) -> dict[str, Any]:
-        """The network and the equipment it references, in the service's request shape."""
+    async def payload(
+        services: Services, feeder_code: str, scenario: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The network, the equipment it references and what ``scenario`` asks for, in the service's request shape."""
         net = await services.networks.get(feeder_code)
         library = await services.store.library()
-        keys = referenced_equipment([net])
+        keys = referenced_equipment([net]) | scenario_equipment(library, scenario)
         equipment = [e.model_dump(mode="json", exclude={"raw"}) for e in library.items if e.key in keys]
         body = {"network": net.model_dump(mode="json"), "equipment": equipment}
         return body | await _measured(services, [net])
 
     @staticmethod
-    async def payload_substation(services: Services, substation: str) -> dict[str, Any]:
+    async def payload_substation(
+        services: Services, substation: str, scenario: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """All feeders of a substation (those with a drawn network) and the equipment they reference, as
         ``networks`` + ``substation`` for a study of them together (gridwright-study core/multifeeder.py)."""
         h = await services.hierarchy.get()
@@ -134,7 +142,7 @@ class GridStudyClient:
         if not nets:
             raise NotFoundError(f"Substation {sub.code} has no feeder with a network")
         library = await services.store.library()
-        keys = referenced_equipment(nets)
+        keys = referenced_equipment(nets) | scenario_equipment(library, scenario)
         equipment = [e.model_dump(mode="json", exclude={"raw"}) for e in library.items if e.key in keys]
         body: dict[str, Any] = {"equipment": equipment}
         if len(nets) == 1:
@@ -173,6 +181,56 @@ class GridStudyClient:
     async def overlay(self, study_id: str, name: str, level: float | None = None) -> dict[str, Any]:
         params = {"level": level} if level is not None else None
         return (await self._call("GET", f"/studies/{study_id}/overlays/{name}", params=params)).json()
+
+    async def elements(self, study_id: str, **query: Any) -> dict[str, Any]:
+        """Rows of a study's results table (gridwright-study ``docs/results-table.md``)."""
+        params = {k: v for k, v in query.items() if v is not None}
+        if params.get("ids"):
+            params["ids"] = ",".join(str(x) for x in params["ids"])
+        if params.get("where"):
+            params["where"] = [f"{k}:{v}" for k, v in params["where"].items()]
+        return (await self._call("GET", f"/studies/{study_id}/elements", params=params)).json()
+
+
+#: Scenario operations that name equipment, and the library types it may be.
+_NAMED_BY = {
+    "replace_conductor": (EquipmentType.CABLE, EquipmentType.OVERHEAD_LINE),
+    "replace_transformer": (EquipmentType.TRANSFORMER,),
+}
+
+
+def scenario_equipment(
+    library: EquipmentLibrary, scenario: dict[str, Any] | None
+) -> set[tuple[EquipmentType, str]]:
+    """Library items a scenario asks for: they need not be in use on the feeder. An id is found whatever its case
+    (and corrected in ``scenario``); an unknown one is refused here, with the closest ids."""
+    keys: set[tuple[EquipmentType, str]] = set()
+    for edit in (scenario or {}).get("edits") or []:
+        types = _NAMED_BY.get(str(edit.get("op")), ()) if isinstance(edit, dict) else ()
+        wanted = str(edit.get("equipment_id") or "") if types else ""
+        if not wanted:
+            continue
+        items = [e for e in library.items if e.type in types]
+        hits = [e for e in items if e.id == wanted] or [e for e in items if e.id.lower() == wanted.lower()]
+        if not hits:
+            raise ValidationFailedError(
+                f"The equipment library has no {' or '.join(t.value.replace('_', ' ') for t in types)} "
+                f"{wanted!r}. " + _closest(wanted, [e.id for e in items]),
+                details={"equipment_id": wanted},
+            )
+        edit["equipment_id"] = hits[0].id
+        keys |= {e.key for e in hits if e.id == hits[0].id}
+    return keys
+
+
+def _closest(wanted: str, ids: list[str]) -> str:
+    low = {i.lower(): i for i in ids}
+    close = difflib.get_close_matches(wanted.lower(), list(low), n=5, cutoff=0.5)
+    words = [w for w in wanted.lower().replace("-", "_").split("_") if len(w) > 1]
+    close += [k for k in low if words and all(w in k for w in words) and k not in close]
+    if close:
+        return "Closest: " + ", ".join(low[k] for k in close[:5])
+    return "Look one up with search_equipment"
 
 
 async def _measured(services: Services, nets: list[FeederNetwork]) -> dict[str, Any]:
@@ -266,6 +324,28 @@ def study_digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
             for f in (result.get("violations_new") or [])[:top]
         ]
         out["violations_cleared"] = len(result.get("violations_cleared") or [])
+        # values the service chose for the scenario because the question did not give them
+        out["scenario_defaults"] = [
+            {k: a.get(k) for k in ("field", "value", "reason")}
+            for a in result.get("assumptions") or []
+            if str(a.get("element", "")).startswith("scenario:")
+        ]
+        if other := result.get("compared_with"):
+            out["compared_with"] = {
+                **{k: other.get(k) for k in ("study_id", "scenario_name", "same_network")},
+                "by_level": {
+                    k: {
+                        "other": _pick(v["other"]),
+                        "delta": {kk: vv for kk, vv in v["delta"].items() if kk in DIGEST_KEYS},
+                    }
+                    for k, v in other["by_level"].items()
+                },
+            }
+        if sweep := (result.get("details") or {}).get("sweep"):
+            out["sweep"] = {
+                k: sweep.get(k)
+                for k in ("op", "field", "unit", "first_break", "titles", "largest_without_new_violation")
+            }
         levels = result.get("by_level") or {}
         if len(levels) > 1:
             out["by_level"] = {k: _pick(v.get("scenario")) for k, v in levels.items()}
@@ -295,6 +375,10 @@ def study_digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
     if table:
         out["table"] = {"title": table["title"], "columns": table["columns"],
                         "rows": [r["cells"] for r in table["rows"][:8]], "total_rows": len(table["rows"])}  # fmt: skip
+    if warnings := (result.get("diagnostics") or {}).get("warnings"):
+        out["warnings"] = warnings
+    if result.get("tables"):
+        out["tables"] = result["tables"]["kinds"]
     out["overlays"] = sorted(result.get("overlays", {}))
     out["primary_overlay"] = result.get("primary_overlay")
     out["assumptions"] = len(result.get("assumptions") or [])

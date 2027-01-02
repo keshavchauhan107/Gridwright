@@ -31,7 +31,8 @@ Blank values become `None` through the existing `_blank_url` validator (add the 
 | Tool | Args | Returns | UI |
 |---|---|---|---|
 | `run_study` | `feeder?`, `study_type`, `options{}` | digest: `study_id`, `status`, `summary`, top 5 violations, recommendations titles, overlay names, assumptions count | study card; `show_overlay` (primary), `fly_to` worst |
-| `what_if` | `feeder?`, `scenario`, `studies[]`, `compare_with` | same + `delta`, `violations_new`, `resolved` | compare card; `show_overlay delta_voltage` |
+| `what_if` | `feeder?`, `scenario`, `studies[]`, `compare_with` | same + `delta`, `violations_new`, `resolved`, `compared_with`, `sweep`, `warnings` | compare card; `show_overlay delta_voltage` |
+| `study_table` | `feeder?`, `study_id?`, `kind`, `sort`, `order`, `top`, `ids`, `where`, `at_least`, `at_most`, `case`, `level` | rows of the [results table](../results-table.md) | table card |
 | `study_status` | `study_id` | status + progress | progress line |
 | `get_study` | `study_id` | digest | card |
 | `compare_studies` | `study_ids[]` | table | compare card |

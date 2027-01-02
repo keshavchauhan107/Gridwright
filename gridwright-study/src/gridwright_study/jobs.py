@@ -24,8 +24,9 @@ def execute(study_id: str, request: dict[str, Any], results_dir: str) -> str:
     store = ResultStore(Path(results_dir))
     store.set_status(study_id, "running", "solving")
     try:
-        outcome = run(StudyRequest.model_validate(request), study_id)
-        store.save(study_id, outcome.result, outcome.overlays, outcome.artifacts)
+        req = StudyRequest.model_validate(request)
+        outcome = run(req, study_id, store.reference(req.compare_with))
+        store.save(study_id, outcome.result, outcome.overlays, outcome.artifacts, outcome.tables)
         return "done"
     except StudyError as exc:
         store.set_status(study_id, "failed", error=exc.to_dict())
@@ -64,6 +65,7 @@ class Jobs:
             existing = self.store.find_request(req.request_id)
             if existing:
                 return existing, True
+        self.store.reference(req.compare_with)  # an unknown study is refused now, not after the solve
         study_id = new_study_id()
         data = req.model_dump(mode="json", exclude_none=True)
         self.store.create(study_id, data, req.feeder_code, req.kinds())

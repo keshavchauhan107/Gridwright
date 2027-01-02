@@ -37,7 +37,7 @@
     "compare_with": {
       "type": "string",
       "default": "base",
-      "description": "'base' or a stored study_id"
+      "description": "'base', or the study_id of a stored study of the same feeder: compared_with then holds the difference from that study as well"
     },
     "options": {
       "type": "object",

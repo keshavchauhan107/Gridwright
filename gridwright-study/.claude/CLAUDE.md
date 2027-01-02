@@ -75,8 +75,10 @@ src/gridwright_study/
     engine.py               OpenDSS solve and read                    scenario.py    what-if edits -> DSS
     netedit.py              edits that rewrite the network (set_phase) timeseries.py  24 hourly solves
     violations.py           limits -> STUDY-* findings                overlay.py     map overlays + legends
+    tables.py               a row per element, and the query over them (docs/results-table.md)
   studies/                  one folder per study type, named as the study id
     runner.py               request -> base solves, what-if comparison, dispatch to the folders below
+    sweep.py                one field of a scenario stepped through values (not a study type)
     powerflow/              result figures of a solve (delta, worst points, load per node)
     load_growth/            load factor sweep                         der_impact/    PV volt-var / export limit
     protection_adequacy/    fault duty and reach                      capacitor_placement/  banks

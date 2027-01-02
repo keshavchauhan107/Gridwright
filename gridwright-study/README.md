@@ -45,6 +45,7 @@ gridwright-study/
 │   ├── architecture.md          components, sequence diagrams, deployment
 │   ├── service-names.md         naming decisions and alternatives
 │   ├── scenario-dsl.md          the what-if edit language
+│   ├── results-table.md         a row per section, transformer, node, load, device and lateral
 │   ├── studies/                 one page per study type: inputs, DSS, outputs, overlay, example prompts
 │   ├── mapping/                 network.schema.json → OpenDSS objects
 │   ├── integration/             main-app tools, UI actions, Playwright MCP direction

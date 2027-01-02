@@ -417,7 +417,8 @@ A fifth specialist, `engineer`, runs OpenDSS studies in the Gridwright Study ser
 (`powerflow`, `load_growth`), `what_if` (scenario edits; place names geocoded by the tool), `study_status`,
 `get_study`, `show_study_overlay` and `compare_studies`. They are read-only and need no approval. The supervisor can
 also call `show_study_overlay` and `study_status`. Results reach the model as a digest; the card and the map get the
-full result. Details: [27](27-gridwright-study-standalone.md).
+full result. `study_table` (engineer and supervisor) reads single elements of a study: rankings, counts, a named
+transformer or node. Details: [27](27-gridwright-study-standalone.md).
 
 ## 10. How to extend or change this flow
 
@@ -476,3 +477,4 @@ Afterwards update this doc's catalogue and diagrams, its change history, the REA
 | 2026-12-13 | Slash-command registry (`agents/commands.py`) mapping /commands to tools or planner sentences; the supervisor prompt lists them; `_after_study` stores a study brief in the thread for follow-ups | agents/commands.py, agents/prompts.py, agents/tools.py |
 | 2026-12-27 | `check_clearances` (supervisor and validator), `change_view` and `show_study_overlay` with `3d`, `/clearances`, `/overlay … 3d` | agents/tools.py, agents/commands.py, agents/prompts.py, agents/rules_planner.py |
 | 2026-12-26 | Hierarchy tools use region and sub-region; new elements take the utility's own voltage | agents/tools.py, agents/prompts.py |
+| 2027-01-02 | `study_table` (rows of a study's results table); `what_if` takes `compare_with`, `scenario.sweep` and equipment the feeder does not use yet; planner routing of questions about single elements | agents/study_table.py, agents/tools.py, agents/rules_planner.py, agents/prompts.py, agents/genui/__init__.py |

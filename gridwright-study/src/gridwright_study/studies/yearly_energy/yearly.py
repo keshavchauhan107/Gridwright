@@ -183,7 +183,8 @@ def _battery_plan(day: RepDay, base_kw: float, pv_kw: float, eff_rt: float, hour
 
 
 def _set_battery(der: list[_Der], share: float, last: list[float | None]) -> None:
-    """Battery state for the hour; commands only when the share changes (an Edit forces a slower solve)."""
+    """Battery state for the hour; commands only when the share changes (an Edit forces a slower solve). ``der``:
+    without the batteries that follow their own schedule (``Engine.apply_batteries``)."""
     if last[0] is not None and abs(share - last[0]) < 1e-9:
         return
     last[0] = share
@@ -269,7 +270,11 @@ def run(
     eff_rt = float(options.get("bess_efficiency") or bc["eff_roundtrip"])
     bess_kw = sum(d.kw for d in bess)
     bess_kwh = sum(d.kwh for d in bess)
-    hours_full = (bess_kwh * (float(bc["soc_max"]) - float(bc["soc_min"])) / bess_kw) if bess_kw > 0 else 0.0
+    own = {f"storage.{name}" for name in engine.battery_schedules}  # follow the schedule the scenario gives them
+    planned = [d for d in bess if d.full not in own]  # the others shave the daily peak
+    plan_kw = sum(d.kw for d in planned)
+    usable = sum(d.kwh for d in planned) * (float(bc["soc_max"]) - float(bc["soc_min"]))
+    hours_full = usable / plan_kw if plan_kw > 0 else 0.0
     th = {**cfg["transformer_thermal"], **(options.get("transformer_thermal") or {})}
     if len(circ.tr_idx) and not options.get("transformer_thermal"):
         feeder.assume(
@@ -307,7 +312,7 @@ def run(
     engine.command("Set mode=snapshot")
     engine.command("Set controlmode=static")
     for day, label in days:
-        plan = _battery_plan(day, circ.base_load_kw, pv_kw, eff_rt, hours_full) if bess_kw > 0 else [0.0] * 24
+        plan = _battery_plan(day, circ.base_load_kw, pv_kw, eff_rt, hours_full) if plan_kw > 0 else [0.0] * 24
         season = (
             (profile.monthly[day.month - 1] * (profile.weekend_factor if day.weekend else 1.0))
             if (profile.given is None)
@@ -322,8 +327,10 @@ def run(
                 _profile_loads(engine, h, season)
             if pv_kw > 0:
                 _set_pv(circ.der, day.pv[h])
-            if bess_kw > 0:
-                _set_battery(circ.der, plan[h], last_share)
+            if plan_kw > 0:
+                _set_battery(planned, plan[h], last_share)
+            if own:
+                engine.apply_batteries(h)
             dss.Text.Command(f"Set loadmult={mult:.6g}")
             solves += 1
             try:

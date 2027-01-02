@@ -45,7 +45,7 @@ gridwright/                      repository root (ADR 0004)
 │   └── tests/                   synthetic end-to-end tests with an oracle model, client and API tests
 ├── gridwright-study/                  standalone project (own uv env ~/.venvs/gridwright-study, package `gridwright_study`, CLI `gridwright_study`,
 │                                port 8095): OpenDSS studies + what-if scenarios + map overlays; no dependency on backend/ [27]
-│   ├── src/gridwright_study/           core/ (feeder, export, engine, scenario, netedit, timeseries, violations, overlay);
+│   ├── src/gridwright_study/           core/ (feeder, export, engine, scenario, netedit, timeseries, violations, overlay, tables);
 │   │                            studies/<study_type>/ one folder per study (powerflow, load_growth, der_impact,
 │   │                            protection_adequacy, capacitor_placement, hosting_capacity, bess_siting,
 │   │                            losses_energy, contingency_n1, voltage_regulation, unbalance) + runner.py;
@@ -269,6 +269,7 @@ backend/src/gridwright/
 │   ├── prompts.py (134)         system prompts of the supervisor and specialists                                     [14]
 │   ├── narrate.py (217)         describe()/summarise()/run_step(): titles, summaries, live progress of tool calls     [12] [14]
 │   ├── rules_planner.py (523)   RulePlanner: deterministic offline planner (no LLM keys / LLM down / eval baseline)  [14]
+│   ├── study_table.py           rows of a study's results table: routing of questions, answers, card columns        [27]
 │   ├── threads.py (134)         Thread, ChatMessage, PendingAction, ThreadStore port, FileThreadStore               [13]
 │   ├── attachments.py (120)     Attachment, AttachmentStore port, FileAttachmentStore, validate_image(), data_url()   [13]
 │   ├── genui/__init__.py (381)  UiBuilder (tool results → OpenUI Lang cards), system_prompt(), split_fenced()        [16]
@@ -816,3 +817,4 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |
 | 2027-01-02 | `gridwright-relay/`, `services/gridwright_relay_client.py`, `agents/study_capacity.py`; root `CLAUDE.md`, `.claude/`, `.mcp.json` ([15](15-llm-gateway.md)) |
 | 2027-01-02 | CI jobs for study, vision, voice, relay and the browser tests; `gridwright-study/tests/contract_checks.py` (shared by the contract and motor tests) |
+| 2027-01-02 | `agents/study_table.py`, `tests/unit/test_study_table.py`; gridwright-study `core/tables.py`, `studies/sweep.py`, `docs/results-table.md` ([27](27-gridwright-study-standalone.md)) |

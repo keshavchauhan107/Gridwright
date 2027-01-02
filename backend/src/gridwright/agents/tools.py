@@ -1277,16 +1277,21 @@ async def load_skill(ctx: ToolContext, a: SkillArgs) -> dict[str, Any]:
 # =============================================================================== engineering studies (Gridwright Study)
 STUDY_SCENARIO_HELP = (
     "What-if edits applied in memory (the stored network never changes): "
-    '{"name": "...", "edits": [ {op, ...} ], "load_levels": [1.0, 0.1]?}. Ops: '
+    '{"name": "...", "edits": [ {op, ...} ], "load_levels": [1.0, 0.1]?, '
+    '"sweep": {"edit": 0, "field": "kw", "values": [500, 1000, 2000]}?}. Ops: '
     'scale_load {target, factor} (target {"feeder": true} | {"zone": {"downstream_of": id}} | {"node": id} | '
-    '{"consumer_class": "Domestic"}); add_der {kind: pv|bess|generator, kw, kwh?, at, control?: {mode: volt_var}}; '
+    '{"consumer_class": "Domestic"}); add_der {kind: pv|bess|generator, kw, kwh?, pf?, at, '
+    "control?: {mode: volt_var}, schedule?: [24 kW values, + discharge, - charge] (battery)}; "
     "add_load {at, kva, pf?, consumer_class?, profile?: ev_home|ev_workplace|ev_depot|ev_public|<24 values>}; "
-    "set_profile {target, profile}; add_capacitor {at, kvar}; set_switch {device, state: open|closed}; "
-    "disable_element {section | device}; replace_conductor {target: {section}, equipment_id}; "
-    "replace_transformer {device, equipment_id}; set_source {pu?, mva_sc3?}; set_control {device, params: "
+    "set_profile {target, profile}; add_capacitor {at, kvar, switched?: {on_pu, off_pu}}; "
+    "set_switch {device, state: open|closed}; "
+    "disable_element {section | device}; replace_conductor {target: {section} | {section_ids}, equipment_id}; "
+    "replace_transformer {device, equipment_id} (any id of the equipment library); set_source {pu?, mva_sc3?}; set_control {device, params: "
     "{vreg, band} | {on_pu, off_pu, state}}; set_phase {section, phases}; add_protection {section, protection: "
     "fuse|recloser}. "
-    '"at" is {"node": id} or {"place": {"label": "Meadow View"}} (the place is located for you). '
+    '"at" is {"node": id} or {"place": {"label": "Meadow View"}} (the place is located for you; more than 100 m '
+    "from the network a new line to it is modelled, beyond 20 km it is refused). sweep solves the scenario once per "
+    "value of one number (kw, kva, kvar, kwh, pf, factor, pu) and reports the first value that breaks each limit. "
     "1 MW = kw 1000; +20 % = factor 1.2."
 )
 
@@ -1388,6 +1393,11 @@ class WhatIfArgs(FeederArgs):
         "for 'add 1 MW PV, are the breakers still adequate?', ['powerflow', 'capacitor_placement'] for 'after +20 % "
         "load, where do capacitors help?', ['powerflow', 'reliability'] after an add_protection or switching change.",
     )
+    compare_with: str | None = Field(
+        default=None,
+        description="study_id of an earlier study of this feeder, to compare this scenario with that one as well as "
+        "with today's network ('is 1 MW better than the 2 MW case?')",
+    )
 
 
 class StudyIdArgs(_Args):
@@ -1404,6 +1414,41 @@ class OverlayArgs(_Args):
     view: Literal["geo", "3d"] | None = Field(
         default=None, description="3d = in the 3D view, geo = on the map; the one on screen when omitted"
     )
+
+
+class StudyTableArgs(FeederArgs):
+    substation: str | None = Field(default=None, description="Substation: all its feeders together")
+    study_id: str | None = Field(
+        default=None,
+        description="Study to read: give the what-if's id to ask about its scenario. Without it a power flow of "
+        "today's network is run",
+    )
+    kind: Literal["sections", "transformers", "nodes", "loads", "devices", "laterals"] = Field(
+        description="sections = lines and cables; devices = switches, breakers, fuses; laterals = the main line and "
+        "each branch off it"
+    )
+    sort: str | None = Field(
+        default=None,
+        description="Column to rank by. sections: loading_pct, spare_a, current_a, kw, kvar, pf, losses_kw, "
+        "drop_pct, v_end_pu, length_m, load_below_kw; transformers: loading_pct, spare_kva, kva, kw, kvar, pf, "
+        "losses_kw, v_secondary_pu, rating_kva; nodes: v_min_pu, v_max_pu, low_margin_pu, high_margin_pu, drop_pct, "
+        "unbalance_pct, load_kw, distance_km; loads: kw, kvar, pf, v_min_pu; devices: current_a, loading_pct, "
+        "load_below_kw; laterals: kw, kvar, pf, losses_kw, v_end_pu, max_loading_pct, length_km, load_kw",
+    )
+    order: Literal["asc", "desc"] | None = Field(default=None, description="Worst first when omitted")
+    top: int = Field(default=10, ge=1, le=50)
+    ids: list[str] | None = Field(default=None, description="Only these elements (ids or labels)")
+    where: dict[str, str] | None = Field(
+        default=None,
+        description='Column values to keep, e.g. {"lateral": "S4"}, {"consumer_class": "Industrial"}',
+    )
+    at_least: float | None = Field(default=None, description="Keep rows whose sort column is at least this")
+    at_most: float | None = Field(default=None, description="Keep rows whose sort column is at most this")
+    case: Literal["base", "scenario", "change"] | None = Field(
+        default=None,
+        description="Of a what-if: the scenario (default), today (base), or the change between them, largest first",
+    )
+    level: float | None = Field(default=None, description="Load level, e.g. 1 (peak) or 0.1 (light load)")
 
 
 class CompareArgs(_Args):
@@ -1508,7 +1553,7 @@ async def what_if(ctx: ToolContext, a: WhatIfArgs) -> dict[str, Any]:
     scenario = json.loads(json.dumps(a.scenario))
     on_map = None
     if a.substation:  # the scenario on all feeders of the substation together
-        body = await client.payload_substation(ctx.services, a.substation)
+        body = await client.payload_substation(ctx.services, a.substation, scenario)
         codes = [n["feeder_code"] for n in body.get("networks") or [body["network"]]]
         on_map = (await resolve_feeder(ctx, a.feeder)).code if a.feeder else codes[0]
         await _locate_places(ctx, scenario, on_map)
@@ -1517,9 +1562,11 @@ async def what_if(ctx: ToolContext, a: WhatIfArgs) -> dict[str, Any]:
         feeder = await resolve_feeder(ctx, a.feeder)
         await _locate_places(ctx, scenario, feeder.code)
         await ctx.progress(f"Running the scenario on {feeder.code}", key="send")
-        body = await client.payload(ctx.services, feeder.code)
+        body = await client.payload(ctx.services, feeder.code, scenario)
     has_der = any(e.get("op") == "add_der" for e in scenario.get("edits") or [])
     body.update(scenario=scenario, studies=a.studies or (["der_impact"] if has_der else ["powerflow"]))
+    if a.compare_with:
+        body["compare_with"] = a.compare_with
     return await _after_study(ctx, await client.submit(body, what_if=True), map_feeder=on_map)
 
 
@@ -1553,6 +1600,47 @@ async def show_study_overlay(ctx: ToolContext, a: OverlayArgs) -> dict[str, Any]
                    "level": a.level, "lonlat": worst["lonlat"] if worst else None,
                    **({"view": a.view} if a.view else {})})  # fmt: skip
     return {"shown": overlay, "study_id": a.study_id, "levels": result.get("overlay_levels")}
+
+
+@tool(
+    "study_table",
+    "Results of single elements: rank, filter or look up every section, transformer, node, load, switching device or "
+    "lateral of a study by loading, spare capacity, current, kW, kvar, power factor, losses, voltage or voltage drop. "
+    "For 'which', 'top 5', 'how many above', 'what is the voltage at N47', 'power factor of each lateral'.",
+    StudyTableArgs,
+)
+async def study_table(ctx: ToolContext, a: StudyTableArgs) -> dict[str, Any]:
+    from gridwright.agents.study_table import for_model
+
+    client = _study_client(ctx)
+    study_id = a.study_id
+    if study_id is None:
+        if a.substation:
+            body = await client.payload_substation(ctx.services, a.substation)
+        else:
+            feeder = await resolve_feeder(ctx, a.feeder)
+            body = await client.payload(ctx.services, feeder.code)
+        await ctx.progress("Solving today's network", key="send")
+        body.update(study_type="powerflow", options={"load_levels": [a.level or 1.0]})
+        solved = await client.submit(body, what_if=False)
+        if solved.get("status") != "done":
+            return {
+                "error": solved.get("error") or f"The power flow is {solved.get('status')}: try again shortly"
+            }
+        study_id = solved["study_id"]
+    asked = a.model_dump(include={"ids", "where", "at_least", "at_most"}, exclude_none=True)
+    table = await client.elements(
+        study_id, kind=a.kind, sort=a.sort, order=a.order, top=a.top, case=a.case, level=a.level, **asked
+    )
+    study = await client.get(study_id)
+    table["asked"] = asked
+    table["scenario_name"] = (study.get("scenario_name") or "the scenario") if "delta" in study else None
+    table["on_map"] = (study.get("feeders") or [study["feeder"]])[0]
+    table["overlays"] = sorted(study.get("overlays") or {})
+    ctx.focus(table["on_map"])
+    ctx.ui.from_tool("study_rows", table)
+    hidden = ("on_map", "overlays", "levels")
+    return for_model({k: v for k, v in table.items() if k not in hidden}, named=bool(a.ids))
 
 
 @tool("compare_studies", "Side-by-side numbers of several studies.", CompareArgs)

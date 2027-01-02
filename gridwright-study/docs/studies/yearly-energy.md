@@ -22,7 +22,7 @@ Example prompts: "What are the yearly losses on this feeder?", "Annual energy an
    hours on the largest feeder) only gives meter totals, not hours outside limits per node, so it is not used.
 3. **Each hour.** Loads at the multiplier (loads with their own 24-hour profile follow it x the month and day-type
    factor), PV at the hour's irradiance (clear-day `pv.irradiance_daily` x monthly yield: India about
-   1,600 kWh/kWp, temperate about 1,000), batteries (scenario `add_der` bess) on a daily peak-shaving schedule
+   1,600 kWh/kWp, temperate about 1,000), batteries (scenario `add_der` bess) on the `schedule` the edit gives, otherwise on a daily peak-shaving schedule
    (discharge their usable energy in the hours of highest net demand, recharge in the lowest, round-trip efficiency
    from `bess.container`), generators at their scenario output. Controls start from the compiled state. Reads are
    vectorised: all bus voltages, PD-element % of rating, element losses (about 4 ms an hour on 2,000 buses).
@@ -63,3 +63,4 @@ undervoltage hours). No recommendation edits.
 | Date | Change |
 |---|---|
 | 2026-12-13 | Implemented (phase 8): representative days / 8760 hourly solves, synthesised India and temperate years, DER and battery schedule, hours outside limits, transformer ageing proxy, `yearly_losses` overlay |
+| 2027-01-02 | A battery with its own `schedule` follows it |

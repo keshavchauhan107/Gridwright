@@ -207,11 +207,54 @@ class Edit(BaseModel):
         return self
 
 
+#: What each operation reads besides ``op`` and ``label``. A field outside this list changes nothing, so it is
+#: reported (``resolved[].ignored``) instead of being dropped in silence.
+EDIT_FIELDS: dict[str, frozenset[str]] = {
+    "scale_load": frozenset({"target", "factor"}),
+    "add_load": frozenset({"at", "kva", "pf", "phases", "consumer_class", "profile"}),
+    "add_der": frozenset({"at", "kind", "kw", "pf", "phases"}),
+    "add_capacitor": frozenset({"at", "kvar", "phases", "switched"}),
+    "set_switch": frozenset({"device", "state"}),
+    "replace_conductor": frozenset({"target", "equipment_id"}),
+    "replace_transformer": frozenset({"device", "equipment_id"}),
+    "disable_element": frozenset({"section", "device"}),
+    "set_source": frozenset({"pu", "mva_sc3", "mva_sc1", "r1", "x1"}),
+    "set_profile": frozenset({"target", "profile"}),
+    "set_control": frozenset({"device", "params"}),
+    "set_phase": frozenset({"section", "phases"}),
+    "add_protection": frozenset({"section", "protection"}),
+}
+DER_FIELDS: dict[str, frozenset[str]] = {
+    "pv": frozenset({"kva", "control"}),
+    "bess": frozenset({"kwh", "schedule"}),
+    "generator": frozenset(),
+}
+PV_CURVES = {"ieee1547_default", "ieee1547", "default"}  # the curve the service uses; no other is implemented
+
+
+def ignored_fields(edit: Edit) -> list[str]:
+    """Fields given on an edit that have no effect on it."""
+    used = EDIT_FIELDS[edit.op] | (DER_FIELDS.get(edit.kind or "", frozenset()) if edit.op == "add_der" else set())
+    out = [k for k in type(edit).model_fields if k not in ("op", "label") and k not in used]
+    out = [k for k in out if getattr(edit, k) is not None]
+    curve = edit.control.curve if edit.control and "control" in used else None
+    if curve and curve.lower() not in PV_CURVES:
+        out.append("control.curve")
+    return out
+
+
+#: Numbers of an edit a sweep can step through.
+SWEEPABLE = ("factor", "kw", "kwh", "kva", "kvar", "pf", "pu", "mva_sc3", "mva_sc1")
+MAX_SWEEP = 30
+
+
 class Sweep(BaseModel):
+    """One field of one edit, solved once for every value."""
+
     model_config = ConfigDict(extra="forbid")
-    edit: int = Field(ge=0)
+    edit: int = Field(default=0, ge=0)
     field: str
-    values: list[float] = Field(min_length=1)
+    values: list[float] = Field(min_length=1, max_length=MAX_SWEEP)
 
 
 class Scenario(BaseModel):
@@ -220,6 +263,45 @@ class Scenario(BaseModel):
     edits: list[Edit] = Field(min_length=1)
     load_levels: list[float] | None = None
     sweep: Sweep | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _swept_field(cls, data: Any) -> Any:
+        """The swept field may be left out of its edit: the scenario itself is then solved at the last value."""
+        if not isinstance(data, dict) or not isinstance(data.get("sweep"), dict):
+            return data
+        sweep, edits = data["sweep"], data.get("edits")
+        i, name, values = sweep.get("edit", 0), sweep.get("field"), sweep.get("values")
+        if not (isinstance(edits, list) and isinstance(i, int) and 0 <= i < len(edits) and values):
+            return data
+        edit = edits[i]
+        if isinstance(edit, dict) and name in SWEEPABLE and edit.get(name) is None:
+            return {**data, "edits": [*edits[:i], {**edit, name: values[-1]}, *edits[i + 1 :]]}
+        return data
+
+    @model_validator(mode="after")
+    def _sweep_fits(self) -> Scenario:
+        if self.sweep is None:
+            return self
+        if self.sweep.edit >= len(self.edits):
+            raise ValueError(f"sweep.edit is {self.sweep.edit}, but the scenario has {len(self.edits)} edit(s)")
+        edit, name = self.edits[self.sweep.edit], self.sweep.field
+        if name not in SWEEPABLE:
+            raise ValueError(f"sweep.field is one of {', '.join(SWEEPABLE)} (got {name!r})")
+        if name in ignored_fields(edit.model_copy(update={name: self.sweep.values[0]})):
+            raise ValueError(f"{edit.op} does not use {name}, so a sweep over it would change nothing")
+        for value in self.sweep.values:
+            self.at(value)
+        return self
+
+    def at(self, value: float) -> Scenario:
+        """The scenario with the swept field at ``value``."""
+        if self.sweep is None:
+            return self
+        i = self.sweep.edit
+        edit = Edit.model_validate({**self.edits[i].model_dump(exclude_none=True), self.sweep.field: value})
+        edits = [*self.edits[:i], edit, *self.edits[i + 1 :]]
+        return self.model_copy(update={"edits": edits, "sweep": None})
 
 
 class Limits(BaseModel):

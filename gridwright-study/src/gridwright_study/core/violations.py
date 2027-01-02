@@ -26,6 +26,7 @@ def finding(
     value: float | None = None,
     limit: float | None = None,
     level: float | None = None,
+    place: str | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "rule_id": rule,
@@ -43,6 +44,35 @@ def finding(
         out["limit"] = limit
     if level is not None:
         out["level"] = level
+    if place is not None:
+        out["place"] = place
+    return out
+
+
+def _check_sites(snap: Snapshot, code: str, limits: dict[str, float], level: float, tag: str) -> list[dict[str, Any]]:
+    """Limits at the end of the new lines a scenario added to places away from the network."""
+    out = []
+    vmin, vmax, lmax = limits["vmin_pu"], limits["vmax_pu"], limits["line_loading_max_pct"]
+    for s in snap.sites.values():
+        ids, km = [f"node:{s['node']}"], f"{s['length_m'] / 1000:.2f} km line from {s['node']}"
+        if 0.05 < s["v_min_pu"] < vmin:
+            text = f"{s['label']}, at the end of the new {km}, is at {s['v_min_pu']:.4f} pu, below {vmin:g} pu{tag}"
+            fix = "Use a larger conductor, a nearer connection point or a regulator"
+            out.append(finding("STUDY-PF-001", "error", "Undervoltage", text, code, ids, suggestion=fix,
+                               value=s["v_min_pu"], limit=vmin, level=level, place=s["label"]))  # fmt: skip
+        if s["v_max_pu"] > vmax:
+            text = f"{s['label']}, at the end of the new {km}, is at {s['v_max_pu']:.4f} pu, above {vmax:g} pu{tag}"
+            fix = "Limit export, enable volt-var on inverters, or use a larger conductor"
+            out.append(finding("STUDY-PF-002", "error", "Overvoltage", text, code, ids, suggestion=fix,
+                               value=s["v_max_pu"], limit=vmax, level=level, place=s["label"]))  # fmt: skip
+        if s["loading_pct"] > lmax:
+            text = (
+                f"The new {km} to {s['label']} carries {s['current_a']:.0f} A, {s['loading_pct']:.0f}% of its "
+                f"rating{tag}"
+            )
+            fix = "Use a larger conductor or split the load over two circuits"
+            out.append(finding("STUDY-PF-003", "error", "Conductor overloaded", text, code, ids, suggestion=fix,
+                               value=s["loading_pct"], limit=lmax, level=level, place=s["label"]))  # fmt: skip
     return out
 
 
@@ -151,6 +181,7 @@ def check(
                 suggestion="Move load to a neighbouring substation or add transformer capacity",
             )
         )
+    out += _check_sites(snap, code, limits, level, tag)
     umax = limits["unbalance_max_pct"]
     unb = sorted(((v, n) for n, v in snap.node_unbalance_pct.items() if v > umax), reverse=True)
     for v, n in unb[:MAX_PER_RULE]:
@@ -201,8 +232,8 @@ def check(
     return out
 
 
-def key(f: dict[str, Any]) -> tuple[str, tuple[str, ...], float | None]:
-    return f["rule_id"], tuple(f["element_ids"]), f.get("level")
+def key(f: dict[str, Any]) -> tuple[str, tuple[str, ...], float | None, str | None]:
+    return f["rule_id"], tuple(f["element_ids"]), f.get("level"), f.get("place")
 
 
 def diff(

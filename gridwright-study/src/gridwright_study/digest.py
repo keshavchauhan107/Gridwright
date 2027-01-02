@@ -17,7 +17,11 @@ KEEP = (
     "losses_kw",
     "losses_pct",
     "load_kw",
+    "load_kvar",
+    "load_pf",
     "source_kw",
+    "source_kvar",
+    "source_pf",
     "reverse_flow_kw",
     "der_kw",
     "violations",
@@ -73,6 +77,26 @@ def digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
             out["by_level"] = {k: _pick(v) for k, v in lv.items()}
     out["violations_by_rule"] = result.get("violations_by_rule")
     out["violations_top"] = _find(result.get("violations"), top)
+    if warnings := (result.get("diagnostics") or {}).get("warnings"):
+        out["warnings"] = warnings
+    if other := result.get("compared_with"):
+        out["compared_with"] = {
+            **{k: other.get(k) for k in ("study_id", "scenario_name", "same_network")},
+            "by_level": {
+                k: {"other": _pick(v["other"]), "delta": {kk: vv for kk, vv in v["delta"].items() if kk in KEEP}}
+                for k, v in other["by_level"].items()
+            },
+            "violations_new": _find(other["violations_new"], top),
+            "violations_cleared_count": len(other["violations_cleared"]),
+        }
+    if sweep := (result.get("details") or {}).get("sweep"):
+        shown = ("value", "min_voltage_pu", "max_voltage_pu", "max_line_loading_pct", "losses_kw", "violations_new")
+        out["sweep"] = {
+            **{k: sweep[k] for k in ("op", "field", "unit", "first_break", "titles", "largest_without_new_violation")},
+            "rows": [{k: r.get(k) for k in shown} for r in sweep["rows"]],
+        }
+    if result.get("tables"):
+        out["tables"] = result["tables"]["kinds"]
     if result.get("details", {}).get("load_growth"):
         g = result["details"]["load_growth"]
         out["load_growth"] = {

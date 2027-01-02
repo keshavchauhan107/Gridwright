@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from gridwright.agents.study_table import LABELS
 from gridwright.analysis.loadflow import loss_percent, loss_text
 
 if TYPE_CHECKING:
@@ -121,6 +122,10 @@ def describe(tool: str, args: dict[str, Any]) -> str:
         case "import_sld_sketch":
             name = f" ({_v(a, 'feeder_name')})" if _v(a, "feeder_name") else ""
             return f"Reading the hand-drawn single-line diagram{name} and building it digitally"
+        case "study_table":
+            what = LABELS.get(_v(a, "sort"), "result").split(" (")[0]
+            named = f" {', '.join(str(x) for x in a['ids'][:3])}" if a.get("ids") else ""
+            return f"Reading {_v(a, 'kind') or 'elements'}{named} by {what if what.startswith('k') else what.lower()}"
         case "write_todos":
             return "Planning the steps"
         case "load_skill":

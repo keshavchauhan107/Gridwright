@@ -52,7 +52,22 @@ def outcomes():
                      options={"node": "N4", "kw": 1000}),
         "st_m",
     )  # fmt: skip
-    return small, [plain, what, *phase2, motor]
+    return small, [plain, what, *phase2, motor, *_settings(small, plain)]
+
+
+def _settings(small: dict, earlier):
+    """What-ifs with the optional parts of a result: a sweep, a far place, a switched bank, warnings, a comparison."""
+    lon, lat = next(n["lonlat"] for n in small["network"]["nodes"] if n["id"] == "N5")
+    far = {"place": {"lonlat": [lon + 0.03, lat], "label": "Farm"}}
+    edits = [
+        {"op": "add_load", "at": far, "kva": 500},
+        {"op": "add_capacitor", "at": {"node": "N4"}, "kvar": 300, "switched": {}},
+        {"op": "set_source", "pu": 1.0, "kvll": 11},
+    ]
+    sweep = {"edit": 0, "field": "kva", "values": [100, 6000]}
+    for n, scenario in enumerate(({"edits": edits}, {"edits": [{"op": "add_load", "at": far}], "sweep": sweep})):
+        body = {"network": small["network"], "equipment": small["equipment"], "scenario": scenario}
+        yield run(StudyRequest(**body, compare_with="st_a"), f"st_w{n}", earlier.result)
 
 
 def test_results_and_overlays_match_contracts(outcomes):
@@ -62,6 +77,24 @@ def test_results_and_overlays_match_contracts(outcomes):
         assert errors(rv, json.loads(json.dumps(o.result))) == []
         for overlay in o.overlays.values():
             assert errors(ov, overlay) == []
+
+
+def test_optional_parts_are_in_the_checked_results(outcomes):
+    """The results above are checked against the contract; this makes sure these parts are among them."""
+    settings, swept = (o.result for o in outcomes[1][-2:])
+    load, bank, source = sorted(settings["resolved"], key=lambda r: r["index"])
+    assert load["connection"] and bank["state_by_level"] and source["ignored"] == ["kvll"]
+    assert settings["compared_with"]["same_network"]
+    assert swept["details"]["sweep"]["first_break"] and swept["tables"]["kinds"]
+    assert any(f.get("place") == "Farm" for f in swept["violations_new"])
+
+
+def test_scenarios_match_contract():
+    v = validator("scenario.schema.json")
+    load = {"op": "scale_load", "target": {"feeder": True}}
+    assert errors(v, {"edits": [load], "sweep": {"field": "factor", "values": [1.1, 1.2]}}) == []
+    assert errors(v, {"edits": [load], "sweep": {"field": "phases", "values": [1]}})
+    assert errors(v, {"edits": [load], "sweep": {"field": "factor", "values": [1.0] * 31}})
 
 
 def test_overlay_ids_exist_in_the_network(outcomes):

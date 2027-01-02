@@ -56,14 +56,17 @@ def run(
     study_id = new_study_id()
     try:
         req = StudyRequest.model_validate(body)
-        outcome = run_study(req, study_id)
+        reference = None
+        if req.compare_with != "base":
+            reference = ResultStore(get_settings().results_dir).reference(req.compare_with)
+        outcome = run_study(req, study_id, reference)
     except StudyError as exc:
         typer.echo(json.dumps(exc.to_dict(), indent=1), err=True)
         raise typer.Exit(2) from exc
     if store:
         rs = ResultStore(get_settings().results_dir)
         rs.create(study_id, req.model_dump(mode="json", exclude_none=True), req.feeder_code, req.kinds())
-        rs.save(study_id, outcome.result, outcome.overlays, outcome.artifacts)
+        rs.save(study_id, outcome.result, outcome.overlays, outcome.artifacts, outcome.tables)
     if out:
         out.write_text(json.dumps(outcome.result, indent=1, default=str), encoding="utf-8")
     typer.echo(json.dumps(digest(outcome.result), indent=1, default=str))

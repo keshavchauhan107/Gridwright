@@ -160,12 +160,196 @@
     },
     "details": {
       "type": "object",
-      "description": "Study-specific tables: ranking, devices, containers, per_count, fault_levels..."
+      "description": "Study-specific tables: ranking, devices, containers, per_count, fault_levels...; sweep for a scenario with one",
+      "properties": {
+        "sweep": {
+          "type": "object",
+          "required": [
+            "edit",
+            "op",
+            "field",
+            "unit",
+            "levels",
+            "rows",
+            "first_break",
+            "titles",
+            "largest_without_new_violation"
+          ],
+          "properties": {
+            "edit": {
+              "type": "integer"
+            },
+            "op": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "levels": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "rows": {
+              "type": "array",
+              "description": "One per value, worst figures over the load levels (losses, load and source: first level)",
+              "items": {
+                "type": "object",
+                "required": [
+                  "value",
+                  "converged",
+                  "violations",
+                  "violations_new"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "number"
+                  },
+                  "converged": {
+                    "type": "boolean"
+                  },
+                  "violations": {
+                    "type": "integer"
+                  },
+                  "violations_new": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            },
+            "first_break": {
+              "type": "object",
+              "description": "Rule id -> first value with a violation the base case does not have",
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "titles": {
+              "type": "object",
+              "description": "Rule id -> title",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "largest_without_new_violation": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        }
+      }
     },
     "resolved": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "required": [
+          "index",
+          "op",
+          "summary"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "op": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "node_count": {
+            "type": "integer"
+          },
+          "distance_m": {
+            "type": "number"
+          },
+          "place": {
+            "type": "string"
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connection": {
+            "type": "object",
+            "description": "The new straight line to a place more than 100 m from the network",
+            "required": [
+              "from_node",
+              "length_m",
+              "conductor"
+            ],
+            "properties": {
+              "from_node": {
+                "type": "string"
+              },
+              "length_m": {
+                "type": "number"
+              },
+              "conductor": {
+                "type": "string"
+              },
+              "rating_a": {
+                "type": "number"
+              },
+              "by_level": {
+                "type": "object",
+                "description": "Load level -> voltage at its end, its loading and losses",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "voltage_pu": {
+                      "type": "number"
+                    },
+                    "loading_pct": {
+                      "type": "number"
+                    },
+                    "losses_kw": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "state_by_level": {
+            "type": "object",
+            "description": "A switched capacitor bank: on or off at each load level",
+            "additionalProperties": {
+              "enum": [
+                "on",
+                "off"
+              ]
+            }
+          },
+          "ignored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields given that this operation does not use; also in diagnostics.warnings"
+          }
+        }
       },
       "description": "Scenario targets as resolved (place -> node, distance_m) in applied order."
     },
@@ -378,6 +562,105 @@
     "merge": {
       "type": "object",
       "description": "Several feeders: bus, links, renamed ids, shared elements, ties, synthetic ids"
+    },
+    "compared_with": {
+      "type": "object",
+      "description": "compare_with a stored study: this study against it, besides the comparison with the base case.",
+      "required": [
+        "study_id",
+        "same_network",
+        "by_level",
+        "violations_new",
+        "violations_cleared"
+      ],
+      "properties": {
+        "study_id": {
+          "type": "string"
+        },
+        "scenario_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "study_types": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "same_network": {
+          "type": "boolean",
+          "description": "false when the network or equipment has changed since"
+        },
+        "by_level": {
+          "type": "object",
+          "description": "Load levels both were solved at; delta = this study minus the other",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "other",
+              "delta"
+            ],
+            "properties": {
+              "other": {
+                "$ref": "#/$defs/Metrics"
+              },
+              "delta": {
+                "$ref": "#/$defs/Metrics"
+              }
+            }
+          }
+        },
+        "violations_new": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "violations_cleared": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        }
+      }
+    },
+    "tables": {
+      "type": "object",
+      "description": "Results table of every element, read through GET /studies/{id}/elements (docs/results-table.md).",
+      "required": [
+        "kinds",
+        "levels",
+        "href"
+      ],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sections",
+              "transformers",
+              "nodes",
+              "loads",
+              "devices",
+              "laterals"
+            ]
+          }
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "href": {
+          "type": "string"
+        }
+      }
     }
   },
   "$defs": {
@@ -519,6 +802,20 @@
         },
         "der_kw": {
           "type": "number"
+        },
+        "source_pf": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Power factor at the source"
+        },
+        "load_pf": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Power factor of all loads together"
         }
       },
       "additionalProperties": {
@@ -582,6 +879,10 @@
         },
         "level": {
           "type": "number"
+        },
+        "place": {
+          "type": "string",
+          "description": "The place of a scenario edit the finding is about (the end of its new line), not a network id"
         }
       }
     }

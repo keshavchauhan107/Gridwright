@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -106,6 +106,39 @@ def create_app(settings: Settings | None = None, inline: bool = False) -> FastAP
         if if_none_match == etag:
             return Response(status_code=304)
         return JSONResponse(ov, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
+
+    @app.get("/studies/{study_id}/elements", dependencies=deps)
+    async def get_elements(
+        request: Request,
+        study_id: str,
+        kind: str = "sections",
+        level: float | None = None,
+        case: str | None = None,
+        sort: str | None = None,
+        order: str | None = None,
+        top: int = Query(10, ge=1, le=200),
+        ids: str | None = Query(None, description="comma-separated ids or labels"),
+        where: Annotated[list[str] | None, Query(description="column:value, may be repeated")] = None,
+        at_least: float | None = None,
+        at_most: float | None = None,
+    ) -> dict[str, Any]:
+        """Rows of the results table: every section, transformer, node, load, device or lateral of a solve."""
+        pairs = [w.split(":", 1) for w in where or []]
+        if any(len(p) != 2 for p in pairs):
+            raise InvalidRequest("where takes column:value")
+        return store(request).elements(
+            study_id,
+            kind,
+            level,
+            case=case,
+            sort=sort,
+            order=order,
+            top=top,
+            ids=[x.strip() for x in ids.split(",") if x.strip()] if ids else None,
+            where=dict(pairs),
+            at_least=at_least,
+            at_most=at_most,
+        )
 
     @app.get("/studies/{study_id}/artifacts/{name}", dependencies=deps)
     async def get_artifact(request: Request, study_id: str, name: str) -> FileResponse:

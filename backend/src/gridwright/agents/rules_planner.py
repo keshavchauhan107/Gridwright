@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from gridwright.agents import commands
+from gridwright.agents import commands, study_table
 from gridwright.agents.followups import study_brief, study_followups
 from gridwright.agents.narrate import run_step
 from gridwright.agents.study_capacity import current_case, isolation_note, thermal_margin
@@ -265,14 +265,24 @@ class RulePlanner:
         study = _study_intent(t, low)
         if study is not None:
             tool_name, args = study
+            last = ctx.thread.entities.get("last_study") or {}
+            if tool_name == "study_table" and last.get("what_if") and study_table.ABOUT_SCENARIO.search(t):
+                args = {**args, "study_id": last["study_id"]}
             # before the loose "move ... to" hierarchy rule: "which laterals should move?" is a study question
             if tool_name in ("apply_study_recommendation", "compare_studies"):
                 r = await call(tool_name, **args)
             else:
                 r = await call(tool_name, feeder=_feeder_ref(t), **args)
-            return done(
-                _err(r) or _study_answer(r), study_followups(study_brief(r), t) if "error" not in r else []
-            )
+            if tool_name == "study_table":
+                if "error" not in r:
+                    return done(study_table.answer(r))
+                if not re.search(_LOAD_FLOW, low):  # else the built-in load flow below still answers
+                    return done(_err(r))
+            else:
+                return done(
+                    _err(r) or _study_answer(r),
+                    study_followups(study_brief(r), t) if "error" not in r else [],
+                )
 
         if re.search(r"\b(?:move|assign|attach|shift|transfer|relocate|reassign)\b", low):
             # Loose phrasing ("FDR-11KV-900001 move to Linden"): never create anything; resolve or ask.
@@ -383,7 +393,7 @@ class RulePlanner:
             )
             return done(prefix + "\n\n" + (_err(v) or _validation(v)))
 
-        if re.search(r"load ?flow|voltage drop|losses|loading", low):
+        if re.search(_LOAD_FLOW, low):
             r = await call("run_load_flow", feeder=_feeder_ref(t))
             return done(
                 _err(r)
@@ -572,6 +582,7 @@ class RulePlanner:
         return done(_study_answer(r), study_followups(study_brief(r), text))
 
 
+_LOAD_FLOW = r"load ?flow|voltage drop|losses|loading"
 _OVERLAY = re.compile(r"\bshow (?:the )?(\w+) overlay of study (st_\w+)( in 3d)?", re.IGNORECASE)
 
 
@@ -902,9 +913,22 @@ def _study_intent(text: str, low: str) -> tuple[str, dict[str, Any]] | None:
         r"\b(protective devices?|protection|breakers?|fuses?|reclosers?|switchgear)\b", low
     ) and re.search(r"fault|short.?circuit|rated|rating|adequa|clear|duty|interrupt", low):
         return "run_study", {"study_type": "protection_adequacy"}
-    if re.search(r"hosting capacity|how much (more )?(pv|solar|der|generation)|maximum (pv|solar)", low):
+    if rows := study_table.intent(text, low):
+        return "study_table", rows
+    limit = r"\b(?:limits?|violat\w*|overload\w*|critical|constrain\w*|limiting)\b"
+    if re.search(r"hosting capacity|how much (more )?(pv|solar|der|generation)|maximum (pv|solar)", low) or (
+        re.search(r"\b(?:pv|solar|der)\b", low)
+        and re.search(limit, low)
+        and re.search(r"\b(?:which|what|when)\b", low)
+    ):
         return "run_study", {"study_type": "hosting_capacity"}
-    if re.search(r"load growth|how much (more )?load|until (the )?limits?|growth (study|curve)", low):
+    if re.search(
+        r"load growth|how much (more )?load|until (the )?limits?|growth (study|curve)|"
+        r"maximum (?:allowable |permissible |possible )?(?:additional )?load\b.*\b(?:before|without|until)\b",
+        low,
+    ) or (
+        re.search(limit, low) and re.search(r"\b(?:becomes?|reach\w*|overload\w*|limit\w*)\b.*\bfirst\b", low)
+    ):
         return "run_study", {"study_type": "load_growth"}
     if re.search(r"\b(opendss|power ?flow study)\b", low):
         return "run_study", {"study_type": "powerflow"}

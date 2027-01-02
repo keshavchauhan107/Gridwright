@@ -429,6 +429,15 @@ def _locate(engine: Engine, feeder: Feeder, options: dict[str, Any], kw: float, 
         nodes, dist = comp.nodes_of(Target(place=place, level=level), kw)
         node = nodes[0]
         label = place.get("label") if isinstance(place, dict) else None
+        if dist is not None and dist > comp.defaults["connection"]["direct_m"]:
+            feeder.assume(
+                f"motor@{node}",
+                "connection_line_m",
+                round(dist, 1),
+                "connection",
+                f"{label or 'the place'} is {dist:.0f} m from the nearest node {node}; the motor is connected at that "
+                "node and the line to the place is not modelled, so the dip at the motor is larger than shown",
+            )
     else:
         raise InvalidRequest("motor_starting needs options.node, options.place or options.device")
     if node not in feeder.energised:
