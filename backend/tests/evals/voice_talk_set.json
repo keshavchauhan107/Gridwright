@@ -1,0 +1,23 @@
+{
+  "description": "Tuning set for the app's own voice: hearing the last reply again, having the replies read aloud or not, and small talk that is none of these. Same format, feeders and elements as voice_control_set.json; \"control\" is what the browser's voice is to do.",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {
+      "drawer": true,
+      "map_toolbar": true
+    }
+  },
+  "items": [
+    {"said": "sorry, what was that", "expect": [{"kind": "control", "control": "repeat"}]},
+    {"said": "I didn't catch that, say it once more", "expect": [{"kind": "control", "control": "repeat"}]},
+    {"said": "please don't read everything out", "expect": [{"kind": "control", "control": "speak_off"}]},
+    {"said": "you don't have to talk to me", "expect": [{"kind": "control", "control": "speak_off"}]},
+    {"said": "I want to hear your answers", "expect": [{"kind": "control", "control": "speak_on"}]},
+    {"said": "you can speak again", "expect": [{"kind": "control", "control": "speak_on"}]},
+    {"said": "zoom in and stop talking", "expect": [{"actions": [{"type": "zoom", "zoom": "in"}], "control": "speak_off"}]},
+    {"said": "say the feeder's name", "expect": [{"kind": "none", "is_answer": true, "say_contains": "FEEDER ONE"}]},
+    {"said": "thanks, that was all", "expect": [{"kind": "none"}]}
+  ]
+}

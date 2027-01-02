@@ -195,6 +195,17 @@ def _bigrams(word: str) -> set[str]:
     return {word[i : i + 2] for i in range(len(word) - 1)}
 
 
+# What may be a feeder's code, alone in brackets or not.
+_CODE = re.compile(
+    r"(?P<before>\s*)(?P<open>\([`*]*)?(?<![\w-])(?P<code>[A-Za-z0-9][\w-]*\w)(?![\w-])(?(open)[`*]*\))"
+)
+# A number said with "and", after a word and not in front of a unit.
+_IN_TWO = re.compile(
+    r"\b([^\W\d_]+)\s+(\d{1,2}00)\s+and\s+(\d{1,2})\b(?!\s*(?:k|m)?(?:v|va|w|a|amps?|volts?|metres?|meters?)\b)",
+    re.I,
+)
+
+
 @dataclass
 class FeederIndex:
     """Feeder codes, names and aliases, tokenised once into inverted indexes, for matching spoken feeder names.
@@ -247,6 +258,26 @@ class FeederIndex:
     def name_of(self, code: str) -> str | None:
         """The feeder's display name (its code when it has none), or ``None`` for an unknown code."""
         return self._names.get(code)
+
+    def named(self, text: str) -> str:
+        """The text with the feeders' names in place of their codes, which nobody wants to hear; "Hilltop 310 (its code)"
+        loses the code."""
+
+        def name(m: re.Match[str]) -> str:
+            known = self._names.get(m["code"])
+            return m[0] if known is None else "" if m["open"] else f"{m['before']}{known}"
+
+        return _CODE.sub(name, text)
+
+    def numbers_joined(self, text: str) -> str:
+        """The text with "Hilltop 300 and 10", as speech recognition writes "three hundred and ten", as "Hilltop 310": only
+        where a feeder is called that, for "100 and 63 kVA" are two sizes."""
+
+        def joined(m: re.Match[str]) -> str:
+            name = f"{m[1]} {int(m[2]) + int(m[3])}"
+            return name if self.match(name) else m[0]
+
+        return _IN_TWO.sub(joined, text)
 
     def match(self, spoken: str) -> str | None:
         """The feeder code ``spoken`` names, or ``None`` when nothing fits or more than one feeder might."""

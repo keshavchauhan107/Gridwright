@@ -7,10 +7,12 @@ import hmac
 from typing import Any
 
 from fastapi import APIRouter, WebSocket
+from fastapi.responses import StreamingResponse
 
 from gridwright.api.deps import ServicesDep
 from gridwright.api.security import API_KEY_HEADER
-from gridwright.voice.models import LookRequest, RouteRequest, VoiceDecision
+from gridwright.voice.aloud import gist
+from gridwright.voice.models import GistRequest, LookRequest, RouteRequest, SpeakRequest, VoiceDecision
 from gridwright.voice.runtime import voice_runtime
 from gridwright.voice.stream import CLOSE_POLICY, CLOSE_TRY_AGAIN, VoiceStreamProxy
 
@@ -21,9 +23,10 @@ router = APIRouter(prefix="/voice", tags=["voice"])
 async def status(services: ServicesDep) -> dict[str, Any]:
     """Which speech engine to use: ``gridwright-voice`` (the service answers) or ``browser`` (Web Speech API).
 
-    ``{engine, configured, reachable, model, language, error, camera}``; ``error`` says why a reachable service is not
-    used (``loading``, ``unauthorised``, ``busy``, or the health status), ``camera`` whether the browser may offer its
-    camera. The health check is cached for about 10 s (2 s while the service loads its model).
+    ``{engine, configured, reachable, model, language, error, camera, replies}``; ``error`` says why a reachable service
+    is not used (``loading``, ``unauthorised``, ``busy``, or the health status), ``camera`` whether the browser may offer
+    its camera, ``replies`` whether it may read the replies aloud. The health check is cached for about 10 s (2 s while the
+    service loads its model).
     """
     runtime = voice_runtime(services)
     runtime.warm()  # load the feeder names now, in the background, so the first utterance does not wait for them
@@ -50,6 +53,7 @@ async def route(services: ServicesDep, body: RouteRequest) -> VoiceDecision:
         thread_id=body.thread_id,
         session_id=body.session_id,
         mode=body.mode,
+        speaking=body.speaking,
     )
 
 
@@ -59,6 +63,23 @@ async def look(services: ServicesDep, body: LookRequest) -> VoiceDecision:
     return await voice_runtime(services).look(
         body.look, body.image, body.context, thread_id=body.thread_id, session_id=body.session_id
     )
+
+
+@router.post("/speak", response_class=StreamingResponse)
+async def speak(services: ServicesDep, body: SpeakRequest) -> StreamingResponse:
+    """A reply read aloud: 16-bit mono samples (``audio/pcm``, their rate in ``X-Sample-Rate``), sentence by sentence as
+    they are made. 503 when the speech service has no voice (yet): the browser then reads with its own."""
+    audio = await voice_runtime(services).speak(body.text)
+    return StreamingResponse(
+        audio.chunks, media_type="audio/pcm", headers={"X-Sample-Rate": str(audio.sample_rate)}
+    )
+
+
+@router.post("/gist")
+async def gist_of(services: ServicesDep, body: GistRequest) -> dict[str, str]:
+    """``{speak}``: what to read aloud of a chat answer, or nothing."""
+    router = await voice_runtime(services).ready()
+    return {"speak": gist(router.feeders.named(body.text))}
 
 
 @router.websocket("/stream")

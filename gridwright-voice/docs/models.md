@@ -9,7 +9,8 @@ design's section 8 (`../../docs/voice-control.md`).
 |---|---|---|
 | Speech-to-text | **Whisper via faster-whisper (CTranslate2)**. `GRIDWRIGHT_VOICE_MODEL=auto` → `large-v3-turbo` float16 on CUDA, `small` int8 on CPU | Multilingual (English, Hindi, Hinglish in one model), robust to accents, takes a vocabulary prompt; CTranslate2 int8 is the fastest mature CPU runtime with Windows wheels. MIT. |
 | Speech detection | **Silero VAD v6** (ONNX, bundled with faster-whisper, run by onnxruntime); energy detector as fallback | Ends utterances on pauses, ignores most noise; ~0.1 ms per 32 ms frame; no download. MIT. |
-| Text-to-speech (V3) | **Kokoro-82M** (`kokoro-onnx`, `tts` extra) | Apache 2.0, real time on a CPU; one short sentence per reply. Not used yet. |
+| End of a turn | **Smart Turn v3.2** (ONNX int8, 8.7 MB) | Hears whether a pause is the end or a breath. BSD-2. Section 7. |
+| Text-to-speech | **Supertonic 3** (ONNX, 0.4 GB) | Clear and faster than real time on a laptop's processor, 31 languages, ten voices, 44.1 kHz. Code MIT, weights OpenRAIL-M. Section 8. |
 
 No language model runs here: understanding is the main app's job (catalogue first, then its agents).
 
@@ -198,7 +199,45 @@ deals with these.
   harder; an evaluation set with real speakers (V3 in the roadmap) is the honest next measurement. Hindi was not
   measured (this machine's SAPI has only an English voice).
 
-## 7. Measuring
+## 7. The end of a turn (2026-12-28)
+
+Silence alone has to choose: 0.5 s cuts "add a transformer at the end of S3, and ... make it 100 kVA" in two, and a longer wait makes
+every command slow. Smart Turn listens to how it was said.
+
+Measured with the service's own class on 240 clips of real people from the model's public test set
+(`pipecat-ai/smart-turn-data-v3.2-test`): right on 94 %, AUC 0.985. What it calls finished after 250 ms of silence:
+
+| Threshold | finished sentences | unfinished ones, wrongly |
+|---|---|---|
+| 0.3 | 98 % | 15 % |
+| 0.5 | 96 % | 9 % |
+| **0.7** | **92 %** | **4 %** |
+
+So there are three answers: from 0.7 the turn is over at once, up to 0.3 it goes on until `PAUSE_MS`, and in between `SILENCE_MS`
+decides as before. One answer takes 0.2 to 0.35 s on this laptop under load. Sentences of a speech synthesiser that are cut off do
+not show what it can do (AUC 0.68).
+
+## 8. The voice (2026-12-28)
+
+"Added transformer D T 2, 250 k V A, at S 3." has to be understood at once. Measured is how many words Whisper `base` gets wrong
+when it listens to 22 replies of the app:
+
+| Voice, steps | words wrong |
+|---|---|
+| F1: 2 / 3 / 4 / 5 / 6 steps | 86 / 31.5 / 18.5 / 13.6 / 11.7 % |
+| **F3, 5 steps** | **11.7 %** |
+| M1 / M2, 5 steps | 16.0 / 14.8 % |
+
+- One second of speech takes 0.42 s to make at five steps on mains power, 0.6 to 0.7 s on battery with other work running.
+- **Phrases**: a text is made phrase by phrase, and a long first sentence begins at its first comma: the first sound comes after 1.6 s
+  instead of 3.7 s (median, on battery), with as many words wrong.
+- **Speed**: at 1.2 there are 19.4 % wrong, at 1.35 41.9 %, so it stays at 1.05.
+- Short phrases ("One moment.") are kept, so they come at once the second time.
+- **Licence**: the weights are under OpenRAIL-M. Whoever runs the service downloads them; they are not part of this repository. The
+  voice must be made known as a machine's and must not imitate a real person: Gridwright says "a computer voice" on its button.
+- Supertonic 3 takes the place of Kokoro-82M, which the design had planned.
+
+## 9. Measuring
 
 From `gridwright-voice/` with the venv (see the README):
 
@@ -218,3 +257,4 @@ GRIDWRIGHT_VOICE_TEST_REAL=1 GRIDWRIGHT_VOICE_TEST_MODEL=small uv run pytest -q 
 | 2026-12-20 | First version with the V1 measurements (`tiny`, `base`, `small` on CPU; `large-v3-turbo` not downloaded: no GPU) |
 | 2026-12-20 | Review fix (F10): a cached model loads with no request to Hugging Face (`local_files_only` first, download only when missing or incomplete); `models pull` still asks the hub; `check` reports where the files were found |
 | 2026-12-27 | Transcripts bounded by the length of the clip (`max_new_tokens`), repetition loops cut to one phrase, a mark repeated over and over cut off; the form of the prompt measured on short commands; finals the quick pass is unsure of decoded once more with a beam of 5, single words without the prompt; one thread per core; `serve` at a raised priority on Windows, measured on a busy machine; speech counts from 120 ms |
+| 2026-12-28 | The end of a turn (7) and the voice (8) chosen and measured; "Measuring" is section 9 |

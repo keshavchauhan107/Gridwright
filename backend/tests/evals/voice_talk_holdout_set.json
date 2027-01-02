@@ -1,0 +1,23 @@
+{
+  "description": "Held-out set for the app's own voice: phrasings that are NOT in the system prompt or the tool texts (a test checks this). Never tune the prompt on these sentences: when one is used to fix something, move it to voice_talk_set.json and write a new one here. Same format as voice_talk_set.json.",
+  "screen": {
+    "view": "geo",
+    "active_feeder": "RVSD-11KV-000001",
+    "active_feeder_name": "FEEDER ONE",
+    "panels": {
+      "drawer": true,
+      "map_toolbar": true
+    }
+  },
+  "items": [
+    {"said": "pardon", "expect": [{"kind": "control", "control": "repeat"}]},
+    {"said": "I missed that", "expect": [{"kind": "control", "control": "repeat"}]},
+    {"said": "could you go over that one more time", "expect": [{"kind": "control", "control": "repeat"}]},
+    {"said": "enough talking, just show me", "expect": [{"kind": "control", "control": "speak_off"}]},
+    {"said": "keep your answers on the screen only", "expect": [{"kind": "control", "control": "speak_off"}]},
+    {"said": "from now on tell me the results out loud", "expect": [{"kind": "control", "control": "speak_on"}]},
+    {"said": "you may use your voice again", "expect": [{"kind": "control", "control": "speak_on"}]},
+    {"said": "open the chat and go silent", "expect": [{"actions": [{"type": "open_panel", "panel": "chat"}], "control": "speak_off"}]},
+    {"said": "good, that looks right", "expect": [{"kind": "none"}]}
+  ]
+}

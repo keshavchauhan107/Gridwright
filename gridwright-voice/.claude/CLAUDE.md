@@ -1,7 +1,7 @@
 # Gridwright Voice — instructions for Claude Code
 
 You are working in `gridwright-voice/`, a **standalone** Python project beside the Gridwright main app (`../backend`,
-`../frontend`). It is the speech service for voice control: audio in, text out. Read `README.md` first, then
+`../frontend`). It is the speech service for voice control: audio in, text out, and text read aloud. Read `README.md` first, then
 `docs/architecture.md`. The binding design is `../docs/voice-control.md` (sections 1, 3, 7.2 and 8 are this
 service's) and the decision is `../docs/adr/0014-voice-control-gridwright-voice.md`.
 
@@ -10,7 +10,8 @@ service's) and the decision is `../docs/adr/0014-voice-control-gridwright-voice.
 1. **Speech only.** No language model, no grid or domain knowledge, no imports from `gridwright` (a test fails on any
    such import). The vocabulary bias (`prompt`, `hotwords`) comes from the client in the `start` message; never
    hard-code feeder names, equipment terms or commands here. What a sentence means is decided in `gridwright.voice`.
-2. **Engines sit behind small Protocols** (`SpeechToText` in `stt.py`, `Vad` in `vad.py`), injected into
+2. **Engines sit behind small Protocols** (`SpeechToText` in `stt.py`, `Vad` in `vad.py`, `TurnDetector` in `turn.py`,
+   `TextToSpeech` in `tts.py`), injected into
    `create_app(settings, stt=, vad_factory=)`. Tests use `FakeStt` and `EnergyVad` with synthetic audio and never need
    a model, a GPU or the network. Only `tests/test_real_model.py` touches a real model, and only with
    `GRIDWRIGHT_VOICE_TEST_REAL=1`.
@@ -63,9 +64,13 @@ src/gridwright_voice/
   audio.py     PCM16LE <-> float32, streaming resampler, file decoding (PyAV)     logging.py  structlog setup
   vad.py       Vad protocol, SileroVad (streaming ONNX), EnergyVad, factory
   stt.py       SpeechToText protocol, FasterWhisperStt, FakeStt, SttRunner (executor + timing), model download
-  session.py   Segmenter (pure, audio clock) + StreamSession (PCM -> events through the runner)
+  hub.py       the small models: where they are, download
+  turn.py      TurnDetector protocol, SmartTurn: is the speaker done?
+  tts.py       TextToSpeech protocol, SupertonicTts, phrases, TtsRunner (executor, kept phrases)
+  segmenter.py Segmenter (pure, audio clock)
+  session.py   StreamSession (PCM -> events through the runner)
   events.py    wire messages (the contract as pydantic models)
-  api.py       FastAPI: /health, /v1/models, /v1/audio/transcriptions, WS /v1/stream
+  api.py       FastAPI: /health, /v1/models, /v1/audio/transcriptions, /v1/audio/speech, WS /v1/stream
   client.py    reference stream client (latency measurement, CLI `stream`)
-  cli.py       Typer: serve, transcribe, models list|pull, check, bench, stream
+  cli.py       Typer: serve, transcribe, say, models list|pull, check, bench, stream
 ```

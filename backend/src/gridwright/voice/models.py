@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -13,9 +13,7 @@ Asks = Literal["confirm", "answer"]
 # What the voice agent looks at: the map or the diagram, what the camera shows, or its last seconds.
 LookAt = Literal["screen", "camera", "clip"]
 VoiceMode = Literal["command", "dictate"]
-ControlName = Literal["stop", "cancel", "confirm", "reject", "dictate_on", "dictate_off", "new_chat", "help"]
-IMAGE_MAX_CHARS = 4_000_000  # about 3 MB; the browser sends some 200 kB
-CONTROLS: tuple[str, ...] = (
+ControlName = Literal[
     "stop",
     "cancel",
     "confirm",
@@ -24,7 +22,14 @@ CONTROLS: tuple[str, ...] = (
     "dictate_off",
     "new_chat",
     "help",
-)
+    "speak_on",
+    "speak_off",
+    "repeat",
+]
+IMAGE_MAX_CHARS = 4_000_000  # about 3 MB; the browser sends some 200 kB
+SPOKEN_MAX_CHARS = 1000  # of one reply read aloud: about a minute
+ANSWER_MAX_CHARS = 100_000  # of a chat answer whose gist is wanted
+CONTROLS: tuple[str, ...] = get_args(ControlName)
 
 
 class VoiceDecision(BaseModel):
@@ -51,6 +56,8 @@ class VoiceDecision(BaseModel):
     model: str | None = None
     control: ControlName | None = None
     say: str | None = None
+    # What to read aloud, written for the ear (``aloud.py``); None for what is only seen, such as a view that changes.
+    speak: str | None = None
     # The app's open question, and what it wants: "confirm" is answered by a yes or no (said, or a button that sends the
     # word), "answer" by anything else. It stays open over a look around, so it may be an earlier decision's question.
     ask: Asks | None = None
@@ -88,6 +95,20 @@ class RouteRequest(BaseModel):
     mode: VoiceMode = "command"
     no_speech_prob: float | None = None
     avg_logprob: float | None = None
+    # What the app was reading aloud while these words were heard: they may be its own.
+    speaking: str | None = Field(default=None, max_length=SPOKEN_MAX_CHARS)
+
+
+class SpeakRequest(BaseModel):
+    """``POST /api/v1/voice/speak``: a text to read aloud."""
+
+    text: str = Field(min_length=1, max_length=SPOKEN_MAX_CHARS)
+
+
+class GistRequest(BaseModel):
+    """``POST /api/v1/voice/gist``: a chat answer (markdown), of which the user hears the gist."""
+
+    text: str = Field(default="", max_length=ANSWER_MAX_CHARS)
 
 
 class LookRequest(BaseModel):

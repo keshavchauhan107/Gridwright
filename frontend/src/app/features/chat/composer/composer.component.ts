@@ -102,7 +102,7 @@ export interface ComposerSubmit {
           <button type="button" title="Close" aria-label="Close the answer" (click)="voice.showReply(null)"><app-icon name="x" /></button>
         </div>
       }
-      @if (voice.connecting() || voice.listening() || voice.finishing() || voice.looking() || voice.recognised()) {
+      @if (voice.connecting() || voice.listening() || voice.finishing() || voice.looking() || voice.recognised() || voice.speaking()) {
         <!-- what the voice hears (live), then the command it carried out -->
         <div class="voice-line" aria-live="polite" data-testid="voice-line">
           @if (voice.looking() && !voice.partial()) {
@@ -120,6 +120,9 @@ export interface ComposerSubmit {
             <span class="pulse wait"></span><span class="heard" title="Gridwright Voice is recognising the last words">Finishing…</span>
           } @else if (voice.partial(); as p) {
             <span class="pulse"></span><span class="heard live">{{ p.length > 120 ? '…' + p.slice(-120) : p }}</span>
+          } @else if (voice.speaking()) {
+            <span class="pulse wait"></span>
+            <span class="heard" title="A computer voice is reading the reply">{{ voice.listening() ? 'Speaking — talk to interrupt, or say “stop”' : 'Speaking…' }}</span>
           } @else {
             <span class="pulse"></span>
             <span class="heard">{{ voice.mode() === 'dictate' ? 'Dictating — your words go into the message' : 'Listening — say a command or ask a question' }}</span>
@@ -162,6 +165,13 @@ export interface ComposerSubmit {
             [title]="camera === 'off' ? 'Camera — show a sketch or a nameplate and ask about it; nothing is sent until you ask' : 'Turn the camera off'"
             [attr.aria-pressed]="camera !== 'off'" (click)="camera === 'off' ? store.openPanel('camera') : store.closePanel('camera')">
             <app-icon name="camera" />
+          </button>
+        }
+        @if (voice.canReply()) {
+          <button type="button" class="tool" [class.on]="voice.speaking()" data-testid="voice-replies" aria-label="Read the replies aloud"
+            [title]="voice.replies() ? 'A computer voice reads the replies to what you say — click to keep them silent' : 'The replies are silent — click to have a computer voice read them aloud'"
+            [attr.aria-pressed]="voice.replies()" (click)="voice.setReplies(!voice.replies())">
+            <app-icon [name]="voice.replies() ? 'volume' : 'muted'" />
           </button>
         }
         <span class="divider" aria-hidden="true"></span>

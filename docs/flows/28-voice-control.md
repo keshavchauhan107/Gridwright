@@ -423,6 +423,18 @@ sequenceDiagram
     takes a still of up to 4096 px, uploads it with the name, substation and voltage that were said, turns the camera off and opens
     the review ([21](21-sld-sketch-import.md)).
 
+### 4.6a The reply read aloud (V4.6)
+
+1. `VoiceRuntime._aloud` puts `speak` into the decision (`voice/aloud.py`): answers, questions, edits, failures. A view change has none.
+2. `VoiceController.reply` hands it to the `Speaker` ([speaker.ts](../../frontend/src/app/features/voice/speaker.ts)), unless the button in the
+   composer is off; it then stays for "say that again".
+3. `AppVoice` ([voice-output.ts](../../frontend/src/app/features/voice/voice-output.ts)) posts to `/voice/speak`, which streams the samples of
+   Gridwright Voice's `/v1/audio/speech`, and plays them as they come. 503 → an offline voice of the browser for 30 s, or none.
+4. With its first sound the browser sends `speaking {text, played_ms}` up the stream, and without `text` when it stops.
+   `OwnVoice` ([echo.py](../../backend/src/gridwright/voice/echo.py)) takes these words out of what is heard meanwhile.
+5. `speech_start` makes the voice quiet, 0.35 s later it pauses; the `final`'s decision ends it or lets it go on.
+6. After a chat turn that was asked for by voice, `/voice/gist` gives what to read of the answer.
+
 ### 4.7 The browser engine (Web Speech)
 
 27. **`startBrowser()`**: without the Web Speech API (Firefox) an error toast says to use Chrome or Edge. Otherwise a
@@ -507,19 +519,22 @@ partials, sessions, max_sessions, error, auth}` with `auth` = `not_required` | `
 one that asked for the picture ([voice-agent.md §12](../voice-agent.md)); `look_at` in that one says what the picture is to be of
 (V4.5: `screen`, `camera`, `clip`).
 
+`speak` (V4.6) is what to read aloud; `POST /voice/speak {text}` gives the samples, `POST /voice/gist {text}` the `{speak}` of a chat
+answer.
+
 UI actions a `ui` decision may carry: those of the chat agents ([14](14-agent-tools-and-specialists.md) 5.4) plus `set_view`, `zoom`, `open_panel`, `close_panel`,
 `clear_selection`, `clear_route` and the voice agent's own ([voice-agent.md §12](../voice-agent.md)) (`gridwright.voice.actions.UI_ACTION_TYPES`, checked against
 `frontend/src/app/core/models.ts` by a test). The catalogue's action values are validated per action when it loads
 (F8, `ACTION_VALUES` in `catalogue.py`): `view` in the known views (`set_view`, `focus_feeder`), `zoom` a known step
 or a slot placeholder, `panel` a known panel (`close_panel` also `all`).
 
-Catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.6, 35 commands):
+Catalogue (`backend/src/gridwright/voice/catalogue.yaml`, version 2026.12.7, 38 commands):
 
 | Kind | Commands |
 |---|---|
 | ui (21) | `camera.on`, `camera.off`, `camera.sketch` (the camera is on), `view.schematic`, `view.geo`, `zoom.in`, `zoom.out`, `zoom.fit`, `zoom.selected`, `zoom.level` (geo), `zoom.percent` (Schematic), `panel.close_all`, `panel.open`, `panel.close`, `selection.clear`, `route.clear`, `overlay.clear`, `overlay.clear_named`, `overlay.show`, `feeder.open_view`, `feeder.open` |
 | chat (6) | `study.load_flow`, `feeder.validate`, `edit.undo` (the feeder on screen), `study.what_if_load`, `study.what_if_load_drop` (all `builtin::planner`), `study.run` (`{study_model}`: the planner, or the user's model for motor starting, microgrid and DER impact) |
-| control (8) | `control.new_chat`, `control.dictate_on`, `control.dictate_off`, `control.stop`, `control.cancel`, `control.confirm`, `control.reject`, `control.help` |
+| control (11) | `replies.on`, `replies.off`, `replies.repeat` (V4.6), `control.new_chat`, `control.dictate_on`, `control.dictate_off`, `control.stop`, `control.cancel`, `control.confirm`, `control.reject`, `control.help` |
 
 TypeScript mirrors ([models.ts](../../frontend/src/app/core/models.ts), [22 §5](22-frontend-architecture.md)):
 `ScreenContext`, `VoiceDecision` (with `low_confidence`), `UiAction`, `UiPanel`; `VoiceStatus` in `voice.service.ts`
@@ -566,6 +581,8 @@ TypeScript mirrors ([models.ts](../../frontend/src/app/core/models.ts), [22 §5]
 | `/voice/look` fails, or the id is not the open one | "The picture could not be looked at. Ask again"; an unknown id: `kind: "none"`, nothing shown |
 | No model for pictures answers about the camera's (V4.5) | "I can't look at the camera's picture right now. Try again in a minute"; no other model is asked, because none has seen it |
 | The camera is blocked, missing or in use by another app (V4.5) | error toast with the reason (`cameraProblem`), the panel closes; a question that was waiting for it gets "The camera gave no picture. Turn it on and ask again" |
+| No voice yet: the service is downloading or loading it, or there is none (V4.6) | an offline voice of the browser reads, else the reply is only shown |
+| A cough or an echo while the app speaks (V4.6) | it pauses and goes on where it was; after two of them it waits for words |
 | The camera is on and nobody uses it (V4.5) | off after 3 minutes (`IDLE_MS`), with a toast |
 | A transcript that is not sure, or the audio alone, asks for the camera (V4.5) | nothing goes on: "Did you say ...?", or the transcript is waited for |
 
@@ -703,6 +720,7 @@ findings became fixes: "open feeder ashbrook" heard as "ASHB 1" opened `MAPL-11K
 
 | Date | Change |
 |---|---|
+| 2026-12-28 | V4.6 ([voice-agent.md](../voice-agent.md)): replies read aloud and interrupted (4.6a), the end of a turn heard by Gridwright Voice (4.4), three commands for the voice (5) |
 | 2026-12-27 | V4.5 ([voice-agent.md](../voice-agent.md)): the camera, for something the user shows (26b) and for a drawing on paper (26c), and when it may go on (18); `camera` in the status and the screen context (7); three catalogue commands, version 2026.12.6; the "What can I say?" list opens and closes by voice (8). |
 | 2026-12-27 | "Open the tools" and "close the tools" fold the toolbar at the bottom of the map and of the diagram (it was a signal nothing showed), and the screen context tells its state in both views (step 29). Catalogue 2026.12.5: "tool" and other names of it, "Opened toolbar". The help shows an example of every command (8). |
 | 2026-12-27 | V4.4 ([voice-agent.md](../voice-agent.md)): the agent looks up what is on the feeder and goes on with it (step 18); answers in a card above the composer (26), a picture of the map or the diagram on request (26a, `POST /voice/look`), examples of questions in the help (8). |

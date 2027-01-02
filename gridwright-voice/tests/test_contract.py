@@ -93,7 +93,7 @@ def test_every_error_code_is_in_the_contracts() -> None:
     codes = {cls.code for cls in errors.VoiceError.__subclasses__()}
     stream_codes = set(STREAM["$defs"]["Error"]["properties"]["code"]["enum"])
     http_codes = set(TRANSCRIPTION["$defs"]["Error"]["properties"]["error"]["enum"])
-    assert codes == stream_codes
+    assert codes - {"speech_failed"} == stream_codes  # that one is HTTP only
     assert http_codes <= codes
     assert {"busy", "protocol_error"} & http_codes == set()  # stream-only
 

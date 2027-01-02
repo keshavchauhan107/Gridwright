@@ -313,6 +313,9 @@ class Settings(BaseSettings):
     # paper goes to the sketch import, a picture of anything else to the llm_models_voice_look. Nothing leaves the browser
     # until something is asked. false: no camera button, and the agent knows of no camera.
     voice_agent_camera: bool = True
+    # The app answers aloud (V4.6): the browser reads what it is told with the voice of Gridwright Voice, or its own when
+    # that has none, and stops when the user talks. The user switches it with a button or in words. false: never aloud.
+    voice_replies: bool = True
 
     @field_validator(
         "database_url",

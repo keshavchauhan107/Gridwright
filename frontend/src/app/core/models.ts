@@ -169,7 +169,9 @@ export interface ScreenContext {
 export type VoiceDecisionKind = 'ui' | 'chat' | 'control' | 'dictate' | 'none';
 /** What the voice agent looks at: the map or the diagram, what the camera shows, or its last seconds. */
 export type LookAt = 'screen' | 'camera' | 'clip';
-export type VoiceControl = 'stop' | 'cancel' | 'confirm' | 'reject' | 'dictate_on' | 'dictate_off' | 'new_chat' | 'help';
+export type VoiceControl =
+  | 'stop' | 'cancel' | 'confirm' | 'reject' | 'dictate_on' | 'dictate_off' | 'new_chat' | 'help'
+  | 'speak_on' | 'speak_off' | 'repeat';
 
 /** What a spoken sentence means (POST /voice/route, and `decision` on a stream's `final` event; §6). */
 export interface VoiceDecision {
@@ -192,6 +194,8 @@ export interface VoiceDecision {
   control?: VoiceControl | null;
   /** Short confirmation for a toast. */
   say?: string | null;
+  /** What to read aloud, written for the ear ("T R 7"): answers, questions, what was drawn and what went wrong. */
+  speak?: string | null;
   slots?: Record<string, unknown>;
   /**
    * The transcript was unreliable (Gridwright Voice's no_speech_prob / avg_logprob past the backend's thresholds): a

@@ -26,6 +26,8 @@ export interface VoiceStatus {
   error?: string | null;
   /** The voice agent may look through the camera, when there is one. */
   camera?: boolean;
+  /** The replies to what is said may be read aloud. */
+  replies?: boolean;
 }
 
 /** Texts for GET /voice/status `error` codes and the stream's upstream error codes (docs/voice-control.md §7.1). */
@@ -67,6 +69,7 @@ export interface VoiceComposer {
 }
 
 const MODE_KEY = 'gridplan.voiceMode';
+const REPLIES_KEY = 'gridplan.voiceReplies';
 /** How long the recognised command ("✓ Schematic view") stays in the composer. */
 const RECOGNISED_MS = 2600;
 /** How long a question stays open; the server forgets it after the same time (`ASK_TTL_S`). */
@@ -111,6 +114,12 @@ export class VoiceService {
   readonly question = signal<VoiceQuestion | null>(null);
   /** The answer to what was asked by voice, until something else is said. */
   readonly reply = signal<VoiceReply | null>(null);
+  /** The user wants the replies to what they say read aloud (they do unless they switched it off). */
+  readonly replies = signal(readReplies());
+  /** The server allows it. */
+  readonly canReply = computed(() => !!this.status()?.replies);
+  /** A reply is being read aloud. */
+  readonly speaking = computed(() => this.controller()?.speaker.speaking() ?? false);
   /** What the voice agent is looking at a picture of, to answer from it. */
   readonly looking = computed(() => this.controller()?.looking()?.at ?? null);
   readonly helpOpen = this.store.voiceHelpOpen;
@@ -181,11 +190,22 @@ export class VoiceService {
     this.controller()?.modeChanged();
   }
 
+  /** Read the replies aloud or not; what is being read ends at once. */
+  setReplies(on: boolean): void {
+    this.replies.set(on);
+    try {
+      localStorage.setItem(REPLIES_KEY, on ? 'on' : 'off');
+    } catch { /* storage unavailable */ }
+    if (!on) this.controller()?.speaker.hush();
+  }
+
   /**
-   * The composer sent its message: dictation is over (command mode keeps listening, hands-free). Words still being
-   * recognised at that moment belong to the sent message and are discarded, not typed into the emptied composer.
+   * The composer sent its message: a reply still being read is over, and so is dictation (command mode keeps listening,
+   * hands-free). Words still being recognised at that moment belong to the sent message and are discarded, not typed
+   * into the emptied composer.
    */
   messageSent(): void {
+    this.controller()?.speaker.hush();
     if (this.mode() !== 'dictate') return;
     this.wanted = false;
     this.controller()?.messageSent();
@@ -273,6 +293,14 @@ async function hasCamera(): Promise<boolean> {
     return (await navigator.mediaDevices.enumerateDevices()).some((d) => d.kind === 'videoinput');
   } catch {
     return false;
+  }
+}
+
+function readReplies(): boolean {
+  try {
+    return localStorage.getItem(REPLIES_KEY) !== 'off';
+  } catch {
+    return true;
   }
 }
 

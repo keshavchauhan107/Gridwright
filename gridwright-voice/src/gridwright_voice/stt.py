@@ -23,6 +23,7 @@ import numpy as np
 
 from gridwright_voice.config import ModelChoice, Settings, resolve_model, whisper_language
 from gridwright_voice.errors import EngineUnavailable, TranscriptionFailed
+from gridwright_voice.hub import hf_env
 from gridwright_voice.logging import get_logger
 
 log = get_logger("gridwright_voice.stt")
@@ -203,12 +204,6 @@ def available_models() -> list[str]:
     return list(fw_models())
 
 
-def _hf_env() -> None:
-    """No telemetry with model downloads; nothing about the user goes out with them."""
-    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-
-
 # ``faster_whisper.utils.download_model`` or a test double with the same keyword arguments.
 Downloader = Callable[..., Any]
 
@@ -249,7 +244,7 @@ def locate_model(
         fetch = download or _download_model()
     except EngineUnavailable:
         return None
-    _hf_env()
+    hf_env()
     try:
         path = str(fetch(name, local_files_only=True, cache_dir=str(models_dir)))
     except Exception:  # missing from the cache raises a hub-specific error
@@ -267,7 +262,7 @@ def resolve_model_files(
     if local is not None:
         return local
     fetch = download or _download_model()
-    _hf_env()
+    hf_env()
     os.makedirs(models_dir, exist_ok=True)
     log.info("model_download", model=name)
     return ModelFiles(str(fetch(name, cache_dir=str(models_dir))), "download")
@@ -285,7 +280,7 @@ def pull_model(name: str, models_dir: str | os.PathLike[str], download: Download
     completes an interrupted download, so it must contact huggingface.co even when a copy is cached.
     """
     fetch = download or _download_model()
-    _hf_env()
+    hf_env()
     os.makedirs(models_dir, exist_ok=True)
     return str(fetch(name, cache_dir=str(models_dir)))
 

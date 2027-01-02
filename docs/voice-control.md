@@ -8,7 +8,7 @@ the behaviour with those fixes.
 
 > **V4 accepted (2026-12-25):** an LLM voice agent in front of every spoken request, with this page's
 > catalogue as the fallback. See [voice-agent.md](voice-agent.md) and ADR 0016; V4.1 (gateway), V4.2 (the agent for app
-> control), V4.3 (drawing by voice), V4.4 (questions about the network, a look at the screen) and V4.5 (the camera) are built.
+> control), V4.3 (drawing by voice), V4.4 (questions about the network, a look at the screen), V4.5 (the camera) and V4.6 (a spoken conversation) are built.
 
 You can drive Gridwright by speaking: navigate the app, draw the network, start studies and ask
 questions. This page is the single source of truth for the design. The contracts in sections 4–7 are binding for
@@ -171,7 +171,7 @@ test cases (every `examples` entry must route to its own command, and every patt
 of its command's examples; tests enforce both, C11).
 
 ```yaml
-version: "2026.12.5"
+version: "2026.12.7"
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, load flow, hosting capacity, overlay]
 spoken: [Validate the feeder., Zoom in., Add a 160 kVA transformer to S2., ...]
@@ -340,7 +340,7 @@ open/close each panel, the drawer tabs, clear selection, show/clear overlay (by 
 commands: run a load flow, validate the feeder, undo the last change, run a study of type X, what if load grows N
 percent; and as controls: new chat, stop listening, cancel, confirm/reject the pending approval, dictate mode
 on/off ("start dictation" / "stop dictation"), and "what can I say" (control `help`, which opens the help popover).
-35 commands in version 2026.12.6: 21 `ui`, 6 `chat`, 8 `control`. `zoom.selected` ("zoom to it", "fit the
+38 commands in version 2026.12.7: 21 `ui`, 6 `chat`, 11 `control` (V4.6: `replies.on`, `replies.off`, `replies.repeat`). `zoom.selected` ("zoom to it", "fit the
 selection") goes to the one selected element through the resolver `selected`, which needs exactly one. The newest are the camera's
 (V4.5): `camera.on` and `camera.off`, and `camera.sketch` ("read this sketch"), which needs a camera that is on (resolver
 `camera_on`); with it off the words go to the voice agent, which asks first. With the voice agent
@@ -361,8 +361,10 @@ on, `GET /voice/commands` starts with entries on how to draw (`draw.agent`), wha
   "actions": [ /* UiAction[] for kind=ui */ ],
   "chat_text": "Run a load flow on ASHB_11KV_008261",   // kind=chat
   "model": "builtin::planner" | null,   // kind=chat; null = the user's model choice
-  "control": "stop" | "cancel" | "confirm" | "reject" | "dictate_on" | "dictate_off" | "new_chat" | "help",
-  "say": "Schematic view",              // short confirmation for a toast or text to speech
+  "control": "stop" | "cancel" | "confirm" | "reject" | "dictate_on" | "dictate_off" | "new_chat" | "help"
+    | "speak_on" | "speak_off" | "repeat",   // V4.6: the app's voice; may come along with actions
+  "say": "Schematic view",              // short confirmation for a toast
+  "speak": "Added T R 2." | null,       // V4.6: what to read aloud, written for the ear
   "slots": { "feeder": "ASHB_11KV_008261", "feeder_name": "Ashbrook 8261" },
   "low_confidence": false,              // true when the gate below downgraded the decision
   "applied": false,                     // V4: carried out already, from the stream's `agent` event
@@ -431,6 +433,9 @@ Client → server:
   frames of 2048 captured samples, about 43 ms at 48 kHz).
 - Text `{"type":"context","context":{...},"mode":"command"}` whenever the screen or the voice mode changes (the latest
   one is used for routing; `mode` optional, V4).
+- V4.6: `start` has `"replies": true` when the browser reads the replies aloud, and Text `{"type":"speaking","text":"...","played_ms":0}`
+  tells what it begins to read or goes on with (`played_ms` of it were heard before); without `text`: it stopped. The proxy takes these
+  words out of what is heard meanwhile (`POST /voice/route`: `speaking`).
 - Text `{"type":"stop"}`: flush and close. The browser closes the microphone at once, sends `stop` and sends no
   further `context`; the proxy forwards `stop` to Gridwright Voice and **keeps relaying until Gridwright Voice has closed** (cap
   30 s), then closes the browser socket with 1000; the browser keeps the socket until that close (`STOP_WAIT_MS`
@@ -545,7 +550,8 @@ browser's `context` messages). Details: `gridwright-voice/docs/api.md`.
 | Speech-to-text | **faster-whisper** (CTranslate2). `GRIDWRIGHT_VOICE_MODEL=auto` → `large-v3-turbo` on CUDA (float16), `small` on CPU (int8) | Multilingual (English, Hindi, Hinglish); `GRIDWRIGHT_VOICE_LANGUAGE=en\|hi\|auto`. `distil-large-v3`, `medium`, `base` and `tiny` are also allowed. This machine has no NVIDIA GPU, so CPU int8 is the tested path. **Measured 2026-12-20 on this CPU** (int8, with the vocabulary bias, from the end of speech to the final over the service's own stream, `gridwright-voice/docs/models.md`): `small` 2.96 s (9/10 commands, no partials), `base` 1.33 s (10/10, no partials), `tiny` 1.00 s (10/10, with partials). Through the main app's proxy, with the backend sharing the CPU, `base` took 2.40 s mean (2.28–2.55 s; the service's own `latency_ms` 1.84 s mean, the rest is the 500 ms silence detection and the relay). **Keep `auto` (`small`) for accuracy on real voices; set `GRIDWRIGHT_VOICE_MODEL=base` in `gridwright-voice/.env` on a CPU-only laptop when the wait feels long** — `base` was as accurate on the command set and answers about twice as fast; re-check with real speakers before changing the default. |
 | Speech detection | **Silero VAD** (the ONNX model bundled with faster-whisper, run by onnxruntime), with a numpy energy VAD as fallback and for tests | Ends utterances on pauses; cut every test clip into exactly one utterance |
 | Command understanding | Catalogue (no model), then the existing chat agents through the existing LLM gateway | A Tier 2 small LLM (Qwen3-family 4–8B via `GRIDWRIGHT_LOCAL_LLM_*`) is V2 and optional |
-| Text-to-speech | none in V1 (toast text); **Kokoro-82M** (Apache 2.0, `kokoro-onnx`) in V3 as the `tts` extra | One short sentence per reply at most |
+| End of a turn | **Smart Turn v3.2** (BSD-2, 9 MB) since V4.6 | Is the speaker done, or thinking? |
+| Text-to-speech | **Supertonic 3** (code MIT, weights OpenRAIL-M, 0.4 GB) since V4.6, `POST /v1/audio/speech` | One short reply at a time, for the ear |
 
 Other measured figures (2026-12-20, live test, `GRIDWRIGHT_VOICE_MODEL=base`): Gridwright Voice ready about 4 s after start
 (model load 1.6 s, warm-up 0.8 s; 9 s on a busy laptop); `ready` 13–25 ms after the browser's `start`; routing
@@ -560,7 +566,7 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 |---|---|
 | **V1** (built and verified 2026-12-20) | Gridwright Voice service (STT + VAD, WS + OpenAI-compatible HTTP, CLI, tests, docs); `gridwright.voice` (catalogue, ScreenContext, Tier 1 router with the confidence gate, `/voice/route`, `/voice/stream` proxy, `/voice/status`, `/voice/commands`); screen context on every chat message; frontend voice feature (command and dictation modes, AudioWorklet capture, Web Speech fallback, new UI actions); `start.ps1` / `stop.ps1` integration |
 | V2 | Drawing by voice: the `draw_cursor` in the screen context, `draw.*` catalogue commands mapped to `edit_feeder` through the rule planner, and Tier 2 small-LLM matching against the catalogue |
-| V3 | Spoken replies (Kokoro `POST /v1/audio/speech`), a wake word, per-user vocabulary, an utterance log in the database with an evaluation set |
+| V3 | Spoken replies (**built with V4.6**), a wake word, per-user vocabulary, an utterance log in the database with an evaluation set |
 | V4 (accepted 2026-12-25; V4.1 to V4.5 built) | LLM voice agent for every utterance (audio, screen and camera, drawing by voice), catalogue as fallback, free models with a paid switch by settings: [voice-agent.md](voice-agent.md) |
 
 ## Change history
@@ -583,3 +589,4 @@ switched 8.7 s (the looping clip started mid-sentence, so two utterances were he
 | 2026-12-27 | **V4.4** ([voice-agent.md](voice-agent.md)): `is_answer` and `look` in the decision (6), `POST /voice/look`, `ask.agent` in `/voice/commands` (5, 7.1). |
 | 2026-12-27 | "Open the tools" opens the toolbar on screen: `map_toolbar` stood for a signal that no component showed; it is the toolbar behind the "Tools" tab now, in both views (4, 6.1). Catalogue 2026.12.5: the words "tool", "toolbox", "tools menu" and "tools bar", "toolbar" read back, and what Whisper `base` makes of "close tools" and "hide tools" ("close to als", "high tools") as corrections (5). |
 | 2026-12-27 | **V4.5** ([voice-agent.md](voice-agent.md)): the camera. Catalogue 2026.12.6 with `camera.on`, `camera.off` and `camera.sketch`, 35 commands, and the "What can I say?" list opened and closed like a panel (5); `look_at` in the decision, no camera on words that are not sure (6); the action `read_sketch`, the panels `camera` and `help` (6.1); `camera` in the screen context (4) and in `/voice/status`, `camera.agent` in `/voice/commands` (7.1). |
+| 2026-12-28 | **V4.6** ([voice-agent.md](voice-agent.md)): replies read aloud and interrupted. Catalogue 2026.12.7 with `replies.on`, `replies.off` and `replies.repeat`, 38 commands (5); `speak` in the decision and three controls (6); `replies` in `start` and the message `speaking` (7.1); `/voice/speak`, `/voice/gist`; the end of a turn and the voice in Gridwright Voice (8). |

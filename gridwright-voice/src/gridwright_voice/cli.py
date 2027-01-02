@@ -15,8 +15,8 @@ import typer
 
 from gridwright_voice.config import Settings, get_settings
 
-app = typer.Typer(no_args_is_help=True, help="Gridwright Voice: speech-to-text for voice control of Gridwright")
-models_app = typer.Typer(no_args_is_help=True, help="List and download Whisper models")
+app = typer.Typer(no_args_is_help=True, help="Gridwright Voice: speech to text, and text to speech, for Gridwright")
+models_app = typer.Typer(no_args_is_help=True, help="List and download the models")
 app.add_typer(models_app, name="models")
 
 ModelOpt = Annotated[str | None, typer.Option(help="model name or path (default: GRIDWRIGHT_VOICE_MODEL)")]
@@ -118,6 +118,7 @@ def transcribe(
 def models_list() -> None:
     """Known models, which one `auto` picks here, and which are downloaded."""
     from gridwright_voice.config import resolve_model
+    from gridwright_voice.hub import HUB_MODELS, locate
     from gridwright_voice.stt import available_models, cuda_device_count, model_cached
 
     settings = _settings()
@@ -128,18 +129,23 @@ def models_list() -> None:
         cached = "downloaded" if model_cached(name, settings.models_dir) else "-"
         typer.echo(f" {mark} {name:<20} {cached}")
     typer.echo(f"(* = the model GRIDWRIGHT_VOICE_MODEL={settings.model} resolves to on {choice.device})")
+    for name, small in HUB_MODELS.items():
+        cached = "downloaded" if locate(small, settings.models_dir) else f"- ({small.megabytes} MB)"
+        typer.echo(f"   {name:<20} {cached}")
 
 
 @models_app.command("pull")
 def models_pull(name: str) -> None:
-    """Download a model into GRIDWRIGHT_VOICE_MODELS_DIR."""
+    """Download a model into GRIDWRIGHT_VOICE_MODELS_DIR: one of Whisper's, smart-turn-v3.2 or supertonic-3."""
     from gridwright_voice.errors import VoiceError
+    from gridwright_voice.hub import HUB_MODELS, download
     from gridwright_voice.stt import pull_model
 
     settings = _settings()
     t0 = time.perf_counter()
     try:
-        path = pull_model(name, settings.models_dir)
+        small = HUB_MODELS.get(name)
+        path = str(download(small, settings.models_dir)) if small else pull_model(name, settings.models_dir)
     except VoiceError as exc:
         typer.echo(exc.message, err=True)
         raise typer.Exit(2) from exc
@@ -148,6 +154,40 @@ def models_pull(name: str) -> None:
         raise typer.Exit(1) from exc
     size = sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file())
     typer.echo(f"{name}: {path} ({size / 1e6:.0f} MB, {time.perf_counter() - t0:.0f} s)")
+
+
+@app.command()
+def say(
+    text: str,
+    out: Annotated[Path, typer.Option(help="the WAV file to write")] = Path("said.wav"),
+    voice: Annotated[str | None, typer.Option(help="F1 to F5, M1 to M5 (default: GRIDWRIGHT_VOICE_TTS_VOICE)")] = None,
+    speed: Annotated[float | None, typer.Option(min=0.7, max=2.0)] = None,
+    steps: Annotated[int | None, typer.Option(min=1, max=16)] = None,
+) -> None:
+    """Read a text aloud into a WAV file."""
+    import numpy as np
+
+    from gridwright_voice.audio import wav_file
+    from gridwright_voice.errors import VoiceError
+    from gridwright_voice.logging import configure_logging
+    from gridwright_voice.stt import cpu_threads
+    from gridwright_voice.tts import SPEECH_RATE, SpeechOptions, SupertonicTts, language_of, phrases
+
+    configure_logging("WARNING")
+    s = get_settings()
+    engine = SupertonicTts(s.models_dir, steps=steps or s.tts_steps, threads=cpu_threads(s.cpu_threads))
+    options = SpeechOptions(voice or s.tts_voice, speed or s.tts_speed, language_of(text))
+    try:
+        t0 = time.perf_counter()
+        engine.load()
+        t1 = time.perf_counter()
+        audio = np.concatenate([engine.speak(p, options) for p in phrases(text)] or [np.zeros(1, dtype=np.float32)])
+    except VoiceError as exc:
+        typer.echo(exc.message, err=True)
+        raise typer.Exit(2) from exc
+    out.write_bytes(wav_file(audio, SPEECH_RATE))
+    seconds = len(audio) / SPEECH_RATE
+    typer.echo(f"{out}: {seconds:.1f} s of speech in {time.perf_counter() - t1:.1f} s (loaded in {t1 - t0:.1f} s)")
 
 
 @app.command()

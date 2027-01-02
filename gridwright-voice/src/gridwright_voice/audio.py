@@ -29,7 +29,7 @@ def pcm16le_to_float32(data: bytes) -> np.ndarray:
 
 
 def float32_to_pcm16le(audio: np.ndarray) -> bytes:
-    """The inverse, for tests and the stream client."""
+    """The inverse: for the voice, the stream client and tests."""
     clipped = np.clip(audio, -1.0, 32767 / 32768)
     return (clipped * 32768.0).astype("<i2").tobytes()
 
@@ -99,6 +99,26 @@ class StreamResampler:
 def resample(audio: np.ndarray, src_rate: int, dst_rate: int = TARGET_RATE) -> np.ndarray:
     """One-shot resampling of a whole clip."""
     return StreamResampler(src_rate, dst_rate).process(audio)
+
+
+def resample_clip(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
+    """The same for listening: exact up to the lower rate's limit, by cutting the spectrum. It needs the whole clip."""
+    if src_rate == dst_rate or not len(audio):
+        return audio.astype(np.float32, copy=False)
+    count = max(1, round(len(audio) * dst_rate / src_rate))
+    spectrum = np.fft.rfft(audio)
+    return (np.fft.irfft(spectrum[: count // 2 + 1], count) * (count / len(audio))).astype(np.float32)
+
+
+def wav_file(audio: np.ndarray, rate: int) -> bytes:
+    """Mono float32 as a 16-bit WAV file."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(float32_to_pcm16le(audio))
+    return out.getvalue()
 
 
 def _decode_wav(source: BinaryIO, sample_rate: int) -> np.ndarray:

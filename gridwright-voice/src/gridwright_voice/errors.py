@@ -77,3 +77,10 @@ class TranscriptionFailed(VoiceError):
     code = "transcription_failed"
     status = 500
     close_code = 1011
+
+
+class SpeechFailed(VoiceError):
+    """A text could not be spoken. HTTP only: the stream has no spoken audio."""
+
+    code = "speech_failed"
+    status = 500

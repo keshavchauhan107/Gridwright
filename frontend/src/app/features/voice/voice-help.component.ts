@@ -20,7 +20,7 @@ const GROUPS: Record<string, string> = {
   view: 'Views', feeder: 'Feeders', map: 'Map', zoom: 'Map', route: 'Map', selection: 'Map', panel: 'Panels',
   drawer: 'Panels', overlay: 'Study overlays', study: 'Studies', validate: 'Studies', edit: 'Editing', undo: 'Editing',
   draw: 'Drawing', ask: 'Questions about the network', camera: 'Camera', chat: 'Assistant', control: 'Voice and approvals', approval: 'Voice and approvals',
-  dictate: 'Voice and approvals', help: 'Voice and approvals',
+  dictate: 'Voice and approvals', help: 'Voice and approvals', replies: 'Spoken replies',
 };
 
 /** At most this many examples in a section. */
@@ -57,7 +57,8 @@ const FALLBACK = ['switch to schematic', 'zoom in', 'open the hierarchy', 'clear
         <p class="note">Loading the commands…</p>
       }
     </div>
-    <footer>Say “start dictation” to type by voice, “stop listening” to turn the microphone off.</footer>
+    <footer>Say “start dictation” to type by voice, “stop listening” to turn the microphone off. You can talk while a reply is
+      being read: it stops for you.</footer>
   `,
   styles: `
     :host { position: absolute; left: 6px; right: 6px; bottom: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column;

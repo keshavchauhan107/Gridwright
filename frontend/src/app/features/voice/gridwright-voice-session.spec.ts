@@ -49,6 +49,13 @@ class FakeWebSocket {
 }
 
 describe('GridVoiceSession (docs/voice-control.md §7.1)', () => {
+  it('tells the server what the app says aloud, and when it is silent again', async () => {
+    const { s, ws } = await listening();
+    s.sendSpeaking('Added T R 2.', 412.6);
+    s.sendSpeaking(null);
+    expect(ws.json.slice(-2)).toEqual([{ type: 'speaking', text: 'Added T R 2.', played_ms: 413 }, { type: 'speaking', text: null }]);
+  });
+
   let events: StreamEvent[];
   let closed: ClosedInfo[];
   let captures: number;

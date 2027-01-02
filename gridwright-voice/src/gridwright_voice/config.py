@@ -24,6 +24,7 @@ CUDA_DEFAULT_MODEL = "large-v3-turbo"
 
 Device = Literal["auto", "cpu", "cuda"]
 Language = Literal["en", "hi", "auto"]
+Voice = Literal["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"]
 VadKind = Literal["auto", "silero", "energy"]
 
 
@@ -56,12 +57,26 @@ class Settings(BaseSettings):
     vad_threshold: float = Field(default=0.5, gt=0.0, lt=1.0)
     energy_threshold_db: float = -45.0
     partial_interval_ms: int = Field(default=600, ge=0)  # 0 = no partials
-    silence_ms: int = Field(default=500, ge=100)
+    silence_ms: int = Field(default=500, ge=100)  # ends an utterance, unless a turn detector says otherwise
+    # auto: a small model (Smart Turn, 9 MB, needs the stt extra) says after ``turn_ms`` of silence whether the speaker
+    # is done. A yes ends the utterance then; a no waits for ``pause_ms`` of silence; if it is less sure of either than
+    # ``turn_threshold``, ``silence_ms`` decides as it does alone (off). docs/models.md, section 7, has the numbers.
+    turn_detection: Literal["auto", "off"] = "auto"
+    turn_ms: int = Field(default=250, ge=100)
+    turn_threshold: float = Field(default=0.7, ge=0.5, lt=1.0)
+    pause_ms: int = Field(default=1500, ge=100)
     min_speech_ms: int = Field(default=120, ge=0)  # a quick "no" has 190 ms after a browser's noise suppression
     max_utterance_s: float = Field(default=15.0, gt=0.5, le=30.0)  # Whisper's window is 30 s
     # Rate of stream audio when a start message gives none. The engine always runs at 16 kHz; other rates are resampled.
     sample_rate: int = Field(default=16000, ge=8000, le=48000)
     max_sessions: int = Field(default=4, ge=1)
+
+    # Text to speech (needs the stt extra). auto: loaded, and the first time downloaded (0.4 GB), when a client asks for
+    # speech.
+    tts: Literal["auto", "off"] = "auto"
+    tts_voice: Voice = "F3"
+    tts_speed: float = Field(default=1.05, ge=0.7, le=2.0)
+    tts_steps: int = Field(default=5, ge=1, le=16)  # more are clearer and slower (docs/models.md, section 8)
 
     @field_validator("api_key", mode="before")
     @classmethod

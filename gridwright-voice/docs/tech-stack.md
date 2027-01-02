@@ -19,7 +19,8 @@ FastAPI, pydantic, structlog, Typer), and add only what speech needs.
 | CLI | Typer: `serve`, `transcribe`, `models list\|pull`, `check`, `bench`, `stream` | Same as `gridwright` and `gridwright_study` |
 | Model download | huggingface-hub (comes with faster-whisper), telemetry off | Models in `~/.cache/gridvoice-models`, outside OneDrive |
 | Tests and quality | pytest, pytest-asyncio, ruff, mypy, jsonschema (`dev` extra) | Same as the backend |
-| Text-to-speech (V3) | **Kokoro-82M** via `kokoro-onnx` (`tts` extra, a placeholder: no code uses it yet) | Apache 2.0, 82 M parameters, real time on a CPU |
+| End of a turn | **Smart Turn v3.2** on onnxruntime (`stt` extra) | BSD-2, 8.7 MB, downloaded at the first start (`models.md`, section 7) |
+| Text-to-speech | **Supertonic 3** on onnxruntime (`stt` extra) | Code MIT, weights OpenRAIL-M, 0.4 GB, downloaded when first asked for (`models.md`, section 8) |
 
 Extras: `api`, `stt`, `tts` (V3), `dev`. The base install (numpy, pydantic, pydantic-settings, structlog, typer) has
 no native ML dependency, so the contracts, the segmenter and the tests import without CTranslate2.
@@ -45,3 +46,4 @@ packets), so nothing depends on that helper.
 | Date | Change |
 |---|---|
 | 2026-12-20 | First version; python-multipart added to the `api` extra (FastAPI needs it for uploads); file decoding through PyAV directly (faster-whisper's helper fails with PyAV 19) |
+| 2026-12-28 | Smart Turn and Supertonic 3, both on the onnxruntime that is there; the placeholder extra `tts` removed |

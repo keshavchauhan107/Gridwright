@@ -10,7 +10,7 @@
     the study tools answer that the service is not available. -NoStudy skips it.
   - Gridwright Vision (exact reading of drawings this platform exported) starts next; the app is told where it is
     (GRIDWRIGHT_VISION_URL). Without it drawing imports use the app's own vision-model pipeline. -NoVision skips it.
-  - Gridwright Voice (speech-to-text for voice control, docs\voice-control.md) is optional in the same way: without it
+  - Gridwright Voice (speech-to-text and spoken replies for voice control, docs\voice-control.md) is optional in the same way: without it
     the app falls back to the browser's own speech recognition (Chrome/Edge). -NoVoice skips it. Its first start
     loads (and, the very first time, downloads) the Whisper model, so it is given up to 3 minutes.
   - Gridwright 3D (the 3D view, gridwright-3d\README.md) starts next; the app is told where it is

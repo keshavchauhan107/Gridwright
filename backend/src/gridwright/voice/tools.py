@@ -6,7 +6,7 @@ checks the calls and carries them out.
 * lookups: ``find`` tells what the app knows, ``look`` gives a picture of the screen; the model then goes on (section 4);
 * the camera's, for a browser that has one (section 9): ``read_sketch``, and ``look`` at what the user shows;
 * talk tools: ``plan_network`` hands planning work to the chat turn (studies, checks, designs, questions about the
-  network); answer, ask, nothing.
+  network); ``replies`` is about the app's own voice; answer, ask, nothing.
 """
 
 from __future__ import annotations
@@ -264,6 +264,13 @@ TALK_TOOLS: list[dict[str, Any]] = [
         "Ask one short question when you cannot tell what is wanted.",
         {"question": {"type": "string"}},
         ["question"],
+    ),
+    _fn(
+        "replies",
+        "Your own voice, which reads your replies aloud. repeat: say the last reply once more. silent: do not read them aloud "
+        "any more. aloud: speak, or speak again.",
+        {"how": {"type": "string", "enum": ["repeat", "silent", "aloud"]}},
+        ["how"],
     ),
     _fn("nothing", "The words are no request: only yes, no, okay, stop, cancel, thanks, or noise.", {}),
 ]

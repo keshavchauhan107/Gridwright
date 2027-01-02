@@ -60,7 +60,17 @@ from gridwright.voice.prompt import (
 )
 from gridwright.voice.selectors import Drawn, current
 from gridwright.voice.slots import FeederIndex, SlotEnv
-from gridwright.voice.toolbox import NO_PICTURE, TEXT_MAX, Elements, FactsOf, NewDraft, Plan, ToolBox, Undo
+from gridwright.voice.toolbox import (
+    NO_PICTURE,
+    TEXT_MAX,
+    Elements,
+    FactsOf,
+    NewDraft,
+    Plan,
+    ToolBox,
+    Undo,
+    shown,
+)
 from gridwright.voice.tools import (
     DRAW_TOOL_NAMES,
     DRAW_TOOLS,
@@ -80,6 +90,13 @@ SECOND_S = 2.0  # with less time than this left there is no second answer
 LISTENED_S = 1.0  # how long an edit waits for what the model that listens understood
 WAITS = "waits for the transcript"  # Outcome.reason: an edit, but only the audio or an unsure transcript was heard
 BLIND_S = 120.0  # no picture is asked for in this time after none could be read
+_THIS = re.compile(r"\b(?:this|these|here)\b", re.I)
+# How a model says that it does not know what is meant.
+_CANNOT_TELL = re.compile(
+    r"\b(?:can ?not|can't|unable|not (?:sure|able)|(?:don't|do not) (?:know|see|have)|select (?:it|the|an?|one)|"
+    r"which (?:one|element|device))\b",
+    re.I,
+)
 _ACTING = [*VIEW_TOOLS, *DRAW_TOOLS, *TALK_TOOLS]  # for the last reply: nothing more to look up
 _AFTER_LOOK = [*VIEW_TOOLS, *TALK_TOOLS]  # nothing is changed on what a picture of the screen shows
 _WITH_CAMERA = {  # whether pictures can be read -> the tools for a browser that has a camera
@@ -376,6 +393,8 @@ class VoiceAgent:
         words = "" if calls else response.content  # a model that answered in words instead of a tool
         if heard:
             calls, words = await self._not_made_up(calls, words, question, heard)
+            if utterance.screen.camera == "on":
+                calls, words = _look_at_it(calls, words, heard)
         going_on = question if heard else None  # nothing is looked up for the audio alone
         outcome = await self.carry_out(calls, utterance.screen, heard, desk, words=words, question=going_on)
         undid = any(c.name == "undo" for c in calls)  # the one thing that is done by now
@@ -512,6 +531,16 @@ def _completed(
     return [*calls, *waiting.rest], True
 
 
+def _look_at_it(calls: list[ToolCall], words: str, heard: str) -> tuple[list[ToolCall], str]:
+    """While the camera is on, "this" is what the user shows: a model that says that it cannot tell what it is has not looked."""
+    said = words or " ".join(str(c.arguments.get("text") or c.arguments.get("question") or "") for c in calls)
+    talks = all(c.name in ("answer", "ask_user") for c in calls)
+    if not talks or not _THIS.search(heard) or not _CANNOT_TELL.search(said.replace("\u2019", "'")):
+        return calls, words
+    log.info("voice agent: looks at what is shown, which it said it could not tell")
+    return [ToolCall("shown", "look", {"question": heard, "source": shown(heard)})], ""
+
+
 def _answer(calls: Sequence[ToolCall]) -> str:
     """What the calls answer in words."""
     return " ".join(str(c.arguments.get("text") or "") for c in calls if c.name == "answer")
@@ -587,6 +616,8 @@ def to_decision(plan: Plan, heard: str) -> VoiceDecision | None:
     # A view change is seen anyway: with an answer it is not told as well.
     done = plan.says if plan.draft is not None or not plan.answer else []
     said = [*done, plan.answer, *plan.problems, plan.question]
+    if plan.control and kind == "none" and not any(said[len(done) :]):
+        kind = "control"
     return VoiceDecision(
         kind=kind,
         tier=4,
@@ -594,6 +625,7 @@ def to_decision(plan: Plan, heard: str) -> VoiceDecision | None:
         normalised=heard,
         actions=plan.actions,
         chat_text=plan.chat_text,
+        control=plan.control,
         say=" · ".join(s for s in said if s) or None,
         is_answer=plan.answer is not None,
         ask=plan.asks if plan.question else None,

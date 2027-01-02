@@ -1,8 +1,10 @@
-"""Client of the Gridwright Voice service (``gridwright-voice/``, ``gridwright-voice serve``): speech to text for voice control.
+"""Client of the Gridwright Voice service (``gridwright-voice/``, ``gridwright-voice serve``): speech to text for voice
+control, and text to speech for the replies.
 
-Gridwright Voice only does speech (docs/voice-control.md section 3): this client checks its health and opens its streaming
-WebSocket (``WS /v1/stream``, contract ``gridwright-voice/docs/contracts/stream-events.schema.json``). What a sentence means
-is decided in this app (``gridwright.voice``).
+Gridwright Voice only does speech (docs/voice-control.md section 3): this client checks its health, opens its streaming
+WebSocket (``WS /v1/stream``, contract ``gridwright-voice/docs/contracts/stream-events.schema.json``) and has it read a
+text aloud (``POST /v1/audio/speech``). What a sentence means, and what the app answers, is decided in this app
+(``gridwright.voice``).
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -25,6 +28,10 @@ HEALTH_TIMEOUT_S = 1.5  # the whole health check, connection included
 STREAM_PATH = "/v1/stream"
 MAX_EVENT_BYTES = 256 * 1024  # events are small JSON objects
 REFUSAL_WAIT_S = 1.0  # reading the service's error event after it closed a stream at once
+SPEECH_TIMEOUT_S = (
+    20.0  # to the first sound, and between two sentences: the voice may still have to be loaded
+)
+SPEECH_RATE = 24_000  # of ``pcm``, unless the service says otherwise
 
 
 def health_http_client(base_url: str | None) -> httpx.AsyncClient:
@@ -36,6 +43,14 @@ def health_http_client(base_url: str | None) -> httpx.AsyncClient:
     """
     plain = (base_url or "").startswith("http://")
     return httpx.AsyncClient(timeout=HEALTH_TIMEOUT_S, trust_env=False, verify=not plain)
+
+
+@dataclass(frozen=True)
+class SpokenAudio:
+    """16-bit mono samples, as they come in."""
+
+    sample_rate: int
+    chunks: AsyncIterator[bytes]
 
 
 class GridVoiceStreamError(DependencyUnavailableError):
@@ -76,7 +91,7 @@ class GridVoiceStream:
         try:
             async for raw in self._connection:
                 if isinstance(raw, bytes):
-                    continue  # the service sends no binary frames in V1 (spoken replies are V3)
+                    continue  # the service sends no binary frames
                 try:
                     event = json.loads(raw)
                 except json.JSONDecodeError:
@@ -171,6 +186,47 @@ class GridVoiceClient:
         except ValueError as exc:
             raise DependencyUnavailableError("Gridwright Voice health check answered no JSON") from exc
         return body if isinstance(body, dict) else {}
+
+    async def speech(self, text: str) -> SpokenAudio:
+        """``POST /v1/audio/speech``: the text read aloud. Raises when the service is not there or has no voice."""
+        client = self.http or health_http_client(self.base)
+        request = client.build_request(
+            "POST",
+            f"{self.base}/v1/audio/speech",
+            json={"input": text, "response_format": "pcm"},
+            headers=self.headers,
+            timeout=httpx.Timeout(SPEECH_TIMEOUT_S, connect=HEALTH_TIMEOUT_S),
+        )
+
+        async def close(response: httpx.Response | None = None) -> None:
+            if response is not None:
+                await response.aclose()
+            if self.http is None:
+                await client.aclose()
+
+        try:
+            response = await client.send(request, stream=True)
+        except httpx.HTTPError as exc:
+            await close()
+            raise DependencyUnavailableError(f"The voice is not reachable at {self.base}") from exc
+        if response.status_code != 200:
+            detail = (await response.aread()).decode("utf-8", "replace")[:200]
+            await close(response)
+            raise DependencyUnavailableError(
+                f"No voice: Gridwright Voice answered {response.status_code} {detail}"
+            )
+
+        async def chunks() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in response.aiter_bytes():
+                    yield chunk
+            except httpx.HTTPError:  # the rest of the sentence is missing: nothing to be done about it
+                log.warning("the voice broke off", exc_info=True)
+            finally:  # also when the browser has stopped listening: the service then makes no further sentence
+                await close(response)
+
+        rate = response.headers.get("x-sample-rate", "")
+        return SpokenAudio(int(rate) if rate.isdigit() else SPEECH_RATE, chunks())
 
     async def _get_health(self, client: httpx.AsyncClient) -> httpx.Response:
         return await client.get(f"{self.base}/health", headers=self.headers)

@@ -4,8 +4,8 @@
 > for how connectors plug in.
 
 The speech service for voice control of Gridwright. It listens to a stream of microphone audio, finds
-where each utterance starts and ends (Silero VAD), and turns it into text (faster-whisper), with partial text while
-the user speaks. It also offers an OpenAI-compatible transcription endpoint for files.
+where each utterance starts and ends (Silero VAD, Smart Turn), and turns it into text (faster-whisper), with partial text while
+the user speaks. It also reads text aloud (Supertonic 3, a computer voice) and offers an OpenAI-compatible transcription endpoint for files.
 
 It does **speech only**: no language model, no knowledge of grids, no imports from `gridwright`. The main app
 (`gridwright.voice`) sends the vocabulary to listen for (`prompt`, `hotwords`, built from its command catalogue) with
@@ -38,7 +38,7 @@ gridwright-voice/
 ├── tests/              unit tests (FakeStt, synthetic audio), contract tests, a live-server test, opt-in real-model tests
 ├── tools/              measurement scripts: make_samples.ps1 (SAPI speech), vocabulary.py (the bias used in the measurements), smoke_stream.py, ab_bias.py
 ├── var/                git-ignored: synthesised samples (var/samples)
-├── pyproject.toml      extras: api, stt, tts (V3 placeholder), dev
+├── pyproject.toml      extras: api, stt (the voice needs it too), dev
 └── .env.example
 ```
 
@@ -52,6 +52,7 @@ uv run gridwright-voice models pull small            # ~490 MB into ~/.cache/gri
 uv run gridwright-voice check                        # device, model, VAD, a test transcription
 uv run gridwright-voice serve                        # http://127.0.0.1:8096 (docs/api.md)
 uv run gridwright-voice transcribe clip.wav --hotwords "busbar,feeder,schematic"
+uv run gridwright-voice say "Added a line."          # reads it aloud into said.wav
 uv run gridwright-voice stream clip.wav              # play a file into a running service like a microphone
 uv run gridwright-voice bench var/samples/*.wav      # inference time and transcripts
 uv run pytest -q                              # 176 tests in ~10 s, no model needed
@@ -74,5 +75,6 @@ Main app side: set `GRIDWRIGHT_VOICE_URL=http://127.0.0.1:8096` (and `GRIDWRIGHT
   Over the WebSocket, from the end of speech to the final: `small` (the design's CPU default) 2.96 s and 9/10,
   `base` 1.33 s and 10/10, `tiny` 1.00 s and 10/10 with live partials. Details and the recommendation in
   [docs/models.md](docs/models.md).
-- Next: spoken replies with Kokoro (V3); nothing is required from this service for V2. See
+- **Conversation (2026-12-28):** the end of a turn is heard, not only waited for, and `POST /v1/audio/speech` reads replies aloud. The
+  first start downloads 9 MB for the one, the first request for speech 0.4 GB for the other. What is next:
   [docs/roadmap.md](docs/roadmap.md).

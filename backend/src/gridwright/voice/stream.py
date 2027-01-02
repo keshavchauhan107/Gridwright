@@ -1,7 +1,8 @@
 """The voice stream proxy: browser ``WS /api/v1/voice/stream`` ↔ Gridwright Voice ``WS /v1/stream``.
 
 Protocol (docs/voice-control.md section 7.1). The browser sends ``start`` first (language, screen context,
-thread id, session id), then binary PCM16LE mono 16 kHz frames, ``context`` whenever the screen changes and ``stop`` at the end.
+thread id, session id), then binary PCM16LE mono 16 kHz frames, ``context`` whenever the screen changes, ``speaking`` when
+it begins and stops reading a reply aloud (its echo in the microphone is not taken for the user) and ``stop`` at the end.
 This side opens the Gridwright Voice stream with the catalogue's ``prompt``, pumps the audio up and relays
 every event down unchanged, except ``final``, which gets the router's ``decision`` for the latest screen context
 (routed with the final's ``avg_logprob`` / ``no_speech_prob`` for the confidence gate). On the browser's ``stop``
@@ -29,8 +30,9 @@ from gridwright.services.gridwright_voice_client import GridVoiceClient, GridVoi
 from gridwright.voice.agent import Outcome
 from gridwright.voice.context import ScreenContext, parse_context
 from gridwright.voice.early import view_only
+from gridwright.voice.echo import OwnVoice
 from gridwright.voice.media import PcmRing, wav
-from gridwright.voice.models import VoiceDecision
+from gridwright.voice.models import SPOKEN_MAX_CHARS, VoiceDecision
 from gridwright.voice.normalise import units_written
 from gridwright.voice.runtime import VoiceRuntime
 
@@ -70,6 +72,7 @@ class VoiceStreamProxy:
         # "dictate": the browser types what is said, so nothing goes to the voice agent (start / context "mode")
         self.mode = "command"
         self.ring = PcmRing()  # the audio sent, for the voice agent's clip of each utterance
+        self.own = OwnVoice()  # what the browser reads aloud
         self._send_lock = asyncio.Lock()
         self._upstream_ready = False
         self._refused: str | None = None  # the code of Gridwright Voice's error event before ready
@@ -89,6 +92,8 @@ class VoiceStreamProxy:
         # "Then two lines" goes on from what was drawn before the microphone was switched off and on again.
         self.session = self.runtime.session(_id(start.get("session_id")) or self.thread_id, self.thread_id)
         self.mode = _mode(start.get("mode"), self.mode)
+        if start.get("replies") is True:
+            self.runtime.wake_voice()
         try:
             await self._serve(start)
         finally:
@@ -198,6 +203,8 @@ class VoiceStreamProxy:
             if kind == "context":
                 self._reported(parse_context(parsed.get("context") if parsed else None))
                 self.mode = _mode(parsed.get("mode") if parsed else None, self.mode)
+            elif kind == "speaking":
+                self._speaking(parsed or {})
             elif kind in ("stop", "reset"):
                 await upstream.send_json({"type": kind})
                 if kind == "stop":
@@ -206,6 +213,14 @@ class VoiceStreamProxy:
                 await self._send(
                     {"type": "error", "code": "bad_message", "message": f"Unknown message {kind!r}"}
                 )
+
+    def _speaking(self, message: dict[str, Any]) -> None:
+        """The browser began to read a text aloud, or went on with it (``played_ms`` of it were heard before), or stopped."""
+        text, now = message.get("text"), self.ring.total_ms
+        if isinstance(text, str) and text.strip():
+            self.own.starts(text[:SPOKEN_MAX_CHARS], now, _number(message.get("played_ms")) or 0.0)
+        else:
+            self.own.stops(now)
 
     async def _await_flush(self) -> str:
         """After ``stop``: the other task relays the last finals until Gridwright Voice closes; this one only watches the
@@ -232,6 +247,8 @@ class VoiceStreamProxy:
             elif kind == "error" and not self._upstream_ready:
                 self._refused = self._refused or str(event.get("code") or "error")
                 self._log_refusal(str(event.get("code")), str(event.get("message") or ""))
+            elif kind == "partial" and self.own.speaking and self.own.hears_itself(event.get("text")):
+                continue
             elif kind == "speech_end":
                 self._start_agent(event)  # the agent hears the audio while Whisper transcribes it
             elif kind == "final":
@@ -255,6 +272,8 @@ class VoiceStreamProxy:
             return
         if self._finals is not None and not self._finals.done():
             return  # what was said before is still being carried out: these words may build on it
+        if self.own.over(_number(event.get("start_ms")), _number(event.get("end_ms"))):
+            return  # the clip may have the app's own voice in it: the transcript tells whose words these are
         audio = self._clip(event.get("start_ms"), event.get("end_ms"))
         screen = self.screen
         task = self.runtime.start_agent(audio, screen, self.session) if audio else None
@@ -290,6 +309,10 @@ class VoiceStreamProxy:
         early = self._early.pop(str(event.get("utterance_id") or ""), None)
         applied, said_on = self._applied.pop(str(event.get("utterance_id") or ""), (None, None))
         text = units_written(str(event.get("text") or ""))
+        heard = self.own.without(text, _number(event.get("start_ms")), _number(event.get("end_ms")))
+        if heard != text:
+            log.info("the app heard itself", chars=len(text), left=len(heard), thread=self.thread_id)
+            text = heard
         confidence = {
             "avg_logprob": _number(event.get("avg_logprob")),
             "no_speech_prob": _number(event.get("no_speech_prob")),

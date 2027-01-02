@@ -387,6 +387,37 @@ class TestShown:
         shown.lens = "off"
         assert (await ask(shown, "What is this?")).is_answer
 
+    async def test_a_model_that_cannot_tell_what_this_is_looks(self, shown: Shown) -> None:
+        for said, source, reply in (
+            (
+                "what is this",
+                "camera",
+                ("answer", {"text": "I can\u2019t see what's selected. Select the element first."}),
+            ),
+            (
+                "whose make is this one here",
+                "camera",
+                ("ask_user", {"question": "Which device do you mean?"}),
+            ),
+            (
+                "what is this I am tracing",
+                "clip",
+                ("answer", {"text": "I don't know what you are pointing at."}),
+            ),
+        ):
+            d = await ask(shown, said, reply)
+            assert (d.look is not None, d.look_at, d.say) == (True, source, None), said
+        # what it does tell stays, and so does what is not about "this"
+        for said, reply in (
+            ("what is this", ("answer", {"text": "The feeder on screen is FEEDER ONE."})),
+            ("how much does a transformer cost", ("answer", {"text": "I can't tell the cost."})),
+        ):
+            d = await ask(shown, said, reply)
+            assert (d.look, d.say) == (None, reply[1]["text"]), said
+        shown.lens = "off"
+        d = await ask(shown, "what is this", ("answer", {"text": "I can't see what is selected."}))
+        assert d.look is None and d.actions == [] and d.ask is None
+
     async def test_a_picture_of_the_screen_still_changes_nothing(self, shown: Shown) -> None:
         first = await ask(shown, "what is around the feeder", ("look", {"question": "?", "source": "screen"}))
         assert first.look_at == "screen"

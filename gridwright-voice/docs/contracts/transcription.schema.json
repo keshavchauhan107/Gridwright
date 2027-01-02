@@ -50,7 +50,7 @@
       "required": ["error", "message"],
       "properties": {
         "error": {
-          "enum": ["unauthorised", "invalid_request", "bad_audio", "too_large", "engine_unavailable", "transcription_failed"]
+          "enum": ["unauthorised", "invalid_request", "bad_audio", "too_large", "engine_unavailable", "transcription_failed", "speech_failed"]
         },
         "message": { "type": "string" },
         "details": {}

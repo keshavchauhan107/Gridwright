@@ -62,7 +62,7 @@ flowchart LR
     BE --> DB[("SQLite file<br/>or PostgreSQL")]
     BE -. optional .-> ST["Gridwright Study<br/>OpenDSS studies<br/>port 8095"]
     BE -. optional .-> VI["Gridwright Vision<br/>diagram reader<br/>port 8090"]
-    BE -. optional .-> VO["Gridwright Voice<br/>speech to text<br/>port 8096"]
+    BE -. optional .-> VO["Gridwright Voice<br/>speech to text, spoken replies<br/>port 8096"]
     BE -. optional .-> TD["Gridwright 3D<br/>3D scenes, clearances<br/>port 8097"]
     BE -. optional .-> AI["AI model provider<br/>OpenRouter, Gemini, ..."]
 ```
@@ -135,7 +135,7 @@ talks to them over HTTP and finds them through one setting each.
 |---|---|---|---|---|
 | **Gridwright Study** | [`gridwright-study/`](gridwright-study/) | OpenDSS studies: load flow, what-if scenarios, hosting capacity, contingency, losses | `GRIDWRIGHT_STUDY_URL=http://localhost:8095` | Study tools reply that studies are unavailable |
 | **Gridwright Vision** | [`gridwright-vision/`](gridwright-vision/) | Exact, model-free reading of diagrams exported by Gridwright | `GRIDWRIGHT_VISION_URL=http://localhost:8090` | Drawings are read by the AI vision model instead |
-| **Gridwright Voice** | [`gridwright-voice/`](gridwright-voice/) | Private, local speech-to-text (Whisper) for voice control | `GRIDWRIGHT_VOICE_URL=http://localhost:8096` | The browser's own speech recognition is used |
+| **Gridwright Voice** | [`gridwright-voice/`](gridwright-voice/) | Private, local speech-to-text (Whisper) for voice control, and a computer voice that reads the replies | `GRIDWRIGHT_VOICE_URL=http://localhost:8096` | The browser's own speech recognition is used |
 | **Gridwright 3D** | [`gridwright-3d/`](gridwright-3d/) | The network in 3D on real ground, and the clearance check | `GRIDWRIGHT_SCENE_URL=http://127.0.0.1:8097` | There is no "3D" button |
 | **Gridwright Relay** | [gridwright-relay/](gridwright-relay/README.md) | Optional local thread summaries and shared inference routing pilot | `GRIDWRIGHT_RELAY_URL=http://127.0.0.1:8098` and bearer token, or `.\start.ps1 -Relay` | Unset uses the existing gateway. Unavailable Relay falls back to extracted text |
 
@@ -159,7 +159,7 @@ gridwright/
 ├── frontend/             Web app: Angular, MapLibre map, chat, single-line diagram editor
 ├── gridwright-study/     Connector: OpenDSS power-system studies
 ├── gridwright-vision/    Connector: single-line diagram image reader
-├── gridwright-voice/     Connector: speech-to-text for voice control
+├── gridwright-voice/     Connector: speech-to-text and spoken replies
 ├── gridwright-3d/        Connector: 3D scenes of the network and the clearance check
 ├── gridwright-etl/       Command that reads, checks and loads a utility's network data
 ├── docs/                 Guides, architecture, decisions (ADRs), and one page per feature flow

@@ -6,16 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from '../../core/api.service';
 import { ChatService } from '../../core/chat.service';
-import type { PendingAction, ScreenContext, UiAction, VoiceDecision } from '../../core/models';
+import type { ChatMessage, PendingAction, ScreenContext, UiAction, VoiceDecision } from '../../core/models';
 import { WorkspaceStore } from '../../core/workspace.store';
 import { ClosedInfo, EngineUnavailable, SessionOptions, StreamEvent } from './gridwright-voice-session';
-import { GRID_VOICE_SESSION, STALE_AFTER_SEND_MS, VoiceSession } from './voice-controller';
+import type { Playing } from './speaker';
+import { GRID_VOICE_SESSION, STALE_AFTER_SEND_MS, VOICE_OUTPUT, VoiceSession } from './voice-controller';
 import { QUESTION_MS, REPLY_MS, VoiceService, VoiceStatus } from './voice.service';
 
 /** A Gridwright Voice stream session the test drives (events in, stop/close observed). */
 class FakeSession implements VoiceSession {
   static all: FakeSession[] = [];
   readonly stopped: { discard?: boolean }[] = [];
+  readonly speaking: (string | null)[] = [];
   closed = 0;
   openError: Error | null = null;
 
@@ -26,6 +28,9 @@ class FakeSession implements VoiceSession {
     if (this.openError) throw this.openError;
   }
   sendContext(): void {}
+  sendSpeaking(text: string | null): void {
+    this.speaking.push(text);
+  }
   stop(opts: { discard?: boolean } = {}): boolean {
     this.stopped.push(opts);
     return true; // the server closes later
@@ -90,7 +95,28 @@ interface Routed {
   context: ScreenContext;
   session_id: string;
   mode: string;
+  speaking?: string;
 }
+/** What was read aloud, and what happened to it. */
+class FakeVoice {
+  readonly said: { text: string; log: string[]; finish: () => void }[] = [];
+  readonly say = (text: string, heard: () => void): Playing => {
+    const log: string[] = [];
+    let finish!: () => void;
+    const over = new Promise<void>((resolve) => (finish = resolve));
+    this.said.push({ text, log, finish });
+    heard();
+    return {
+      over, played: () => 0, volume: (v) => log.push(`volume ${v}`), pause: () => log.push('pause'), resume: () => log.push('resume'),
+      stop: () => log.push('stop'),
+    };
+  };
+  get texts(): string[] {
+    return this.said.map((s) => s.text);
+  }
+}
+const message = (role: 'user' | 'assistant', content: string): ChatMessage =>
+  ({ id: content, role, content, created_at: '', steps: [], actions: [], suggestions: [] });
 /** An answer of the router that comes when the test says so. */
 function held(): { answer: Observable<VoiceDecision>; give: (d: VoiceDecision) => Promise<void> } {
   const answer = new Subject<VoiceDecision>();
@@ -112,16 +138,20 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
   /** What POST /voice/look got, and its answer. */
   let pictures: (Routed & { look: string; image: string | null })[];
   let seen: Observable<VoiceDecision>;
+  /** What POST /voice/gist got; its answer is the text with "Gist: " in front. */
+  let gists: string[];
+  let aloud: FakeVoice;
   let makeSession: (o: SessionOptions) => FakeSession;
   const composer = { text: '', draft: () => composer.text, setDraft: (t: string) => (composer.text = t), addFiles: () => undefined };
   const chatService = {
     threadId: signal<string | null>('t1'),
     streaming: signal(false),
     pending: signal<PendingAction[]>([]),
-    send: vi.fn(async () => undefined),
+    messages: signal<ChatMessage[]>([]),
+    send: vi.fn(async (): Promise<void> => undefined),
     loadThreads: vi.fn(async () => undefined),
     stop: vi.fn(),
-    decide: vi.fn(async () => undefined),
+    decide: vi.fn(async (): Promise<void> => undefined),
     newChat: vi.fn(),
   };
 
@@ -140,6 +170,10 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
                 pictures.push(body);
                 return seen;
               }
+              if (url.endsWith('/voice/gist')) {
+                gists.push(body.text);
+                return of({ speak: `Gist: ${body.text}` });
+              }
               routed.push(body.text);
               bodies.push(body);
               return router(body);
@@ -148,6 +182,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
         },
         { provide: ChatService, useValue: chatService },
         { provide: GRID_VOICE_SESSION, useValue: async (o: SessionOptions) => makeSession(o) },
+        { provide: VOICE_OUTPUT, useValue: aloud.say },
       ],
     });
     const voice = TestBed.inject(VoiceService);
@@ -170,9 +205,13 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
     routed = [];
     bodies = [];
     pictures = [];
+    gists = [];
+    aloud = new FakeVoice();
     router = catalogue;
     makeSession = (o) => new FakeSession(o);
     chatService.pending.set([]);
+    chatService.messages.set([]);
+    chatService.streaming.set(false);
     vi.clearAllMocks();
   });
   afterEach(() => {
@@ -661,6 +700,172 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       say('what does it say', none('what does it say', { look: 'p1', look_at: 'camera' }));
       await vi.waitFor(() => expect(store.toast()?.text).toContain('The camera gave no picture'));
       expect(pictures.map((p) => p.image)).toEqual([null]);
+    });
+  });
+
+  describe('spoken replies (docs/voice-agent.md §9)', () => {
+    const TALKS: VoiceStatus = { ...GRID_VOICE, replies: true };
+    const answer = (say: string): VoiceDecision => ({ kind: 'none', text: 'how long is it', say, is_answer: true, speak: say });
+    /** One utterance on the stream, from its beginning to its decision. */
+    const says = (session: FakeSession, id: string, decision: VoiceDecision, text = decision.text) => {
+      session.emit({ type: 'speech_start', utterance_id: id });
+      session.emit({ type: 'speech_end', utterance_id: id });
+      session.emit({ type: 'final', utterance_id: id, text, decision });
+    };
+
+    it('reads what a decision has to say, and the server hears of it', async () => {
+      const { voice } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      expect(session.opts.start.replies).toBe(true);
+      says(session, 'u1', answer('It has 840 metres.'));
+      expect(aloud.texts).toEqual(['It has 840 metres.']);
+      expect(voice.speaking()).toBe(true);
+      expect(session.speaking).toEqual(['It has 840 metres.']);
+      aloud.said[0].finish();
+      await flush();
+      expect(voice.speaking()).toBe(false);
+      expect(session.speaking).toEqual(['It has 840 metres.', null]);
+      says(session, 'u2', ui('zoom in', 'Zooming in')); // what is seen is not said
+      expect(aloud.texts.length).toBe(1);
+    });
+
+    it('talking interrupts it: noise lets it go on, a command ends it, "stop" is not for a chat turn', async () => {
+      const { voice, store } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      says(session, 'u1', answer('A long answer.'));
+      const voiced = aloud.said[0];
+      says(session, 'u2', { kind: 'none', text: '' }, ''); // its own echo, or a cough
+      expect(voiced.log).toEqual(['volume 0.2', 'pause', 'volume 1', 'resume']);
+      session.emit({ type: 'speech_start', utterance_id: 'u3' });
+      session.emit({ type: 'partial', utterance_id: 'u3', text: 'stop' });
+      expect(voiced.log.at(-1)).toBe('pause');
+      session.emit({ type: 'final', utterance_id: 'u3', text: 'stop', decision: control('stop', 'cancel') });
+      expect(voiced.log.at(-1)).toBe('stop');
+      expect(voice.speaking()).toBe(false);
+      expect(store.toast()?.text ?? '').not.toContain('Nothing is running');
+      expect(voice.recognised()).toBe('Cancelled');
+      session.emit({ type: 'final', utterance_id: 'u4', text: 'stop', decision: control('stop', 'cancel') });
+      expect(store.toast()?.text).toContain('Nothing is running');
+    });
+
+    it('is switched off and on in words and with the button, and the choice is kept', async () => {
+      const { voice } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      says(session, 'u1', answer('First.'));
+      says(session, 'u2', control('be quiet', 'speak_off'));
+      expect(aloud.said[0].log.at(-1)).toBe('stop');
+      expect(voice.replies()).toBe(false);
+      expect(localStorage.getItem('gridplan.voiceReplies')).toBe('off');
+      says(session, 'u3', answer('Second.'));
+      expect(aloud.texts).toEqual(['First.']);
+      expect(voice.reply()?.text).toBe('Second.'); // it is on screen
+      says(session, 'u4', control('what did you say', 'repeat')); // asked for: read all the same
+      expect(aloud.texts).toEqual(['First.', 'Second.']);
+      says(session, 'u5', { ...control('talk to me', 'speak_on'), speak: 'I answer aloud now.' });
+      expect(aloud.texts.at(-1)).toBe('I answer aloud now.');
+      voice.setReplies(false);
+      expect(aloud.said.at(-1)?.log.at(-1)).toBe('stop');
+      expect(setup({ status: TALKS }).voice.replies()).toBe(false);
+    });
+
+    it('the microphone off, or a message sent, ends it; the last words are still answered', async () => {
+      const { voice } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      says(session, 'u1', answer('First.'));
+      voice.messageSent();
+      expect(aloud.said[0].log.at(-1)).toBe('stop');
+      says(session, 'u2', answer('Second.'));
+      session.emit({ type: 'speech_start', utterance_id: 'u3' });
+      voice.stop();
+      expect(aloud.said[1].log.at(-1)).toBe('stop');
+      session.emit({ type: 'final', utterance_id: 'u3', text: 'how long is it', decision: answer('Third.') });
+      expect(aloud.texts).toEqual(['First.', 'Second.', 'Third.']);
+    });
+
+    it('a stream that breaks, or an error in the place of words, does not leave the voice waiting', async () => {
+      const { voice } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      says(session, 'u1', answer('A long answer.'));
+      session.emit({ type: 'speech_start', utterance_id: 'u2' });
+      session.emit({ type: 'speech_end', utterance_id: 'u2' });
+      expect(aloud.said[0].log.at(-1)).toBe('pause');
+      session.emit({ type: 'error', code: 'engine_failed', message: 'no transcript' });
+      expect(aloud.said[0].log.at(-1)).toBe('resume');
+      session.emit({ type: 'speech_start', utterance_id: 'u3' });
+      session.emit({ type: 'partial', utterance_id: 'u3', text: 'and' });
+      expect(aloud.said[0].log.at(-1)).toBe('pause');
+      session.serverClose({ requested: false });
+      expect(aloud.said[0].log.at(-1)).toBe('resume');
+    });
+
+    it('reads the gist of a chat answer that was asked for by voice, and asks for the approval it needs', async () => {
+      const { voice } = setup({ status: TALKS });
+      await voice.start();
+      const session = FakeSession.all[0];
+      chatService.send.mockImplementationOnce(async () => chatService.messages.set([message('user', 'plan'), message('assistant', 'Planned.')]));
+      says(session, 'u1', { ...chat('plan it'), speak: 'One moment.' });
+      expect(aloud.texts).toEqual(['One moment.']);
+      await flush();
+      expect(gists).toEqual(['Planned.']);
+      expect(aloud.texts).toEqual(['One moment.', 'Gist: Planned.']);
+
+      chatService.send.mockImplementationOnce(async () => {
+        chatService.messages.update((m) => [...m, message('assistant', 'Delete it?')]);
+        chatService.pending.set([{ id: 'a1', tool: 'delete_feeder', arguments: {}, description: 'Delete the feeder' }]);
+      });
+      says(session, 'u2', chat('delete the feeder'));
+      await flush();
+      expect(gists[1]).toBe('Delete it?\n\nDo you approve it, yes or no?');
+      chatService.decide.mockImplementationOnce(async () => chatService.messages.update((m) => [...m, message('assistant', 'Deleted.')]));
+      says(session, 'u3', control('yes', 'confirm'));
+      await flush();
+      expect(aloud.texts.at(-1)).toBe('Gist: Deleted.');
+
+      chatService.send.mockImplementationOnce(async () => chatService.messages.update((m) => [...m, message('user', 'one more')]));
+      says(session, 'u4', chat('one more')); // cancelled: there is no answer
+      await flush();
+      voice.setReplies(false);
+      chatService.send.mockImplementationOnce(async () => chatService.messages.update((m) => [...m, message('assistant', 'Silent.')]));
+      says(session, 'u5', chat('and that'));
+      await flush();
+      expect(gists.length).toBe(3);
+    });
+
+    it('a click on Yes is answered aloud in a conversation only', async () => {
+      const { voice } = setup({ status: TALKS });
+      router = () => of({ ...ui('yes', 'Removed T R 7.'), speak: 'Removed T R 7.' });
+      await voice.answer('yes');
+      expect(aloud.texts).toEqual([]);
+      await voice.start();
+      await voice.answer('yes');
+      expect(aloud.texts).toEqual(['Removed T R 7.']);
+    });
+
+    it('browser speech: its own words do not stop it, others do, and the server is told what was being said', async () => {
+      const { voice } = setup({ status: { ...BROWSER, replies: true } });
+      await voice.start();
+      const rec = FakeRecognition.last!;
+      router = () => of(answer('S 7 is the longest line, 840 metres.'));
+      rec.hear('which line is the longest');
+      await flush();
+      const voiced = aloud.said[0];
+      expect(bodies[0].speaking).toBeUndefined();
+      rec.hear('is the longest line', false);
+      expect(voiced.log).toEqual([]);
+      const { answer: later, give } = held();
+      router = () => later;
+      rec.hear('zoom', false);
+      expect(voiced.log.at(-1)).toBe('pause');
+      rec.hear('zoom in');
+      await flush();
+      expect(bodies[1].speaking).toBe('S 7 is the longest line, 840 metres.');
+      await give(ui('zoom in', 'Zooming in'));
+      expect(voiced.log.at(-1)).toBe('stop');
     });
   });
 

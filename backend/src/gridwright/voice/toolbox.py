@@ -30,7 +30,7 @@ from gridwright.voice.drawing.errors import DrawError, QuestionError
 from gridwright.voice.drawing.state import Pending, Undone, Waiting
 from gridwright.voice.drawing.wording import as_said
 from gridwright.voice.facts import Fact, Facts
-from gridwright.voice.models import Asks, LookAt, VoiceDecision
+from gridwright.voice.models import Asks, ControlName, LookAt, VoiceDecision
 from gridwright.voice.selectors import (
     KIND_WORDS,
     KINDS,
@@ -80,6 +80,12 @@ NO_CAMERA = "I have no camera to look through here"
 TURN_IT_ON = "That needs the camera. Turn it on?"  # no "off" in it: "yes, turn it off" must not be a yes
 NOT_SEEN = "I can't look at the camera's picture right now. Try again in a minute"
 KV_MAX = 800.0
+# What is asked of the app's own voice -> the control that does it, and what the app shows.
+REPLIES: dict[str, tuple[ControlName, str]] = {
+    "repeat": ("repeat", "Once more"),
+    "silent": ("speak_off", 'Replies are silent. Say "talk to me" to hear them'),
+    "aloud": ("speak_on", "I answer aloud now"),
+}
 
 Elements = Callable[[str | None], Awaitable[list[Element]]]  # a feeder's elements
 FactsOf = Callable[[str | None], Awaitable[Facts | None]]  # what is known of a feeder
@@ -129,12 +135,19 @@ class Plan:
     facts: list[Fact] = field(default_factory=list)  # everything looked up so far
     goes_on: bool = False  # the last reply looked something up: the model decides again, with the facts
     look: str | None = None  # what the model wants to see; it decides again with the picture
+    control: ControlName | None = None  # for the browser: what its voice is to do
     look_at: LookAt = "screen"
 
     @property
     def empty(self) -> bool:
         return not (
-            self.actions or self.chat_text or self.answer or self.question or self.problems or self.look
+            self.actions
+            or self.chat_text
+            or self.answer
+            or self.question
+            or self.problems
+            or self.look
+            or self.control
         )
 
 
@@ -597,7 +610,7 @@ class ToolBox:
         named = CAMERA_NAMED.search(heard)
         if not named and self.screen.camera != "on":
             return "screen"
-        return "clip" if _TRACED.search(heard) else "camera" if named or _HELD_UP.search(heard) else "screen"
+        return shown(heard) if named or _HELD_UP.search(heard) or _TRACED.search(heard) else "screen"
 
     def _camera(self, plan: Plan) -> bool:
         """Whether the camera is on, or goes on: at once for words that name it; for any others the user is asked first, and
@@ -667,6 +680,12 @@ class ToolBox:
         if text:
             plan.answer = text[:TEXT_MAX]
 
+    async def _t_replies(self, plan: Plan, args: dict[str, Any]) -> None:
+        wanted = REPLIES.get(str(args.get("how") or "").strip().lower())
+        if wanted is not None:
+            plan.control, says = wanted
+            plan.says.append(says)
+
     async def _t_nothing(self, plan: Plan, args: dict[str, Any]) -> None:
         plan.no_request = True
 
@@ -680,6 +699,11 @@ class ToolBox:
         request = str(args.get("request") or "").strip()
         if request:
             plan.chat_text = request[:2000]
+
+
+def shown(heard: str) -> LookAt:
+    """What of the camera the words are about: its last seconds when something is traced, else what it shows now."""
+    return "clip" if _TRACED.search(heard) else "camera"
 
 
 def _feeder_wordings(said: str) -> list[str]:

@@ -111,6 +111,9 @@ def test_v1_coverage() -> None:
         "dictate_off",
         "new_chat",
         "help",
+        "speak_on",
+        "speak_off",
+        "repeat",
     }
 
 

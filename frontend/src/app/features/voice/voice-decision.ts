@@ -13,19 +13,26 @@ export interface VoiceTarget {
   /** Send a chat message; `model` overrides the composer's choice for this message only. */
   sendChat(text: string, model: string | null): void;
   stopListening(): void;
-  /** Cancel the running chat turn; false when nothing was running. */
+  /** Cancel the running chat turn, and what is being read aloud; false when there was neither. */
   cancelTurn(): boolean;
   /** Approve or reject the oldest pending approval; false when none is waiting. */
   decideApproval(approve: boolean): boolean;
   setMode(mode: VoiceMode): void;
   newChat(): void;
   openHelp(): void;
+  /** Read the replies aloud from now on, or not. */
+  speakReplies(on: boolean): void;
+  /** Read the last reply once more; false when there was none. */
+  repeatReply(): boolean;
   /** Add text to the composer's draft without sending it. */
   dictate(text: string): void;
 }
 
 /** Controls that still work in dictate mode (everything else said is dictated). */
 const DICTATE_CONTROLS = new Set(['dictate_off', 'stop']);
+
+/** What is asked of the app's own voice; it may come along with anything else ("zoom in and be quiet"). */
+const OWN_VOICE = new Set(['speak_on', 'speak_off', 'repeat']);
 
 /** A control that is carried out even in dictate mode ("stop dictation", "stop listening"). */
 function isDictateControl(decision: VoiceDecision): boolean {
@@ -58,6 +65,7 @@ export function applyDecision(decision: VoiceDecision, mode: VoiceMode, target: 
   const say = decision.say?.trim() ?? '';
   const answers = !!decision.is_answer && !!say;
   if (answers) target.answer(say, heard);
+  if (decision.kind !== 'control' && !decision.low_confidence && OWN_VOICE.has(decision.control ?? '')) control(decision, target);
   if (decision.kind === 'none') {
     if (say && !answers) target.notify(say, decision.failed ? 'error' : 'info');
     return null;
@@ -137,6 +145,16 @@ function control(decision: VoiceDecision, target: VoiceTarget): string | null {
     case 'help':
       target.openHelp();
       return say || 'What can I say?';
+    case 'speak_on':
+    case 'speak_off':
+      target.speakReplies(decision.control === 'speak_on');
+      return say || (decision.control === 'speak_on' ? 'Replies are read aloud' : 'Replies are silent');
+    case 'repeat':
+      if (!target.repeatReply()) {
+        target.notify('There is nothing to repeat yet', 'info');
+        return null;
+      }
+      return say || 'Once more';
     default:
       return null;
   }

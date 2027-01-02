@@ -1,7 +1,7 @@
 [project]
 name = "gridwright-voice"
 version = "0.1.0"
-description = "Gridwright Voice: the speech service for voice control of Gridwright (streaming speech-to-text with VAD, OpenAI-compatible transcription)"
+description = "Gridwright Voice: the speech service for voice control of Gridwright (streaming speech-to-text with VAD and end-of-turn detection, text-to-speech, OpenAI-compatible endpoints)"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.12"
@@ -15,8 +15,8 @@ dependencies = [
 
 [project.optional-dependencies]
 api = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "httpx>=0.28", "python-multipart>=0.0.18"]
-stt = ["faster-whisper>=1.1"]         # brings ctranslate2, onnxruntime (Silero VAD), av (file decoding), huggingface-hub
-tts = ["kokoro-onnx>=0.4"]            # V3 placeholder: spoken replies; no code depends on it yet
+# brings ctranslate2, av (file decoding), huggingface-hub, and onnxruntime (Silero VAD, Smart Turn, the voice)
+stt = ["faster-whisper>=1.1"]
 dev = ["pytest>=8.3", "pytest-asyncio>=0.25", "ruff>=0.8", "mypy>=1.13", "jsonschema>=4.21"]
 
 [project.scripts]

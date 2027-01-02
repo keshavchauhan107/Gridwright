@@ -29,7 +29,7 @@
 # number slot), `panel` one of the panels (close_panel also "all").
 # Bump `version` whenever commands change.
 
-version: "2026.12.6"
+version: "2026.12.7"
 
 vocabulary: [busbar, feeder, breaker, isolator, RMU, CT, PT, "11 kV", transformer, fuse, recloser, sectionaliser,
              schematic, SLD, load flow, hosting capacity, overlay, findings, hierarchy, substation]
@@ -406,11 +406,42 @@ commands:
   - id: control.stop
     kind: control
     control: stop
-    patterns: ["stop listening", "(stop|turn off|switch off|mute|disable) (the )?(mic|microphone|voice( control| input)?)",
-               "(mic|microphone|voice) off", "stop voice( control| input)?", "go to sleep", "mute"]
+    patterns: ["stop listening", "(stop|turn off|switch off|mute|disable) (the )?(mic|microphone|voice (control|input))",
+               "(mic|microphone) off", "stop voice( control| input)?", "go to sleep", "mute"]
     examples: ["stop listening", "turn off the mic", "mute the microphone", "mic off", "stop voice control",
                "go to sleep", "mute"]
     say: Stopped listening
+
+  # The replies, read aloud or not. "The voice" is the app's; "voice control" and "the mic" (above) are the user's.
+  - id: replies.off
+    kind: control
+    control: speak_off
+    patterns: ["((be|stay|keep) )?(quiet|silent)", "(silence|shut up|hush)",
+               "(stop|don't|do not) (talk|talking|speak|speaking)( to me| aloud| out loud)?",
+               "(turn off|switch off|mute|disable|stop) (the |your )?(voice|sound|spoken|replies|answers)( replies| answers| output)?",
+               "((turn|switch) )?(the |your )?(voice|sound|replies|answers)( replies| answers)? off",
+               "(stop|don't|do not) (read|reading)( me)?( the| your)?( answers| replies)?( aloud| out| out loud| to me)?"]
+    examples: ["be quiet", "hush", "stop talking", "turn off the voice", "voice replies off", "don't read the answers aloud"]
+    say: Replies are silent. Say "talk to me" to hear them
+
+  - id: replies.on
+    kind: control
+    control: speak_on
+    patterns: ["(talk|speak|answer|reply)( to| with)? me( aloud| out loud)?", "(talk|speak|answer|reply) (aloud|out loud)",
+               "unmute( yourself| the (voice|sound))?",
+               "(turn on|switch on|enable) (the |your )?(voice|sound|spoken)( replies| answers| output)?",
+               "((turn|switch) )?(the |your )?(voice|sound|replies|answers)( replies| answers)? on",
+               "read( me)?( the| your)? (answers|replies)( to me)?( aloud| out| out loud)?"]
+    examples: ["talk to me", "answer aloud", "unmute", "turn on the voice", "voice replies on", "read the answers aloud"]
+    say: I answer aloud now
+
+  - id: replies.repeat
+    kind: control
+    control: repeat
+    patterns: ["(say|repeat) (that|it|the (question|answer))( again| once more| one more time)?", "come again",
+               "what did you (say|ask)( again)?"]
+    examples: ["say that again", "repeat the question", "come again", "what did you say"]
+    say: Once more
 
   # After control.stop, so "stop listening" and "stop the mic" stay stop.
   - id: control.cancel

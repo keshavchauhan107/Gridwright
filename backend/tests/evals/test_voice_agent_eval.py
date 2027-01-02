@@ -14,6 +14,7 @@ Live only: ``GRIDWRIGHT_EVAL_VOICE_LIVE=1`` runs every item of a set with the re
   what the item lists; where only a picture can tell, the model has to ask for one.
 * ``camera`` and ``camera_holdout``: the same feeder, in a browser that has a camera. What it shows is a drawn picture
   (pictures.py); the decision that follows from it is compared.
+* ``talk`` and ``talk_holdout``: what is asked of the app's own voice, and small talk.
 
 ``GRIDWRIGHT_EVAL_VOICE_ONLY=<pattern>`` runs only the sentences that match it.
 
@@ -96,6 +97,11 @@ class Recording:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.gateway, name)
 
+    @property
+    def tries(self) -> int:
+        """What went out under the free limit, with the requests a provider refused and another model then answered."""
+        return sum(int(s.get("free_today") or 0) for s in self.gateway.key_stats())
+
     async def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
         on_audio = any(p["type"] == "input_audio" for p in messages[1]["content"])
         role = kwargs["role"] if kwargs.get("role") == "voice_look" else "voice" if on_audio else "voice_text"
@@ -140,6 +146,8 @@ def matches(
         if decision.kind != ("ui" if actions and not expected.get("kind") else expected.get("kind", "ui")):
             return False
         if "actions" in expected and decision.actions != actions:
+            return False
+        if "control" in expected and decision.control != expected["control"]:
             return False
         if expected.get("is_answer") and not decision.is_answer:
             return False
@@ -316,7 +324,7 @@ async def test_the_reference_calls_of_the_sets_do_something(
     assert idling == []
 
 
-@pytest.mark.parametrize("name", ["holdout", "draw_holdout", "ask_holdout", "camera_holdout"])
+@pytest.mark.parametrize("name", ["holdout", "draw_holdout", "ask_holdout", "camera_holdout", "talk_holdout"])
 def test_the_held_out_sets_are_not_in_the_prompts(name: str) -> None:
     held_out = [i["said"] for i in load(name)["items"]]
     prompts = SYSTEM_PROMPT + LOOK_PROMPT + CAMERA_PROMPT + CAMERA_LOOK_PROMPT
@@ -359,7 +367,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
         rt, screen = case.rt, case.screen
         wav = Path(AUDIO_DIR, f"item_{index:02d}.wav") if AUDIO_DIR else None
         heard = item["said"]
-        recording.calls, sent = [], recording.requests
+        recording.calls, sent, tries = [], recording.requests, recording.tries
         old = before.get(item["said"], {})
         first, task = None, None
         early_ms = None
@@ -411,7 +419,7 @@ async def test_voice_agent_command_set(services: Services, cyme_result: CymeImpo
         )
         if drawing:
             await rt.aclose()
-        await asyncio.sleep(PACE_S * (recording.requests - sent))
+        await asyncio.sleep(PACE_S * max(recording.requests - sent, recording.tries - tries))
     await gateway.close()
     early = [r for r in rows if r["early"]]
     read = sorted(

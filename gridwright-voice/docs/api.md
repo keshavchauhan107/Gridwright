@@ -8,9 +8,10 @@ WebSocket). `/health` is never rejected; when it is given a key it reports wheth
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/health` | optional `X-API-Key` header or `api_key` query | `{status: ok\|degraded, version, model, device, compute_type, loaded, auth: not_required\|ok\|invalid, vad, language, inference_ms, partials, sessions, max_sessions, error}` |
+| GET | `/health` | optional `X-API-Key` header or `api_key` query | `{status: ok\|degraded, version, model, device, compute_type, loaded, auth: not_required\|ok\|invalid, vad, turn_detection, voice, language, inference_ms, partials, sessions, max_sessions, error}` |
 | GET | `/v1/models` | — | `{object: "list", data: [{id, object: "model", owned_by, active, loaded, cached}]}` |
 | POST | `/v1/audio/transcriptions` | multipart: `file`, `model`, `language`, `prompt`, `response_format`, `temperature`, `hotwords` | `json`: `{text}`; `text`: text/plain; `verbose_json`: `{task, language, duration, text, segments[], model, latency_ms}` |
+| POST | `/v1/audio/speech` | JSON: `input`, `voice`, `response_format`, `speed`, `language`, `model` | `wav` or `pcm`, see below |
 | WS | `/v1/stream` | see below | events, see below |
 
 ## `GET /health`
@@ -23,11 +24,13 @@ the key the request carried, so a misconfigured key is diagnosed here instead of
 `not_required` (no `GRIDWRIGHT_VOICE_API_KEY` set), `ok` (the key matches), `invalid` (a key is set and the request's is
 missing or wrong). `inference_ms` is the moving average of one engine call (seeded by the warm-up at startup when
 `GRIDWRIGHT_VOICE_PRELOAD=true`); `partials` says whether partials are currently sent (the engine answers within
-`GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS`).
+`GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS`). `turn_detection` is the model that finds the end of a turn, `null` while silence alone
+decides. `voice` is `{model, state, name, error}`; its state is `idle` until somebody asks for speech.
 
 ```
 {"status": "ok", "version": "0.1.0", "model": "base", "device": "cpu", "compute_type": "int8", "loaded": true,
- "auth": "not_required", "vad": "silero", "language": "en", "inference_ms": 702, "partials": false,
+ "auth": "not_required", "vad": "silero", "turn_detection": "smart-turn-v3.2",
+ "voice": {"model": "supertonic-3", "state": "ready", "name": "F3", "error": null}, "language": "en", "inference_ms": 702, "partials": false,
  "sessions": 0, "max_sessions": 4, "error": null}
 ```
 
@@ -45,6 +48,22 @@ missing or wrong). `inference_ms` is the moving average of one engine call (seed
 
 Errors: 400 `bad_audio` (not decodable), 401 `unauthorised`, 413 `too_large`, 422 `invalid_request` (missing or
 empty file, bad option), 500 `transcription_failed`, 503 `engine_unavailable`.
+
+## `POST /v1/audio/speech` (OpenAI-compatible)
+
+| Field | Notes |
+|---|---|
+| `input` | Required: the text, up to 4,096 characters. It is read as written: the client spells out what is to be spelt. |
+| `voice` | `F1` to `F5`, `M1` to `M5`; default `GRIDWRIGHT_VOICE_TTS_VOICE`. Unknown → 422. |
+| `response_format` | `wav` (default; whole) or `pcm`: 16-bit little-endian mono samples, sent phrase by phrase while the next one is made. Their rate is in `X-Sample-Rate` (44100). |
+| `speed` | 0.7 to 2; default `GRIDWRIGHT_VOICE_TTS_SPEED`. |
+| `language` | Gridwright Voice extension: a language code; default: read off the script of the text. |
+| `model` | Accepted for OpenAI clients and ignored. |
+
+The first request loads the voice, and the very first one downloads it (0.4 GB). While there is none, and with
+`GRIDWRIGHT_VOICE_TTS=off`, the answer is 503 `engine_unavailable`, and a client does without. Also: 422 `invalid_request` (nothing to
+say in the text), 500 `speech_failed`. **A client has to say that the voice is a computer's**: the model's licence asks for it
+(`models.md`, section 8).
 
 ## `WS /v1/stream`
 
@@ -69,7 +88,7 @@ Service → client:
 | `speech_start` | `utterance_id`, `at_ms` | Once speech has lasted `GRIDWRIGHT_VOICE_MIN_SPEECH_MS`; `at_ms` is the onset on the stream's audio clock. |
 | `partial` | `utterance_id`, `text` | Every `GRIDWRIGHT_VOICE_PARTIAL_INTERVAL_MS` of speech (0 = off). Best effort: skipped while one is running or while the engine is slower than the interval; never empty, never repeated unchanged, never after its final. |
 | `speech_end` | `utterance_id`, `start_ms`, `end_ms` | As soon as the end of an utterance is detected (the same moments as the final below), **before** transcription. Where the utterance's audio lies on the stream's audio clock: `start_ms` is the onset minus the 300 ms pre-roll, `end_ms - start_ms` the length of the audio the engine transcribes. A client that keeps the audio it sent can cut out exactly that clip (the main app's voice agent hears it). Always followed by the utterance's `final`, or by an `error` if transcription fails. |
-| `final` | `utterance_id`, `text`, `language`, `audio_ms`, `latency_ms`, `avg_logprob`, `no_speech_prob`, `start_ms`, `end_ms` | After `GRIDWRIGHT_VOICE_SILENCE_MS` of silence, at `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S`, or on `stop`. Always sent, in utterance order. `text` may be empty (noise). `latency_ms` is the service's time from detecting the end to sending (queue + inference); the user also waits the silence. `avg_logprob` / `no_speech_prob` are `null` when nothing was recognised. `start_ms` / `end_ms` as in `speech_end` (`end_ms - start_ms = audio_ms`). |
+| `final` | `utterance_id`, `text`, `language`, `audio_ms`, `latency_ms`, `avg_logprob`, `no_speech_prob`, `start_ms`, `end_ms` | When the turn is over (`TURN_DETECTION` below) or after `GRIDWRIGHT_VOICE_SILENCE_MS` of silence, at `GRIDWRIGHT_VOICE_MAX_UTTERANCE_S`, or on `stop`. Always sent, in utterance order. `text` may be empty (noise). `latency_ms` is the service's time from detecting the end to sending (queue + inference); the user also waits the silence. `avg_logprob` / `no_speech_prob` are `null` when nothing was recognised. `start_ms` / `end_ms` as in `speech_end` (`end_ms - start_ms = audio_ms`). |
 | `error` | `code`, `message` | See below. |
 
 Utterance ids are `u1`, `u2`, ... per session. Events of two utterances can interleave (`speech_start` of `u2` before
@@ -112,11 +131,16 @@ main app's side.
 | `VAD_THRESHOLD` | `0.5` | Speech probability that starts or continues speech (silence below threshold − 0.15) |
 | `ENERGY_THRESHOLD_DB` | `-45` | Level for the energy detector |
 | `PARTIAL_INTERVAL_MS` | `600` | Partial every N ms of speech; `0` = off |
-| `SILENCE_MS` | `500` | Silence that ends an utterance |
+| `SILENCE_MS` | `500` | Silence that ends an utterance, when no turn detector says otherwise |
+| `TURN_DETECTION` | `auto` | `auto`: Smart Turn (9 MB, downloaded at the first start) hears after `TURN_MS` of silence whether the speaker is done; `off`: silence only |
+| `TURN_MS`, `PAUSE_MS` | `250`, `1500` | When it is asked, and the silence that ends what it took for unfinished |
+| `TURN_THRESHOLD` | `0.7` | How sure it has to be, of a yes or of a no; in between `SILENCE_MS` decides (`models.md`, section 7) |
 | `MIN_SPEECH_MS` | `120` | Speech needed before `speech_start` (shorter blips are ignored; `models.md`, section 5) |
 | `MAX_UTTERANCE_S` | `15` | Longest utterance before it is cut (the next one continues) |
 | `SAMPLE_RATE` | `16000` | Rate of stream audio when `start` gives no `sample_rate` (8000–48000; the engine always runs at 16 kHz and other rates are resampled) |
 | `MAX_SESSIONS` | `4` | Concurrent streams |
+| `TTS` | `auto` | `auto`: the voice loads when somebody asks for speech, and is downloaded the first time (0.4 GB); `off`: none |
+| `TTS_VOICE`, `TTS_SPEED`, `TTS_STEPS` | `F3`, `1.05`, `5` | The voice, its speed, and how much work goes into a phrase (more: clearer and slower; `models.md`, section 8) |
 
 ## CLI (`gridwright_voice`)
 
@@ -124,6 +148,7 @@ main app's side.
 |---|---|
 | `serve [--host --port]` | Run the API (uvicorn). |
 | `transcribe FILE [--model --device --language --prompt --hotwords --json]` | One file; prints the text (and timings on stderr). |
+| `say TEXT [--out --voice --speed --steps]` | Reads a text aloud into a WAV file. |
 | `models list` | Known models, which one `auto` picks here, which are downloaded. |
 | `models pull NAME` | Download a model into `GRIDWRIGHT_VOICE_MODELS_DIR` (always asks the hub, so it also completes an interrupted download). |
 | `check [--model --device]` | Device, resolved model, package versions, VAD, whether the model files are already local (`found locally (cache: path)` or `not found locally: downloading`); loads the model and runs a test transcription. |
@@ -138,3 +163,4 @@ main app's side.
 | 2026-12-20 | Review fixes (F2, F10): `/health` takes an optional `X-API-Key` / `api_key` and answers `auth: not_required \| ok \| invalid` (never rejected; `loaded` documented); errors that close a stream are logged at warning (`stream_failed`: code, message, close code); models load from `GRIDWRIGHT_VOICE_MODELS_DIR` without a hub request and download only when missing; `check` reports whether the model files were found locally; `serve --port/--host` also apply to the settings, so the `ready` log line shows the real port |
 | 2026-12-25 | V4 (`../../docs/voice-agent.md` §12): new event `speech_end {utterance_id, start_ms, end_ms}`, sent when the end of an utterance is detected and before transcription; `final` gains `start_ms` / `end_ms`. Lets the main app send the utterance audio to its voice agent while Whisper transcribes. Still speech only: no model or grid knowledge here |
 | 2026-12-27 | New setting `RAISE_PRIORITY`; `CPU_THREADS` 0 is one per core; `BEAM_SIZE` 5, for the second pass only; `MIN_SPEECH_MS` 120 |
+| 2026-12-28 | V4.6 (`../../docs/voice-agent.md`): `POST /v1/audio/speech` and the settings `TTS*`; the end of a turn (`TURN_*`, `PAUSE_MS`); `turn_detection` and `voice` in `/health`; error `speech_failed`; the command `say` |

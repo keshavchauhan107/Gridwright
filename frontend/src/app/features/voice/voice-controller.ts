@@ -11,7 +11,9 @@ import type { ClosedInfo, EngineUnavailable, GridVoiceSession, SessionOptions, S
 import { LiveDraft } from './live-draft';
 import { buildScreenContext } from './screen-context';
 import { screenPicture } from './screen-picture';
+import { Speaker, VoiceOutput, isEcho } from './speaker';
 import { VoiceMode, VoiceTarget, applyDecision, chatFallback, typesIntoDraft } from './voice-decision';
+import { AppVoice } from './voice-output';
 import { VoiceService, fallbackNotice, hasBrowserSpeech } from './voice.service';
 
 /** Screen changes are sent to the stream at most this often. */
@@ -27,9 +29,15 @@ export const STALE_AFTER_SEND_MS = 1500;
  * for POST /voice/look: the model that reads pictures, then one that answers without.
  */
 const ROUTE_TIMEOUT_MS = 45_000;
+/** POST /voice/gist: what to hear of a chat answer. No model is asked. */
+const GIST_TIMEOUT_MS = 10_000;
+/** The longest chat answer it takes. */
+const GIST_MAX_CHARS = 100_000;
+/** Browser speech has one utterance at a time, and no name for it. */
+const BROWSER_UTTERANCE = 'browser';
 
 /** What the controller uses of a GridVoiceSession (tests pass a fake). */
-export type VoiceSession = Pick<GridVoiceSession, 'open' | 'stop' | 'close' | 'sendContext'>;
+export type VoiceSession = Pick<GridVoiceSession, 'open' | 'stop' | 'close' | 'sendContext' | 'sendSpeaking'>;
 
 /**
  * How a decision is applied: the phrase as routed, its Gridwright Voice utterance, whether its session was stopped by a
@@ -42,6 +50,8 @@ export interface ApplyOptions {
   mode?: VoiceMode;
   /** A Yes / No button, for the question shown: never the approval of something else. */
   button?: boolean;
+  /** Browser speech: what the app was reading aloud, which may have got into the words. */
+  speaking?: string | null;
 }
 
 /** Makes the stream session; the default loads the capture and stream code lazily, tests provide a fake. */
@@ -49,6 +59,9 @@ export const GRID_VOICE_SESSION = new InjectionToken<(opts: SessionOptions) => P
   providedIn: 'root',
   factory: () => async (opts) => new (await import('./gridwright-voice-session')).GridVoiceSession(opts),
 });
+
+/** Reads a reply aloud; tests provide a fake. */
+export const VOICE_OUTPUT = new InjectionToken<VoiceOutput>('VoiceOutput', { providedIn: 'root', factory: () => new AppVoice().say });
 
 /**
  * The voice engines and what a recognised sentence does (docs/voice-control.md §3, §6, §7.1). Loaded lazily by
@@ -67,6 +80,9 @@ export const GRID_VOICE_SESSION = new InjectionToken<(opts: SessionOptions) => P
  * A decision with `look` is not complete: the voice agent wants to see the screen, or what the user shows to the camera.
  * Once its actions are on screen a picture of that goes to POST /voice/look, and the answer is carried out like any
  * decision, unless something else was said in the meantime.
+ *
+ * What a decision has to `speak` is read aloud (`Speaker`), and so is the gist of a chat answer that was asked for by
+ * voice. Talking interrupts it.
  */
 @Injectable({ providedIn: 'root' })
 export class VoiceController {
@@ -88,6 +104,8 @@ export class VoiceController {
 
   /** The picture the voice agent looks at (`VoiceDecision.look`), until it has answered or something else is said. */
   readonly looking = signal<{ id: string; at: LookAt } | null>(null);
+  /** Reads the replies aloud; the server hears of it, to know the voice from the user. */
+  readonly speaker = new Speaker(inject(VOICE_OUTPUT), (text, playedMs) => this.session?.sendSpeaking(text, playedMs));
 
   private readonly streaming = signal(false);
   private readonly streamPartial = signal('');
@@ -96,7 +114,7 @@ export class VoiceController {
   /** Dictation into the composer, live. */
   private readonly live = new LiveDraft(() => this.voice.composer);
   /** The decision being applied right now (its phrase's live words are replaced by what it types, or removed). */
-  private applying: { phrase: string; utterance?: string; typed: boolean; looked: boolean } | null = null;
+  private applying: { phrase: string; utterance?: string; typed: boolean; looked: boolean; spoke: boolean } | null = null;
   /** The actions carried out last; done when they are on screen. */
   private shown: Promise<unknown> = Promise.resolve();
   /** Sessions stopped by a send in dictate mode: their remaining finals were said before the send and are dropped. */
@@ -147,10 +165,12 @@ export class VoiceController {
   }
 
   /**
-   * Stop listening. With Gridwright Voice the last utterance is still flushed and carried out: the stream stays open
-   * ("Finishing…") until the server closes it; stop() again during that wait closes it at once.
+   * Stop listening, and reading aloud. With Gridwright Voice the last utterance is still flushed and carried out: the
+   * stream stays open ("Finishing…") until the server closes it; stop() again during that wait closes it at once.
    */
   stop(): void {
+    this.speaker.hush();
+    this.speaker.nobodySpeaks();
     this.startTicket++;
     this.voice.connecting.set(false);
     this.stopSession(false);
@@ -186,14 +206,16 @@ export class VoiceController {
     const mode = opts.mode ?? this.voice.mode();
     this.routing = this.routing
       .catch(() => undefined) // what went wrong with the sentence before was reported there
-      .then(async () => this.apply(await this.decide(said, mode), { ...opts, said, mode }));
+      .then(async () => this.apply(await this.decide(said, mode, opts.speaking ?? null), { ...opts, said, mode }));
     return this.routing;
   }
 
   /** The server's decision for a sentence on the screen as it is now. Dictated words never reach the voice agent there. */
-  private async decide(said: string, mode: VoiceMode): Promise<VoiceDecision> {
+  private async decide(said: string, mode: VoiceMode, speaking: string | null): Promise<VoiceDecision> {
     const context = buildScreenContext(this.store);
-    const body = { text: said, context, thread_id: this.chat.threadId(), session_id: this.sessionId, mode };
+    const body = {
+      text: said, context, thread_id: this.chat.threadId(), session_id: this.sessionId, mode, ...(speaking ? { speaking } : {}),
+    };
     try {
       return await firstValueFrom(this.http.post<VoiceDecision>(`${API}/voice/route`, body).pipe(timeout(ROUTE_TIMEOUT_MS)));
     } catch (err) {
@@ -213,6 +235,9 @@ export class VoiceController {
   apply(decision: VoiceDecision, opts: ApplyOptions = {}): void {
     const phrase = (opts.said ?? decision.text ?? '').trim();
     const mode = opts.mode ?? this.voice.mode();
+    // noise, or the app's own voice: it goes on where it was
+    const nothing = decision.kind === 'none' && !decision.speak && !decision.look;
+    const spoke = this.speaker.userDone(opts.utterance ?? BROWSER_UTTERANCE, nothing, decision.text ?? '');
     if (mode === 'command') this.voice.asks(decision); // dictated words leave an open question as it is
     if (opts.button && decision.kind === 'control') {
       this.store.notify('That question is no longer open. Say again what you want', 'info');
@@ -222,7 +247,7 @@ export class VoiceController {
       this.live.drop(phrase, opts.utterance);
       return;
     }
-    const applying = { phrase, utterance: opts.utterance, typed: false, looked: this.looking() !== null };
+    const applying = { phrase, utterance: opts.utterance, typed: false, looked: this.looking() !== null, spoke };
     if (mode === 'command' && (decision.kind !== 'none' || decision.say || decision.look)) {
       this.looking.set(null); // something was said, not only a cough: what was asked before is over
       this.voice.showReply(null);
@@ -235,7 +260,33 @@ export class VoiceController {
     } finally {
       this.applying = null;
     }
+    // a click is answered aloud only in the middle of a conversation
+    if (decision.speak) this.reply(decision.speak, !opts.button || this.listening());
     if (decision.look) void this.look(decision.look, decision.look_at ?? 'screen');
+  }
+
+  private reply(text: string, aloud = true): void {
+    if (aloud && this.voice.replies()) this.speaker.say(text);
+    else this.speaker.keep(text);
+  }
+
+  /** Ask the assistant what was said by voice, and read the gist of its answer: all of it is in the chat. */
+  private async ask(text: string, model: string | null): Promise<void> {
+    const waiting = this.chat.pending().length;
+    await this.chat.send(text, [], { model });
+    void this.chat.loadThreads();
+    await this.readAnswer(this.chat.pending().length > waiting);
+  }
+
+  /** `approval`: the assistant wants to do something and waits for a yes, which may be said. */
+  private async readAnswer(approval = false): Promise<void> {
+    const answer = this.chat.messages().at(-1);
+    if (answer?.role !== 'assistant' || !this.voice.replies() || !this.voice.canReply()) return; // cancelled, or silent
+    const text = answer.content.slice(0, GIST_MAX_CHARS) + (approval ? '\n\nDo you approve it, yes or no?' : '');
+    try {
+      const gist = await firstValueFrom(this.http.post<{ speak: string }>(`${API}/voice/gist`, { text }).pipe(timeout(GIST_TIMEOUT_MS)));
+      if (gist.speak) this.reply(gist.speak);
+    } catch { /* it is in the chat */ }
   }
 
   /** Send the picture a decision asked for, once its actions are on screen, and carry out what is made of it. */
@@ -277,6 +328,7 @@ export class VoiceController {
         url: streamUrl(),
         start: {
           context, thread_id: this.chat.threadId(), session_id: this.sessionId, mode: this.voice.mode(),
+          replies: this.voice.replies() && this.voice.canReply(),
           ...(language ? { language } : {}),
         },
         onEvent: (e) => this.onStreamEvent(session, e),
@@ -307,6 +359,8 @@ export class VoiceController {
       return true;
     }
     this.lastContext = JSON.stringify({ context, mode: this.voice.mode() });
+    const aloud = this.speaker.aloud();
+    if (aloud) session.sendSpeaking(aloud.text, aloud.playedMs);
     this.streaming.set(true);
     return true;
   }
@@ -344,13 +398,18 @@ export class VoiceController {
   private onStreamEvent(session: VoiceSession, e: StreamEvent): void {
     const current = this.session === session && this.streaming();
     switch (e.type) {
+      case 'speech_start':
+        if (current && e.utterance_id) this.speaker.userSpeaks(e.utterance_id);
+        break;
       case 'partial':
         if (!current) break;
+        if (e.text && e.utterance_id) this.speaker.userSaid(e.utterance_id);
         this.streamPartial.set(e.text ?? '');
         if (this.voice.mode() === 'dictate') this.live.interim(e.text ?? '', e.utterance_id); // the words appear as spoken
         break;
       case 'speech_end':
         this.saidAt = Date.now();
+        this.speaker.userPauses();
         // the end of what was said: the voice agent and Whisper are on it (command mode: the voice line shows it)
         if (current && this.voice.mode() !== 'dictate') this.streamPartial.set('Working…');
         break;
@@ -366,9 +425,11 @@ export class VoiceController {
         const opts: ApplyOptions = { stale: this.stoppedBySend.has(session), utterance: e.utterance_id };
         if (e.decision) this.apply(e.decision, { ...opts, said: e.text });
         else if (e.text?.trim()) void this.route(e.text, opts);
+        else this.speaker.userDone(e.utterance_id, true);
         break;
       }
       case 'error':
+        this.speaker.nobodySpeaks(); // there may be no `final` for what was said
         if (e.code !== 'engine_unavailable') this.store.notify(e.message || 'Gridwright Voice reported an error', 'error');
         break;
     }
@@ -381,6 +442,7 @@ export class VoiceController {
     this.streaming.set(false);
     this.finishing.set(false);
     this.streamPartial.set('');
+    this.speaker.nobodySpeaks();
     this.live.keep(); // partial words that never got their final stay as typed
     if (info.unavailable) {
       // the speech service went away: carry on with the browser's speech recognition
@@ -420,13 +482,18 @@ export class VoiceController {
     const dictating = () => this.voice.mode() === 'dictate';
     const input: VoiceInput = new VoiceInput({
       // with base '' and no kept segments, `text` receives exactly the words in progress
-      text: (words) => this.live.interim(dictating() ? words : ''),
+      text: (words) => {
+        this.live.interim(dictating() ? words : '');
+        if (!words || isEcho(words, this.speaker.recent())) return;
+        this.speaker.userSpeaks(BROWSER_UTTERANCE);
+        this.speaker.userSaid(BROWSER_UTTERANCE);
+      },
       base: () => '',
       error: (message) => this.browserError(input, message),
       segment: (said) => {
         this.saidAt = Date.now();
         if (dictating()) this.live.hold(said); // stays in the composer while the decision is fetched
-        void this.route(said);
+        void this.route(said, { speaking: this.speaker.recent() });
         return false; // the recogniser never writes the draft itself
       },
     });
@@ -456,22 +523,25 @@ export class VoiceController {
       if (this.store.chatCollapsed()) this.store.notify(text, 'info'); // the composer, which shows it, is hidden
     },
     chatBusy: () => this.chat.streaming(),
-    sendChat: (text, model) => void this.chat.send(text, [], { model }).then(() => void this.chat.loadThreads()),
+    sendChat: (text, model) => void this.ask(text, model),
     stopListening: () => this.voice.stop(),
     cancelTurn: () => {
-      if (!this.chat.streaming()) return !!this.applying?.looked; // a look at a picture ends when anything is said
+      // the voice, and a look at a picture, end when anything is said
+      if (!this.chat.streaming()) return !!this.applying?.looked || !!this.applying?.spoke;
       this.chat.stop();
       return true;
     },
     decideApproval: (approve) => {
       const oldest = this.chat.pending()[0];
       if (!oldest) return false;
-      void this.chat.decide(oldest, approve);
+      void this.chat.decide(oldest, approve).then(() => this.readAnswer());
       return true;
     },
     setMode: (mode) => this.voice.setMode(mode),
     newChat: () => this.chat.newChat(),
     openHelp: () => this.voice.openHelp(),
+    speakReplies: (on) => this.voice.setReplies(on),
+    repeatReply: () => this.speaker.repeat(),
     dictate: (text) => {
       const applying = this.applying;
       if (applying) applying.typed = true;

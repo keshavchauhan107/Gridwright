@@ -15,6 +15,7 @@ class FakeTarget implements VoiceTarget {
   busy = false;
   running = false;
   pending = 0;
+  spoken = false;
 
   applyActions(actions: UiAction[]): void {
     this.actions.push(actions);
@@ -53,6 +54,13 @@ class FakeTarget implements VoiceTarget {
   }
   openHelp(): void {
     this.calls.push('help');
+  }
+  speakReplies(on: boolean): void {
+    this.calls.push(on ? 'aloud' : 'silent');
+  }
+  repeatReply(): boolean {
+    this.calls.push('repeat');
+    return this.spoken;
   }
   dictate(text: string): void {
     this.dictated.push(text);
@@ -116,6 +124,18 @@ describe('applyDecision (docs/voice-control.md §6)', () => {
     expect(t.actions).toEqual([actions]);
     expect(t.answers).toHaveLength(4);
     expect(t.notices).toEqual([]);
+  });
+
+  it("the app's voice is switched along with anything else, unless the words are not sure", () => {
+    const t = new FakeTarget();
+    const actions: UiAction[] = [{ type: 'zoom', zoom: 'in' }];
+    const both = decision({ kind: 'ui', tier: 4, text: 'zoom in and be quiet', actions, control: 'speak_off', say: 'Zoomed in · Replies are silent' });
+    expect(applyDecision(both, 'command', t)).toBe('Zoomed in · Replies are silent');
+    expect(t.calls).toEqual(['silent', 'applyActions']);
+    expect(t.actions).toEqual([actions]);
+    const unsure = decision({ tier: 4, text: 'be quiet', control: 'speak_off', say: 'Did you say "be quiet"?', low_confidence: true });
+    expect(applyDecision(unsure, 'command', t)).toBeNull();
+    expect(t.calls).toEqual(['silent', 'applyActions']);
   });
 
   it('an edit that could not be stored: an error, and the feeder as it is', () => {

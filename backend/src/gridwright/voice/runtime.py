@@ -26,9 +26,10 @@ from gridwright.core.errors import DependencyUnavailableError
 from gridwright.core.logging import get_logger
 from gridwright.domain.hierarchy import Feeder, Substation
 from gridwright.services.container import Services
-from gridwright.services.gridwright_voice_client import GridVoiceClient, health_http_client
+from gridwright.services.gridwright_voice_client import GridVoiceClient, SpokenAudio, health_http_client
 from gridwright.voice.actions import turns_camera_on
 from gridwright.voice.agent import Desk, Looking, Outcome, TurnMemory, Utterance, VoiceAgent
+from gridwright.voice.aloud import WAIT, spoken
 from gridwright.voice.catalogue import Catalogue, builtin_catalogue
 from gridwright.voice.context import ScreenContext, parse_context
 from gridwright.voice.drawing.answers import answer, said_no, said_yes, turned_down
@@ -38,6 +39,7 @@ from gridwright.voice.drawing.errors import DrawError
 from gridwright.voice.drawing.state import ANSWERED_S, Doubt, DrawState, Pending, Undone, Waiting
 from gridwright.voice.drawing.wording import steps_said
 from gridwright.voice.early import beyond, borne_out
+from gridwright.voice.echo import without_echo
 from gridwright.voice.facts import Facts, about_it, told
 from gridwright.voice.intent import IntentModel
 from gridwright.voice.models import VoiceDecision, VoiceMode
@@ -57,6 +59,7 @@ STATUS_TTL_S = 10.0
 LOADING_TTL_S = (
     2.0  # while Gridwright Voice loads its model: look again soon, so the engine flips once it is in
 )
+VOICE_READY_S = 600.0  # the voice of the speech service is woken up at most this often
 LANGUAGES = ("en", "hi", "auto")
 DRAW_EXAMPLES = (  # for the help; anything of the kind works
     "add a 250 kVA transformer",
@@ -148,6 +151,8 @@ class VoiceRuntime:
         ] = {}  # feeder -> (loaded, its changes, what is known)
         self._sessions: dict[str, Session] = {}
         self._allowance_noticed = 0.0
+        self._voice_woken: float | None = None
+        self._waking: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ feeder index
     async def ready(self) -> VoiceRouter:
@@ -192,11 +197,14 @@ class VoiceRuntime:
         thread_id: str | None = None,
         session_id: str | None = None,
         mode: VoiceMode = "command",
+        speaking: str | None = None,
     ) -> VoiceDecision:
         """Route one final transcript (``POST /voice/route``: browser speech, or a Yes / No button): text only, no audio.
 
         ``avg_logprob`` / ``no_speech_prob`` (Gridwright Voice's confidence) feed the gate; ``session_id`` is the browser
-        tab the turns and the drawing belong to (without one: the chat thread); ``mode``: see :meth:`dictated`."""
+        tab the turns and the drawing belong to (without one: the chat thread); ``mode``: see :meth:`dictated`;
+        ``speaking``: what the app was reading aloud at that time, of which nothing is taken for the user's words."""
+        text = without_echo(text, speaking) if speaking else text
         if mode == "dictate":
             return await self.dictated(text, context, avg_logprob, no_speech_prob)
         session = self.session(session_id or thread_id, thread_id)
@@ -241,9 +249,10 @@ class VoiceRuntime:
         when it is not there in time.
         ``applied``: the agent's view change the browser already carried out for this utterance."""
         try:
-            return await self._decide(text, context, avg_logprob, no_speech_prob, early, session, applied)
+            decision = await self._decide(text, context, avg_logprob, no_speech_prob, early, session, applied)
         finally:
             _cancel(early)
+        return self._aloud(decision)
 
     async def _decide(
         self,
@@ -257,7 +266,7 @@ class VoiceRuntime:
     ) -> VoiceDecision:
         router = await self.ready()
         started = time.perf_counter()
-        text, screen = units_written(text), self._screen(context)
+        text, screen = router.feeders.numbers_joined(units_written(text)), self._screen(context)
         session = session or self.session()
         async with session.drawing.lock:
             drawn = session.drawing.on(screen.active_feeder).refs()
@@ -390,11 +399,13 @@ class VoiceRuntime:
         """The rest of a decision that needed a picture (``POST /voice/look``); nothing to do when something else was said in
         the meantime. The model is asked outside the tab's lock, so that the next words need not wait. A picture of the screen
         changes nothing; what is read off one of the camera may be drawn, once the user has said yes to it."""
-        session, screen, agent = (
-            self.session(session_id or thread_id, thread_id),
-            self._screen(context),
-            self.agent(),
-        )
+        decision = await self._look(look, image, context, self.session(session_id or thread_id, thread_id))
+        return self._aloud(decision)
+
+    async def _look(
+        self, look: str, image: str | None, context: ScreenContext | dict[str, Any] | None, session: Session
+    ) -> VoiceDecision:
+        screen, agent = self._screen(context), self.agent()
         looking, state = session.looking, session.drawing
         if agent is None or looking is None or looking.id != look:
             return _nothing(state)
@@ -426,6 +437,39 @@ class VoiceRuntime:
             ms=round((time.perf_counter() - started) * 1000, 2),
         )
         return decision
+
+    # ------------------------------------------------------------------ replies read aloud (V4.6)
+    def _aloud(self, decision: VoiceDecision) -> VoiceDecision:
+        """The decision, with what the browser reads aloud of it."""
+        decision.speak = spoken(decision) if self.services.settings.voice_replies else None
+        return decision
+
+    async def speak(self, text: str) -> SpokenAudio:
+        """The text with the voice of Gridwright Voice; raises when there is none."""
+        settings = self.services.settings
+        if not settings.voice_replies:
+            raise DependencyUnavailableError("Replies are not read aloud (GRIDWRIGHT_VOICE_REPLIES)")
+        return await GridVoiceClient(settings, self.http_client()).speech(text)
+
+    def wake_voice(self) -> None:
+        """Have the speech service load its voice, in the background, for a browser that will read the replies aloud: the
+        first one is then not late. It makes the words it needs most often, and keeps them; nobody hears them now."""
+        settings, now = self.services.settings, time.monotonic()
+        if not settings.voice_url or not settings.voice_replies:
+            return
+        if self._voice_woken is not None and now - self._voice_woken < VOICE_READY_S:
+            return
+        self._voice_woken = now
+        self._waking = asyncio.create_task(self._wake_voice())
+
+    async def _wake_voice(self) -> None:
+        try:
+            audio = await self.speak(WAIT)
+            async for _ in audio.chunks:
+                pass
+        except DependencyUnavailableError as exc:
+            self._voice_woken = None  # it may be downloading its files: ask again with the next stream
+            log.info("no voice yet", reason=exc.message)
 
     # ------------------------------------------------------------------ drawing by voice (V4.3)
     def _desk(self, session: Session, *, on_sight: bool = False) -> Desk:
@@ -722,6 +766,7 @@ class VoiceRuntime:
             "language": self.language(),
             "error": None,
             "camera": self.services.settings.voice_agent_camera,
+            "replies": self.services.settings.voice_replies,
         }
 
     def forget_status(self) -> None:
@@ -750,6 +795,7 @@ class VoiceRuntime:
 
     async def aclose(self) -> None:
         await self.edits.aclose()
+        _cancel(self._waking)
         for client in (*self._retired, self._http):
             if client is not None:
                 await client.aclose()

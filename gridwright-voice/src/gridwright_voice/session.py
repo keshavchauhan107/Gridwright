@@ -1,26 +1,20 @@
 """One speech stream: audio frames in, ``speech_start`` / ``partial`` / ``speech_end`` / ``final`` events out.
 
-Two layers, so the timing rules are testable without asyncio or a model:
-
-* ``Segmenter`` is pure and synchronous. It runs the VAD on 32 ms frames and decides, on the **audio clock** (samples
-  received, not wall time), when an utterance starts, when a partial is due and when the utterance ends (silence,
-  maximum length, or stop). Same audio in, same events out.
-* ``StreamSession`` turns those decisions into wire events: it decodes PCM, resamples, feeds the segmenter, and runs
-  the engine through ``SttRunner``. Partials are best effort (skipped while one is in flight); finals are never
-  skipped and are emitted in utterance order.
+Two layers, so the timing rules are testable without asyncio or a model: ``Segmenter`` (``segmenter.py``) decides when
+an utterance starts, is due a partial and ends; ``StreamSession`` turns those decisions into wire events. It decodes
+PCM, resamples, feeds the segmenter, asks the turn detector for it, and runs the engine through ``SttRunner``. Partials
+are best effort (skipped while one is in flight); finals are never skipped and are emitted in utterance order.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import math
 import time
 import uuid
-from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
-from typing import Any, Literal
+from dataclasses import replace
+from typing import Any
 
 import numpy as np
 
@@ -37,212 +31,22 @@ from gridwright_voice.events import (
     StartMessage,
 )
 from gridwright_voice.logging import get_logger
+from gridwright_voice.segmenter import (
+    PartialDue,
+    Segmenter,
+    SegmenterConfig,
+    SegmentEvent,
+    SpeechStarted,
+    TurnDue,
+    UtteranceEnded,
+)
 from gridwright_voice.stt import SpeechToText, SttRunner, options_for
+from gridwright_voice.turn import TurnDetector
 from gridwright_voice.vad import Vad
 
 log = get_logger("gridwright_voice.session")
 
-CANDIDATE_GAP_MS = 100  # a dip longer than this restarts the count towards min_speech_ms
-TRAIL_KEEP_MS = 200  # trailing silence kept on a final: Whisper ends words better with a little padding
-HYSTERESIS = 0.15  # inside speech, a frame is silence only below threshold - 0.15 (as faster-whisper does)
-
-
-@dataclass(frozen=True)
-class SegmenterConfig:
-    partial_interval_ms: int = 600
-    silence_ms: int = 500
-    min_speech_ms: int = 120
-    max_utterance_s: float = 15.0
-    threshold: float = 0.5
-    pre_roll_ms: int = 300  # audio kept from before the onset so the first consonant is not cut
-    sample_rate: int = TARGET_RATE
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> SegmenterConfig:
-        return cls(
-            partial_interval_ms=settings.partial_interval_ms,
-            silence_ms=settings.silence_ms,
-            min_speech_ms=settings.min_speech_ms,
-            max_utterance_s=settings.max_utterance_s,
-            threshold=settings.vad_threshold,
-        )
-
-
-@dataclass(frozen=True)
-class SpeechStarted:
-    utterance_id: str
-    at_ms: int
-
-
-@dataclass(frozen=True)
-class PartialDue:
-    utterance_id: str
-    audio: np.ndarray
-
-
-@dataclass(frozen=True)
-class UtteranceEnded:
-    utterance_id: str
-    audio: np.ndarray
-    reason: Literal["silence", "max_length", "stop"]
-    ended_at_ms: int
-    # Where ``audio`` lies on the audio clock: end_ms - start_ms is its length in ms (speech_end, final).
-    start_ms: int = 0
-    end_ms: int = 0
-
-
-SegmentEvent = SpeechStarted | PartialDue | UtteranceEnded
-
-
-@dataclass
-class _Open:
-    """The utterance being spoken."""
-
-    utterance_id: str
-    frames: list[np.ndarray]
-    silence_ms: float = 0.0  # current run of silence at the end
-    since_partial_ms: float = 0.0
-    start_ms: float = 0.0  # audio-clock time of the first kept frame (the onset minus the pre-roll)
-
-
-class Segmenter:
-    """VAD-driven utterance segmentation on the audio clock."""
-
-    def __init__(self, vad: Vad, config: SegmenterConfig | None = None) -> None:
-        self.vad = vad
-        self.config = config or SegmenterConfig()
-        self._frame = vad.frame_samples
-        self._mpf = self._frame * 1000.0 / self.config.sample_rate  # ms per frame
-        ring_ms = self.config.pre_roll_ms + self.config.min_speech_ms + 2 * CANDIDATE_GAP_MS + self._mpf
-        self._ring: deque[np.ndarray] = deque(maxlen=max(1, math.ceil(ring_ms / self._mpf)))
-        self._pending = np.zeros(0, dtype=np.float32)
-        self._frames_seen = 0
-        self._count = 0
-        self._open: _Open | None = None
-        self._reset_candidate()
-
-    @property
-    def current_utterance_id(self) -> str | None:
-        return self._open.utterance_id if self._open else None
-
-    @property
-    def audio_ms(self) -> int:
-        """Audio clock: milliseconds of audio processed so far."""
-        return round(self._frames_seen * self._mpf)
-
-    def push(self, audio: np.ndarray) -> list[SegmentEvent]:
-        """Consume audio (16 kHz float32, any length) and return what happened, in order."""
-        events: list[SegmentEvent] = []
-        buf = np.concatenate([self._pending, audio.astype(np.float32, copy=False)]) if len(self._pending) else audio
-        whole = len(buf) - len(buf) % self._frame
-        for i in range(0, whole, self._frame):
-            events.extend(self._frame_step(np.asarray(buf[i : i + self._frame], dtype=np.float32)))
-        self._pending = np.array(buf[whole:], dtype=np.float32)
-        return events
-
-    def flush(self) -> list[SegmentEvent]:
-        """End the open utterance now (``stop``). A candidate shorter than ``min_speech_ms`` is dropped."""
-        events: list[SegmentEvent] = []
-        if self._open is not None:
-            if len(self._pending):
-                self._open.frames.append(self._pending)
-            events.append(self._end(self._open, "stop", trim=False))
-        self._pending = np.zeros(0, dtype=np.float32)
-        self._reset_candidate()
-        self._ring.clear()
-        return events
-
-    def reset(self) -> None:
-        """Drop the open utterance without a final (``reset`` message). Ids keep counting so they stay unique."""
-        self._open = None
-        self._pending = np.zeros(0, dtype=np.float32)
-        self._ring.clear()
-        self._reset_candidate()
-        self.vad.reset()
-
-    def _reset_candidate(self) -> None:
-        self._cand_start: float | None = None  # audio-clock ms of the first speech frame of a possible utterance
-        self._cand_speech = 0.0
-        self._cand_gap = 0.0
-
-    def _frame_step(self, frame: np.ndarray) -> list[SegmentEvent]:
-        prob = self.vad(frame)
-        now = self._frames_seen * self._mpf
-        self._frames_seen += 1
-        if self._open is None:
-            return self._idle_step(frame, prob, now)
-        return self._speech_step(self._open, frame, prob)
-
-    def _idle_step(self, frame: np.ndarray, prob: float, now: float) -> list[SegmentEvent]:
-        cfg = self.config
-        self._ring.append(frame)
-        if prob >= cfg.threshold:
-            onset = now if self._cand_start is None else self._cand_start
-            self._cand_start = onset
-            self._cand_speech += self._mpf
-            self._cand_gap = 0.0
-            if self._cand_speech >= max(cfg.min_speech_ms, self._mpf):
-                return [self._start(onset, now)]
-        elif self._cand_start is not None:
-            self._cand_gap += self._mpf
-            if self._cand_gap > CANDIDATE_GAP_MS:
-                self._reset_candidate()
-        return []
-
-    def _start(self, onset: float, now: float) -> SpeechStarted:
-        frames_since_onset = round((now - onset) / self._mpf) + 1
-        keep = min(len(self._ring), frames_since_onset + round(self.config.pre_roll_ms / self._mpf))
-        self._count += 1
-        self._open = _Open(
-            utterance_id=f"u{self._count}",
-            frames=list(self._ring)[len(self._ring) - keep :],
-            since_partial_ms=now - onset + self._mpf,
-            # the ring's last frame is the current one, which starts at ``now``
-            start_ms=max(0.0, now - (keep - 1) * self._mpf),
-        )
-        self._ring.clear()
-        self._reset_candidate()
-        return SpeechStarted(utterance_id=self._open.utterance_id, at_ms=round(onset))
-
-    def _speech_step(self, open_: _Open, frame: np.ndarray, prob: float) -> list[SegmentEvent]:
-        cfg = self.config
-        open_.frames.append(frame)
-        if prob < cfg.threshold - HYSTERESIS:
-            open_.silence_ms += self._mpf
-        elif prob >= cfg.threshold:
-            open_.silence_ms = 0.0
-        open_.since_partial_ms += self._mpf
-        if open_.silence_ms >= cfg.silence_ms:
-            return [self._end(open_, "silence", trim=True)]
-        if len(open_.frames) * self._mpf >= cfg.max_utterance_s * 1000:
-            return [self._end(open_, "max_length", trim=False)]
-        interval = cfg.partial_interval_ms
-        # No partial once the speaker has paused: the final is near and must not queue behind a partial.
-        if interval > 0 and open_.since_partial_ms >= interval and open_.silence_ms < cfg.silence_ms / 2:
-            open_.since_partial_ms = 0.0
-            return [PartialDue(utterance_id=open_.utterance_id, audio=np.concatenate(open_.frames))]
-        return []
-
-    def _end(self, open_: _Open, reason: Literal["silence", "max_length", "stop"], trim: bool) -> UtteranceEnded:
-        frames = open_.frames
-        if trim:
-            drop = int(max(0.0, open_.silence_ms - TRAIL_KEEP_MS) // self._mpf)
-            frames = frames[: len(frames) - drop] if drop else frames
-        audio = np.concatenate(frames) if frames else np.zeros(0, dtype=np.float32)
-        start_ms = round(open_.start_ms)
-        event = UtteranceEnded(
-            utterance_id=open_.utterance_id,
-            audio=audio,
-            reason=reason,
-            ended_at_ms=self.audio_ms,
-            start_ms=start_ms,
-            end_ms=start_ms + round(len(audio) * 1000 / self.config.sample_rate),
-        )
-        self._open = None
-        self._ring.clear()
-        self._reset_candidate()
-        return event
-
+TURN_TIMEOUT_S = 1.0  # a slower answer comes too late to be of use: silence decides
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -259,6 +63,7 @@ class StreamSession:
         runner: SttRunner,
         vad: Vad,
         emit: Emit,
+        turns: TurnDetector | None = None,
         session_id: str | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
@@ -271,7 +76,9 @@ class StreamSession:
         self._clock = clock
         self._decoder = Pcm16Decoder()
         self._resampler = StreamResampler(self.sample_rate, TARGET_RATE)
-        self._segmenter = Segmenter(vad, SegmenterConfig.from_settings(settings))
+        self._turns = turns
+        self._sure = settings.turn_threshold
+        self._segmenter = Segmenter(vad, SegmenterConfig.from_settings(settings, turns=turns is not None))
         self._final_options = options_for(settings, start.language, start.prompt, start.hotwords)
         self._partial_options = replace(self._final_options, fast=True)
         # A partial is only worth starting when the engine answers within one partial interval; a slower engine
@@ -298,14 +105,30 @@ class StreamSession:
 
     async def feed(self, data: bytes) -> None:
         """One binary frame of PCM16LE at the start message's sample rate."""
-        audio = self._resampler.process(self._decoder.decode(data))
-        for event in self._segmenter.push(audio):
-            await self._handle(event)
+        await self.feed_audio(self._resampler.process(self._decoder.decode(data)))
 
     async def feed_audio(self, audio: np.ndarray) -> None:
         """16 kHz float32 directly (the CLI and tests use this to skip PCM encoding)."""
-        for event in self._segmenter.push(audio):
-            await self._handle(event)
+        events = self._segmenter.push(audio)
+        while events:
+            asked = events.pop() if isinstance(events[-1], TurnDue) else None
+            for event in events:
+                await self._handle(event)
+            events = self._segmenter.answer(await self._finished(asked.audio)) if isinstance(asked, TurnDue) else []
+
+    async def _finished(self, audio: np.ndarray) -> bool | None:
+        """Whether the speaker is done, ``None`` when that is not clear. Asked on a worker thread, as it takes 50 to 300
+        ms of a laptop's processor; the stream waits for it, so that what follows is judged with the answer."""
+        if self._turns is None:
+            return None
+        started = self._clock()
+        try:
+            likely = await asyncio.wait_for(asyncio.to_thread(self._turns.finished, audio), TURN_TIMEOUT_S)
+        except Exception as exc:  # silence decides, as without a detector
+            self._log.warning("turn_failed", error=str(exc) or type(exc).__name__)
+            return None
+        self._log.info("turn", finished=round(likely, 2), ms=round((self._clock() - started) * 1000))
+        return True if likely >= self._sure else False if likely <= 1 - self._sure else None
 
     async def reset(self) -> None:
         self._segmenter.reset()
@@ -334,6 +157,8 @@ class StreamSession:
         return task
 
     async def _handle(self, event: SegmentEvent) -> None:
+        if isinstance(event, TurnDue):
+            return  # feed_audio answers it
         if isinstance(event, SpeechStarted):
             await self._emit(SpeechStartEvent(utterance_id=event.utterance_id, at_ms=event.at_ms).wire())
         elif isinstance(event, PartialDue):

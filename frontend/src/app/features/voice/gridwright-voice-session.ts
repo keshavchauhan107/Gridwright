@@ -42,9 +42,12 @@ export interface SessionOptions {
   url: string;
   /**
    * The `start` message's fields besides `type`. `mode`: in dictate mode the server sends nothing to the voice
-   * agent; `session_id`: the browser tab, whose drawing goes on after the microphone was off (docs/voice-agent.md §12).
+   * agent; `session_id`: the browser tab, whose drawing goes on after the microphone was off (docs/voice-agent.md §12);
+   * `replies`: they are read aloud, so the speech service can get its voice ready.
    */
-  start: { language?: string; context: ScreenContext; thread_id?: string | null; session_id?: string; mode?: 'command' | 'dictate' };
+  start: {
+    language?: string; context: ScreenContext; thread_id?: string | null; session_id?: string; mode?: 'command' | 'dictate'; replies?: boolean;
+  };
   onEvent: (event: StreamEvent) => void;
   /** The socket closed after it was ready. */
   onClosed: (info: ClosedInfo) => void;
@@ -104,6 +107,11 @@ export class GridVoiceSession {
   /** Send the latest screen context and voice mode (the server routes the next utterance with them). */
   sendContext(context: ScreenContext, mode?: 'command' | 'dictate'): void {
     this.sendJson({ type: 'context', context, ...(mode ? { mode } : {}) });
+  }
+
+  /** What the app says aloud from now on, or null: the server does not take it for the user's words. */
+  sendSpeaking(text: string | null, playedMs = 0): void {
+    this.sendJson({ type: 'speaking', text, ...(text === null ? {} : { played_ms: Math.round(playedMs) }) });
   }
 
   /**

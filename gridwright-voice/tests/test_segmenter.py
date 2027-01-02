@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from gridwright_voice.session import (
+from gridwright_voice.segmenter import (
     PartialDue,
     Segmenter,
     SegmenterConfig,
@@ -142,7 +142,7 @@ def test_frame_size_does_not_change_the_result(chunk_ms: int) -> None:
                 out.append(("start", e.utterance_id, e.at_ms))
             elif isinstance(e, PartialDue):
                 out.append(("partial", e.utterance_id, len(e.audio)))
-            else:
+            elif isinstance(e, UtteranceEnded):
                 out.append(("end", e.utterance_id, e.reason, len(e.audio), e.ended_at_ms))
         return out
 

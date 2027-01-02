@@ -393,7 +393,7 @@ class TestDecisions:
     def test_decision_shape(self, router: VoiceRouter) -> None:
         body = router.route("switch to schematic", SCREEN).model_dump(mode="json")
         assert set(body) == {"kind", "command_id", "tier", "text", "normalised", "actions", "chat_text", "model",
-                             "control", "say", "ask", "question", "failed", "slots", "low_confidence",
+                             "control", "say", "speak", "ask", "question", "failed", "slots", "low_confidence",
                              "applied", "is_answer", "look", "look_at"}  # fmt: skip
         assert body["low_confidence"] is False
         assert body["say"] == "Schematic view"
@@ -624,6 +624,29 @@ def _planner_call(text: str, active: str | None) -> tuple[str, dict[str, Any]]:
     finally:
         rules_planner.run_step = original
     return calls[0] if calls else ("", {})
+
+
+def test_feeders_are_called_by_their_names_aloud() -> None:
+    index = FeederIndex.build([FeederName("X-11KV-000310", "HILLTOP 310"), FeederName("Y_11KV_2", "")])
+    said = "Load flow on X-11KV-000310, converged. **HILLTOP 310** (`X-11KV-000310`) and Y_11KV_2 (new) are fine (TR-7)."
+    assert index.named(said) == (
+        "Load flow on HILLTOP 310, converged. **HILLTOP 310** and Y_11KV_2 (new) are fine (TR-7)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("heard", "meant"),
+    [
+        ("Show hilltop 300 and 10 on the diagram.", "Show hilltop 310 on the diagram."),
+        ("show hilltop 300 and 20", "show hilltop 300 and 20"),  # no feeder is called that
+        ("add transformers of 100 and 63 kVA", "add transformers of 100 and 63 kVA"),
+        ("at hilltop 300 and 10 kVA", "at hilltop 300 and 10 kVA"),
+        ("make it 300 and 10", "make it 300 and 10"),
+    ],
+)
+def test_a_number_said_with_and_is_one_in_a_feeders_name(heard: str, meant: str) -> None:
+    index = FeederIndex.build([FeederName("X-11KV-000310", "HILLTOP 310")])
+    assert index.numbers_joined(heard) == meant
 
 
 def test_route_is_fast_with_thousands_of_feeders() -> None:

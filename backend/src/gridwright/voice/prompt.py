@@ -16,7 +16,7 @@ from gridwright.voice.models import LookAt
 Message = dict[str, Any]
 Result = tuple[ToolCall, dict[str, Any]]  # a call that was carried out, and what the model is told of it
 
-PROMPT_VERSION = "2026-12-27.3"
+PROMPT_VERSION = "2026-12-28.1"
 SYSTEM_PROMPT = """You turn what the user says into tool calls for Gridwright, a power-network planning app.
 
 1. First decide what the words are about:
@@ -71,6 +71,7 @@ Examples:
 - "open the switch" -> set_state(target={"kind": "switch"}, state="open")
 - "remove the second one" -> remove(target={"ordinal": 2})
 - "undo the last two steps" -> undo(steps=2)
+- "sorry, what was that" -> replies(how="repeat")
 - "run a short circuit study" -> plan_network(request="Run a short circuit study on feeder <on screen>")
 - "what if I add a 500 kW solar plant at S3" -> plan_network(request="What if a 500 kW solar plant is added at S3 on feeder <on screen>?")"""
 # Added when a picture can be asked for.

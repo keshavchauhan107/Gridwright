@@ -1,7 +1,7 @@
 """HTTP and WebSocket API (``docs/api.md``).
 
-``create_app`` takes the engine and the VAD factory as arguments so the tests run the real app with ``FakeStt`` and
-``EnergyVad``. Nothing here knows about grids: the vocabulary bias arrives in each request.
+``create_app`` takes the engines and the VAD factory as arguments so the tests run the real app with fakes. Nothing here
+knows about grids: the vocabulary bias and the text to speak arrive in each request.
 """
 
 from __future__ import annotations
@@ -12,15 +12,17 @@ import json
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
+import numpy as np
 from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
 from gridwright_voice import __version__
-from gridwright_voice.audio import decode_file
+from gridwright_voice.audio import decode_file, float32_to_pcm16le, wav_file
 from gridwright_voice.config import Settings, get_settings, whisper_language
 from gridwright_voice.errors import (
     Busy,
@@ -32,6 +34,7 @@ from gridwright_voice.errors import (
     VoiceError,
 )
 from gridwright_voice.events import ResetMessage, StartMessage, StopMessage, parse_client_message
+from gridwright_voice.hub import HUB_MODELS, locate
 from gridwright_voice.logging import configure_logging, get_logger
 from gridwright_voice.session import StreamSession
 from gridwright_voice.stt import (
@@ -39,10 +42,13 @@ from gridwright_voice.stt import (
     SpeechToText,
     SttRunner,
     available_models,
+    cpu_threads,
     faster_whisper_installed,
     model_cached,
     options_for,
 )
+from gridwright_voice.tts import SPEECH_RATE, SpeechOptions, SupertonicTts, TextToSpeech, TtsRunner, language_of
+from gridwright_voice.turn import SmartTurn, TurnDetector
 from gridwright_voice.vad import VadFactory, make_vad_factory
 
 log = get_logger("gridwright_voice.api")
@@ -50,6 +56,18 @@ log = get_logger("gridwright_voice.api")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # the OpenAI limit
 START_TIMEOUT_S = 10.0
 RESPONSE_FORMATS = ("json", "text", "verbose_json")
+MAX_SPOKEN_CHARS = 4096  # the OpenAI limit
+
+
+class SpeechRequest(BaseModel):
+    """``POST /v1/audio/speech``, as OpenAI has it; ``language`` is ours. ``model`` is accepted for OpenAI clients."""
+
+    input: str = Field(min_length=1, max_length=MAX_SPOKEN_CHARS)
+    model: str | None = None
+    voice: str | None = None
+    response_format: Literal["wav", "pcm"] = "wav"
+    speed: float | None = Field(default=None, ge=0.7, le=2.0)
+    language: str | None = None
 
 
 def _language_codes() -> set[str]:
@@ -65,8 +83,11 @@ def create_app(
     stt: SpeechToText | None = None,
     vad_factory: VadFactory | None = None,
     runner: SttRunner | None = None,
+    turns: TurnDetector | None = None,
+    tts: TextToSpeech | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    real = stt is None  # a test that brings its own engine gets no model it did not ask for
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -82,6 +103,13 @@ def create_app(
             app.state.vad_factory, app.state.vad_name = make_vad_factory(settings.vad, settings.energy_threshold_db)
         app.state.sessions = 0
         app.state.load_error = None
+        app.state.turns = turns
+        voice = tts
+        if voice is None and real and settings.tts == "auto" and faster_whisper_installed():
+            voice = SupertonicTts(
+                settings.models_dir, steps=settings.tts_steps, threads=cpu_threads(settings.cpu_threads)
+            )
+        app.state.voice = TtsRunner(voice)
         if engine is None:
             log.warning("no_engine", hint="install the 'stt' extra")
         elif settings.preload:
@@ -92,14 +120,21 @@ def create_app(
             except VoiceError as exc:
                 app.state.load_error = exc.message
                 log.error("model_load_failed", error=exc.message)
+        detecting = None
+        if turns is None and real and settings.turn_detection == "auto" and faster_whisper_installed():
+            detecting = asyncio.create_task(_load_turns(app, SmartTurn(settings.models_dir)))
         log.info(
             "ready",
             model=engine.model_name if engine else None,
             device=engine.device if engine else None,
             vad=app.state.vad_name,
+            voice=app.state.voice.state,
             port=settings.port,
         )
         yield
+        if detecting is not None:
+            detecting.cancel()
+        app.state.voice.shutdown()
         app.state.runner.shutdown()
 
     app = FastAPI(title="Gridwright Voice", version=__version__, lifespan=lifespan)
@@ -166,6 +201,8 @@ def create_app(
             "loaded": bool(engine and engine.loaded),
             "auth": auth_state(request_key(request)),
             "vad": state.vad_name,
+            "turn_detection": state.turns.name if state.turns is not None else None,
+            "voice": _voice_health(state.voice, settings),
             "language": settings.language,
             "inference_ms": round(runner.recent_ms) if runner.recent_ms is not None else None,
             "partials": partials,
@@ -192,6 +229,22 @@ def create_app(
             }
             for name in names
         ]
+        state = request.app.state
+        in_use = {
+            state.turns.name if state.turns is not None else None: True,
+            state.voice.engine.name if state.voice.engine is not None else None: state.voice.state == "ready",
+        }
+        for name, small in HUB_MODELS.items():
+            data.append(
+                {
+                    "id": name,
+                    "object": "model",
+                    "owned_by": "gridwright_voice",
+                    "active": name in in_use,
+                    "loaded": in_use.get(name, False),
+                    "cached": await asyncio.to_thread(locate, small, settings.models_dir) is not None,
+                }
+            )
         return {"object": "list", "data": data}
 
     @app.post("/v1/audio/transcriptions", dependencies=deps, response_model=None)
@@ -246,6 +299,30 @@ def create_app(
             "latency_ms": result.inference_ms,
         }
 
+    @app.post("/v1/audio/speech", dependencies=deps, response_model=None)
+    async def speech(request: Request, body: SpeechRequest) -> Response:
+        runner: TtsRunner = request.app.state.voice
+        engine = await runner.ready()
+        voice = body.voice or (settings.tts_voice if settings.tts_voice in engine.voices else engine.voices[0])
+        if voice not in engine.voices:
+            raise InvalidRequest(f"There is no voice {voice!r}: {', '.join(engine.voices)}")
+        options = SpeechOptions(voice, body.speed or settings.tts_speed, body.language or language_of(body.input))
+        spoken = runner.speak(body.input, options)
+        first = await anext(spoken, None)  # before the answer starts, so that a failure still has a status
+        if first is None:
+            raise InvalidRequest("There is nothing to say in the text")
+        headers = {"X-Sample-Rate": str(SPEECH_RATE)}
+        if body.response_format == "pcm":
+
+            async def pcm() -> AsyncIterator[bytes]:
+                yield float32_to_pcm16le(first)
+                async for part in spoken:
+                    yield float32_to_pcm16le(part)
+
+            return StreamingResponse(pcm(), media_type="audio/pcm", headers=headers)
+        whole = [first, *[part async for part in spoken]]
+        return Response(wav_file(np.concatenate(whole), SPEECH_RATE), media_type="audio/wav", headers=headers)
+
     @app.websocket("/v1/stream")
     async def stream(ws: WebSocket, api_key: str | None = Query(default=None)) -> None:
         await ws.accept()
@@ -283,6 +360,7 @@ def create_app(
                 runner=ws.app.state.runner,
                 vad=ws.app.state.vad_factory(),
                 emit=emit,
+                turns=ws.app.state.turns,
             )
             await emit(session.ready_event())
             log.info("stream_open", session_id=session.session_id, sample_rate=session.sample_rate)
@@ -298,6 +376,24 @@ def create_app(
                 log.info("stream_closed", session_id=session.session_id)
 
     return app
+
+
+async def _load_turns(app: FastAPI, detector: TurnDetector) -> None:
+    """Streams use the detector once it is there; without it an utterance ends after ``silence_ms``, as before."""
+    try:
+        await asyncio.to_thread(detector.load)
+        app.state.turns = detector
+    except VoiceError as exc:
+        log.warning("no_turn_detection", error=exc.message)
+
+
+def _voice_health(voice: TtsRunner, settings: Settings) -> dict[str, Any]:
+    return {
+        "model": voice.engine.name if voice.engine is not None else None,
+        "state": voice.state,
+        "name": settings.tts_voice if voice.engine is not None else None,
+        "error": voice.error,
+    }
 
 
 async def _receive_start(ws: WebSocket) -> StartMessage:
