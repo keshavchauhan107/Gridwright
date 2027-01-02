@@ -131,8 +131,10 @@ Other stores follow the same pattern: a protocol with a file adapter and a Postg
 2. **Reads.**
    - `hierarchy()` and `get_network()` return **deep copies**, so callers can mutate freely.
    - `library()` returns the live `EquipmentLibrary`, not a copy.
-   - `overview()` builds the collection in Python with `services.geojson.overview_collection` on every call and returns
-     `etag=None`, so there is no 304 in workspace mode.
+   - `overview()` keeps the collection until the workspace revision changes, and returns the revision as the ETag. It
+     keeps each feeder's features with the network object they came from. A save stores a new object, so only the
+     saved feeders are converted again. It gives other requests a turn between feeders. A thread was slower for
+     everyone: it competes with the event loop for the interpreter.
    - `history()` filters `_history` newest first.
 3. **Writes.** Every mutator takes `self._lock` (an `asyncio.Lock`), changes the dicts and calls
    [`_save()`](../../backend/src/gridwright/store/memory.py#L62).
@@ -487,3 +489,4 @@ GRIDWRIGHT_TEST_DATABASE_URL=postgresql://user:pass@host/db GRIDWRIGHT_TEST_DATA
 | 2026-11-15 | Workspace file is a sealed `.nahb` (ADR 0013): `MemoryStore(keyring=)`, `import_workspace_files` opens it with the settings' key ring; convert an old plain workspace with `gridwright nahb seal var/workspace.nahb` | `store/memory.py`, `services/container.py`, `services/file_migration.py` |
 | 2026-12-27 | Store port gains `revision`, `surroundings` and `sharing_poles` for the 3D view; `rows_json` moved to `db/dialect.py` and also reads the grid, several times faster than row objects | `store/*`, `db/grid_repository.py`, `db/repository.py`, `db/dialect.py`, `domain/grid.py` |
 | 2026-12-26 | CIM hierarchy (`region`, `sub_region`) and the grid tables (migration 0008); store port gains the grid; the workspace `.nahb` keeps it in `grid.json`; `persist_document` and `clear_networks` | `db/models.py`, `db/grid_repository.py`, `store/*`, `services/import_service.py` |
+| 2027-01-02 | `MemoryStore.overview()` is cached per feeder and has an ETag | `store/memory.py`, `services/geojson.py` |

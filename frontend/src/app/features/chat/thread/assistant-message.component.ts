@@ -2,8 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import type { ActionEvent } from '@openuidev/angular-lang';
 
 import { ChatMessage } from '../../../core/models';
-import { FOLLOW_UP } from '../../genui/chat-library';
-import { answerHead, answerTail } from '../../genui/chat-program';
+import { FOLLOW_UP, answerHead, answerTail } from '../../genui/chat-program';
 import { GenUiMessageComponent } from '../../genui/genui-message.component';
 import { prettyModel } from '../composer/model-menu.component';
 import { MarkdownPipe } from '../ui/markdown.pipe';

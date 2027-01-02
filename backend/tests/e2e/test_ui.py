@@ -369,6 +369,50 @@ async def test_hand_drawn_sld_review(server: str, monkeypatch: pytest.MonkeyPatc
         await browser.close()
 
 
+def _lazy_chunk(selector: str) -> str:
+    """The script the browser loads later for a component, by the component's selector."""
+    found = [f.name for f in STATIC.glob("*.js") if f'"{selector}"]' in f.read_text(encoding="utf-8")]
+    assert len(found) == 1, f"{selector}: {found}"
+    assert found[0] not in (STATIC / "index.html").read_text(encoding="utf-8"), f"{selector} loads at startup"
+    return found[0]
+
+
+async def test_a_part_that_fails_to_load_says_so(server: str) -> None:
+    """Map tools and drawing import are loaded later. When that fails: a message, a working map, and a reload fixes it."""
+    async with playwright.async_playwright() as p:
+        browser = await _chrome(p)
+        page = await browser.new_page(viewport={"width": 1366, "height": 768})
+        missing = {_lazy_chunk("app-map-toolbar"), _lazy_chunk("app-sketch-upload")}
+
+        async def scripts(route: playwright.Route) -> None:
+            lost = route.request.url.rsplit("/", 1)[-1] in missing
+            await (route.abort() if lost else route.continue_())
+
+        await page.route("**/*.js", scripts)
+        await page.goto(server, wait_until="networkidle")
+        alert = page.locator("[role=alert]")
+        await alert.filter(has_text="The map tools could not be loaded").wait_for(timeout=20000)
+        assert await page.locator("app-map-view .map canvas").count() == 1
+
+        upload = page.locator(
+            ".tools button[title^='Import an SLD'], .tools button[data-tip^='Import an SLD']"
+        ).first
+        failed = alert.filter(has_text="The import could not be loaded")
+        for _ in range(2):  # closing it gives the map back, and it can be opened again
+            await upload.click()
+            await failed.wait_for()
+            await failed.get_by_role("button", name="Close").click()
+            await failed.wait_for(state="detached")
+
+        missing.clear()
+        await page.reload(wait_until="networkidle")
+        await page.locator("app-map-toolbar [data-tool='select'] button").wait_for(timeout=20000)
+        await upload.click()
+        await page.locator("app-sketch-upload input[type=file]").wait_for(state="attached")
+        assert await alert.count() == 0
+        await browser.close()
+
+
 async def test_device_properties_and_equipment_picker(server: str, seeded_store: MemoryStore) -> None:
     """Click a device: its properties panel edits equipment, type and state, and removes it."""
     from gridwright.domain.enums import EquipmentType

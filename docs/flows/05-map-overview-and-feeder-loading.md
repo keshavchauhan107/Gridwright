@@ -126,10 +126,10 @@ sequenceDiagram
        `[from, *vertices, to]`.
      - Statement 2: every feeder's `source` JSON joined to the node named by `source->>'node_id'`, as `Point`s.
      - Plus `count(*)` of feeders for `properties.feeders`.
-   - **MemoryStore** ([memory.py:137](../../backend/src/gridwright/store/memory.py#L137)) returns `(None, ...)` from the
-     reference implementation [`overview_collection()`](../../backend/src/gridwright/services/geojson.py#L177), which
-     runs `feeder_to_geojson(..., include_nodes=False)` per non-schematic feeder and keeps only sections (trimmed to
-     `layer, feeder, id, phase, open`) and sources. No ETag.
+   - **MemoryStore** ([memory.py:137](../../backend/src/gridwright/store/memory.py#L137)) returns the workspace revision as the ETag and the
+     collection of the reference implementation [`overview_collection()`](../../backend/src/gridwright/services/geojson.py#L177): `overview_features()` runs
+     `feeder_to_geojson(..., include_nodes=False)` and keeps only sections (trimmed to `layer, feeder, id, phase, open`)
+     and sources. Cached per feeder: after an edit only the saved feeder is converted again.
 3. The route always sends `Cache-Control: no-cache`; with an ETag it sends `ETag: "<md5>"` and answers **304** with
    no body when `If-None-Match` matches. The browser's HTTP cache adds `If-None-Match` automatically, so a page reload
    with no feeder changes downloads nothing.
@@ -282,7 +282,8 @@ Tables read: `feeder` (code, mode, version, updated_at, head_node_id, source), `
 - Schematic-mode feeders are excluded from the overview (both implementations).
 - A feeder without a head node or with an unknown head: `NetworkGraph` builds an empty tree, every node goes to the
   de-energised band.
-- MemoryStore overview has no ETag, so every overview request rebuilds and downloads the collection.
+- MemoryStore: every save changes the workspace revision, also one that does not show on the map, so the next overview
+  request downloads the collection again.
 - Race between clicks: only the latest `focusFeeder` call updates `activeGeojson` and `loading`.
 - The basemap needs internet access (OpenFreeMap / OSM tiles and glyphs); the SLD canvas needs none.
 
@@ -329,6 +330,7 @@ Tables read: `feeder` (code, mode, version, updated_at, head_node_id, source), `
 
 | Date | Change | Files |
 |---|---|---|
+| 2027-01-02 | The in-memory store caches the overview per feeder and answers 304. With 48,900 sections: 4.2-4.7 s per request before, 0.7-1.0 s after, about 5 ms on a reload | `store/memory.py`, `services/geojson.py`, `knowledge/service.py` |
 | 2026-12-30 | The editing and view bars share a wrapping row. Focus temporarily hides the side panels and restores their previous state on exit. | `map-view.component.ts`, `map-view.component.css`, `map-toolbar.component.ts`, `map-view-toolbar.component.ts`, `workspace.store.ts` |
 | 2026-10-17 | Feeder network loads in one statement; overview made set-based, cached by a feeder fingerprint, served with ETag + gzip (211 s → ~2 s on the dev database); migration 0005 adds `ix_device_open_switch` | `db/repository.py`, `store/postgres.py`, `api/v1/feeders.py`, `main.py`, `0005_network_read_indexes.py` |
 | 2026-10-17 | Schematic view never empty: nearest feeder to the map centre, loading note, per-view cache of 8 | `map-view.component.ts`, `workspace.store.ts` |

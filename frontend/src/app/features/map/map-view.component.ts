@@ -230,6 +230,8 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
             (zoomIn)="shownMap()?.zoomIn()" (zoomOut)="shownMap()?.zoomOut()" (fit)="fitFeeder()" (toggleLabels)="update({ labels: !labels() })"
             (validate)="store.validateActive()" />
         </div>
+      } @error {
+        <div class="map-note" role="alert" style="top: auto; bottom: 24px">The map tools could not be loaded. Reload the page.</div>
       }
     }
 

@@ -62,8 +62,22 @@ const REVIEW_PX = 890;
           }
         </div>
         <app-map-view />
-        @if (store.sketchJob()) { <app-sketch-review /> }
-        @if (store.sketchUploadOpen()) { <app-sketch-upload /> }
+        <!-- importing a drawing: lazy chunks, loaded the first time it is used -->
+        @if (store.sketchJob()) {
+          @defer (on immediate) { <app-sketch-review /> }
+          @loading (minimum 200ms) { <div class="cover-note" role="status">Loading the review...</div> }
+          @error {
+            <div class="cover-note" role="alert">The review could not be loaded. Reload the page.
+              <button type="button" (click)="store.sketchJob.set(null)">Close</button></div>
+          }
+        }
+        @if (store.sketchUploadOpen()) {
+          @defer (on immediate) { <app-sketch-upload /> }
+          @error {
+            <div class="cover-note" role="alert">The import could not be loaded. Reload the page.
+              <button type="button" (click)="store.sketchUploadOpen.set(false)">Close</button></div>
+          }
+        }
         @if (store.camera() === 'starting' || store.camera() === 'on') {
           @defer (on immediate) { <app-camera /> }
         }
@@ -116,6 +130,8 @@ const REVIEW_PX = 890;
     .map-col > app-map-view { position: absolute; inset: 0; }
     .map-col.covered > app-map-view { isolation: isolate; } /* else its search and view switch lie on top of what covers it */
     app-chat-panel.hidden { visibility: hidden; overflow: hidden; }
+    .cover-note { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; gap: 12px;
+      background: #f6f7f8; color: #4a5361; font-size: 13px; }
     /* Edge tabs of the collapsed side panels: vertically centred, below the map's tool column (which ends near
        y = 320) and between the SLD editor's top bar and bottom bars, so nothing overlaps them. */
     .edge-tab { position: absolute; top: 50%; transform: translateY(-50%); z-index: 30; display: flex; flex-direction: column; align-items: center;

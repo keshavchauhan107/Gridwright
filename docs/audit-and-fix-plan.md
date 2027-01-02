@@ -120,6 +120,21 @@ Both runs converged in four iterations and balanced to the displayed precision. 
 
 - [ ] **D3 · Measure performance and recovery.** The build produced a 1.28 MB initial bundle against a 700 kB warning threshold, with 279.49 kB estimated transfer. Sketch review CSS exceeded its 8 kB warning budget by 332 bytes. Inspect the largest 592.46 kB chunk before moving optional imports. Compare first usable map, redraw, memory and selection latency across small, medium and large synthetic networks on an idle machine.
 
+**Progress, 2 January 2027. Open until the timings are repeated on an idle machine.**
+
+| | Before | Now |
+|---|---|---|
+| Initial bundle, raw / estimated transfer | 1.29 MB / 282 kB | 688 kB / 168 kB |
+| JavaScript and CSS until the map is drawn, compressed | 929 kB | 790 kB |
+| Budget warnings | 2 | 0 (the build now fails at 800 kB) |
+| JavaScript memory with 330 / 7,980 / 48,900 sections | 13 / 16 / 32 MB | 13 / 15 / 31 MB |
+| Overview request without a database, 48,900 sections (old and new code in turns, busy computer) | 4.2-4.7 s each time | 0.7-1.0 s, about 5 ms on a reload |
+
+- **Largest chunk.** 434 kB of the 592 kB chunk was zod with all its languages. One constant imported from `chat-library.ts` had pulled it into startup.
+- **Server.** Without a database, the map overview was rebuilt for every request and nothing else was answered meanwhile. It is now cached per feeder. Building the knowledge index blocked the server in the same way after a start. Both now let other requests in between feeders. With 48,900 sections, doing so in the index build cut the longest wait for a page just after a start from 6-9 s to 2-3 s.
+- **Recovery.** When the map tools, the drawing import or the drawing review cannot be loaded, a message says so, the map keeps working, and a reload fixes it. `test_a_part_that_fails_to_load_says_so` covers the tools and the import in Chrome.
+- **Still to measure.** Other work kept the computer busy, and its timings doubled within the hour. No difference in first paint, selection or redraw between the two builds stood out from that noise. Repeat on an idle machine: in `frontend` run `npm run build`, then in `backend` run `uv run python -m tests.e2e.measure_ui`. To compare with an older build add `--build before=<folder> --build after=../frontend/dist/gridwright/browser`. Every run is saved in `.run/audit/d3-measure.json`. Recovery from a stopped server is not covered yet.
+
 ### Follow-up experiments
 
 | Area | Evidence and next check |

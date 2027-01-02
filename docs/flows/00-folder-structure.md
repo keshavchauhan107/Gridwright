@@ -570,6 +570,7 @@ backend/tests/
 │   ├── test_real_mdb.py         marker `mdb`: import the real EQP.mdb/NET.mdb (Access ODBC driver)                    [18]
 │   └── test_real_cim.py         import the real training data/CIM (65 feeders)                                        [18]
 ├── e2e/
+│   ├── measure_ui.py            not a test: startup, selection, redraw and memory of the built app, by network size  [22]
 │   └── test_ui.py               marker `e2e`: real backend + built Angular app + Chrome via Playwright (toolbar,
 │                                map and chat; hand-drawn SLD review; device properties and equipment picker)        [22]
 └── evals/
@@ -592,7 +593,7 @@ frontend/
 ├── .npmrc                       legacy-peer-deps=true: @openuidev/angular-lang 0.4 declares a peer of Angular ^22.1
 │                                but runs on 21; remove after upgrading to Angular 22
 ├── angular.json                 one project `gridwright`: @angular/build:application, styles =
-│                                maplibre-gl.css + src/styles.css + genui.css, budgets (initial 700 kB warn / 1.5 MB
+│                                maplibre-gl.css + src/styles.css + genui.css, budgets (initial 700 kB warn / 800 kB
 │                                error), dev-server with proxy.conf.json, test builder @angular/build:unit-test
 ├── proxy.conf.json              `ng serve` only: /api and /health → http://127.0.0.1:8010
 ├── tsconfig*.json               strict TypeScript and strict templates; spec config uses vitest/globals

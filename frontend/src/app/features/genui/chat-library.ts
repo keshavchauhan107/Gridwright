@@ -4,15 +4,14 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Directive, computed, input, signal } from '@angular/core';
 import { OpenUiRenderNodeComponent, injectOpenUiContext, injectTriggerAction } from '@openuidev/angular-lang';
-import { z } from 'zod';
+import * as z from 'zod'; // not `{ z }`: that bundles every error-message language
 
 import { DotMatrixLoaderComponent } from '../chat/ui/dot-matrix-loader.component';
 import { MarkdownPipe } from '../chat/ui/markdown.pipe';
+import { FOLLOW_UP } from './chat-program';
 import { CHAT_SCHEMAS, ChatComponentName, stepSchema } from './schema';
 import { UsagePanelComponent } from './usage-panel.component';
 
-/** Action type of a follow-up chip; the assistant message turns it into its followUp output. */
-export const FOLLOW_UP = 'follow_up';
 /** Output lines shown before "N more lines". */
 const OUT_LINES = 6;
 /** Steps a finished turn shows open; longer timelines start collapsed. */

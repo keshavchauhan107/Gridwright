@@ -111,6 +111,9 @@ npm run test:all
 # browser tests: the built app in Chrome (needs the build above)
 cd ../backend
 uv run python -m pytest tests/e2e -v -rs
+
+# startup, selection, redraw and memory on three network sizes (not a test; one to two minutes)
+uv run python -m tests.e2e.measure_ui
 ```
 
 The browser tests skip themselves when Chrome, Playwright or the build is missing. CI sets

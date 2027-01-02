@@ -3,7 +3,7 @@
 // Shared by the Angular renderer (library.ts) and the prompt generator (scripts/genui-prompt.mts), which
 // writes the system prompt and spec the backend uses. Zod key order is the positional argument order in
 // OpenUI Lang, so keep it in sync with backend/src/gridwright/agents/genui/.
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const metricSchema = z.object({
   label: z.string(),
