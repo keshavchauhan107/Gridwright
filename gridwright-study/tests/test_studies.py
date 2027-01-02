@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from gridwright_study.digest import digest
 from gridwright_study.errors import InvalidRequest, NotSupported, PlaceUnresolved, UnknownId
 from gridwright_study.model import StudyRequest
 from gridwright_study.studies import run
@@ -50,6 +51,42 @@ def test_growth_until_transformer_overloads(small):
     rules = {f["rule_id"] for f in r["violations_new"]}
     assert "STUDY-PF-004" in rules  # 20 kVA x 1.4 on the 25 kVA single-phase unit
     assert any(f["element_ids"] == ["transformer:T5"] for f in r["violations_new"])
+
+
+def test_capacity_and_isolation_are_separate_from_violations(small):
+    edit = {"op": "scale_load", "target": {"feeder": True}, "factor": 1.2}
+    request = req(small, scenario={"edits": [edit]})
+    result = run(request, "st_margin").result
+    assert digest(result)["input_revision"] == result["input_revision"]
+    assert digest(result)["capacity"] == result["capacity"]
+    base, scenario = result["capacity"]["base"], result["capacity"]["scenario"]
+    assert result["base"]["violations"] == result["scenario"]["violations"] == 0
+    assert base["thermal"][0]["margin_pp"] == 18.42
+    assert scenario["thermal"][0] == {
+        "kind": "transformer", "id": "transformer:T5", "limit_pct": 100, "loading_pct": 98.20, "margin_pp": 1.80,
+    }
+    assert scenario["thermal"][1]["id"] == "section:S1"
+    assert scenario["thermal"][1]["margin_pp"] == 90.12
+    assert scenario["voltage"][0]["id"] == "node:N3L"
+    assert scenario["voltage"][0]["margin_pu"] == 0.02596
+    for case in (base, scenario):
+        assert case["isolated_nodes"] == ["N5", "N6"]
+        assert case["open_boundaries"] == [{"id": "switch:SW7", "section_id": "S7"}]
+        assert case["isolated_loads"] == [{"node": "N6", "kva": 50}]
+
+    request.limits.transformer_loading_max_pct = 95
+    changed = run(request, "st_strict").result
+    assert changed["capacity"]["scenario"]["thermal"][0]["margin_pp"] == -3.20
+    assert changed["scenario"]["violations"] == 1
+
+
+def test_isolation_follows_solved_switch_state(small):
+    edit = {"op": "set_switch", "device": "SW7", "state": "closed"}
+    cap = run(req(small, scenario={"edits": [edit]}), "st_close").result["capacity"]
+    assert cap["base"]["isolated_nodes"] == ["N5", "N6"]
+    assert cap["scenario"]["isolated_nodes"] == []
+    assert cap["scenario"]["isolated_loads"] == []
+    assert cap["scenario"]["open_boundaries"] == []
 
 
 def test_load_growth_study_reports_first_binding_factor(small):

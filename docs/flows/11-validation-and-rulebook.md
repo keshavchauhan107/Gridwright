@@ -69,7 +69,11 @@ sequenceDiagram
     Repo->>DB: INSERT validation_run, validation_finding (batches of 2000)
     NS-->>API: ValidationReport
     API-->>WS: JSON {findings, counts, rules_run, rulebook_version}
-    WS->>WS: findings.set(...), toast "N errors, M warnings"
+    alt Request still current for the selected feeder
+        WS->>WS: Publish findings and counts with the feeder identity
+    else Selection, network or request changed
+        WS->>WS: Discard response without a notification
+    end
     UI->>WS: click finding → mapCommands.next({kind:'highlight', ids})
     WS-->>UI: MapViewComponent.runCommand → gridplan-highlight layer + fitBounds
 ```
@@ -220,10 +224,10 @@ REST `POST /feeders/{code}/fix` returns `{"applied": bool, "result": ChangeResul
 
 ### 4.8 Frontend
 
-1. **Trigger.** Both buttons call `WorkspaceStore.validateActive()` ([workspace.store.ts:198](../../frontend/src/app/core/workspace.store.ts#L198)): the shield icon in `NetworkToolsComponent` and the map-settings button in `MapViewComponent`. Both are disabled without an active feeder. `validateActive` calls `ApiService.validate(code)` ([api.service.ts:59](../../frontend/src/app/core/api.service.ts#L59)), which sends `POST /api/v1/feeders/{code}/validate` with body `{}`, so all enabled rules run. It then sets the `findings` signal and shows an info toast "N errors, M warnings".
-2. **Agent path.** `validate_feeder` appends a UI action `{"type":"show_findings","feeder","findings":[up to 50, errors first, without fix]}`. `WorkspaceStore.applyActions` ([workspace.store.ts:223](../../frontend/src/app/core/workspace.store.ts#L223)) sets the same `findings` signal. The chat can also render findings inline with the OpenUI `Findings` component ([16](16-generative-ui-openui.md)).
+1. **Trigger.** Both buttons call `WorkspaceStore.validateActive()` ([workspace.store.ts:198](../../frontend/src/app/core/workspace.store.ts#L198)): the shield icon in `NetworkToolsComponent` and the map-settings button in `MapViewComponent`. Both are disabled without an active feeder. `validateActive` calls `ApiService.validate(code)` ([api.service.ts:59](../../frontend/src/app/core/api.service.ts#L59)), which sends `POST /api/v1/feeders/{code}/validate` with body `{}`, so all enabled rules run. The store gives each validation or study request a unique token. A feeder change, active network edit, undo or newer request invalidates the token. Only the current response can update findings and show counts for the selected feeder.
+2. **Agent path.** `validate_feeder` appends a UI action `{"type":"show_findings","feeder","findings":[up to 50, errors first, without fix]}`. `WorkspaceStore.applyActions` ([workspace.store.ts:223](../../frontend/src/app/core/workspace.store.ts#L223)) checks the action and finding feeder codes against the active selection before updating the same `findings` signal. The chat can also render findings inline with the OpenUI `Findings` component ([16](16-generative-ui-openui.md)).
 3. **`FindingsPanelComponent`** ([findings-panel.component.ts](../../frontend/src/app/features/map/findings-panel.component.ts)) shows only when `store.findings()` is non-empty:
-   - a header with error and warning counts, computed client-side; clicking the header minimises the panel, and × clears the findings;
+   - a header with the source (Validation or Study), active feeder and error and warning counts. Clicking the header minimises the panel, and × clears the findings.
    - one row per finding, with a severity dot, the `rule_id` and the message.
 
    Clicking a row runs `show(f)` ([:56](../../frontend/src/app/features/map/findings-panel.component.ts#L56)), which emits `mapCommands.next({kind:'highlight', ids: f.element_ids})`.
@@ -383,6 +387,7 @@ After any change, update this doc's diagram and steps, its Change history, the R
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-30 | Discard superseded validation and overlay requests, clear reports on feeder changes and edits, and label the panel with its source and feeder. | `workspace.store.ts`, `sld-view.component.ts`, `findings-panel.component.ts` |
 | 2026-12-17 | `Findings` with a `feeder`: "and N more" is now a "Show N more" link that re-validates the feeder (`POST /feeders/{code}/validate`, records a manual run) and lists all current findings in the card (errors first, scrolls past 360 px, "Show fewer"); without a feeder (sketch review) it says "and N more in the review panel" | frontend/src/app/features/genui/library.ts, genui.css, core/models.ts (`Finding.fix`) |
 | 2026-10-14 | Rule book becomes versioned data (`rulebook.yaml`) synchronised into the database. Operator overrides with an audit trail. Validation runs recorded. CIM reference feeders imported and validated. Ten CIM-calibrated rules added. Migration 0003 (ADR 0009). | `rules/*`, `store/postgres_rules.py`, `services/rulebook_service.py`, `api/v1/rules.py`, `db/migrations/versions/0003_rulebook_validation_llm.py` |
 | 2026-10-19 | Flow documented | — |

@@ -12,9 +12,11 @@ import { WorkspaceStore } from '../../core/workspace.store';
       <section [class.min]="minimised()" [class.lifted]="!store.toolbarCollapsed()">
         <header>
           <button type="button" class="title" (click)="minimised.set(!minimised())">
-            Validation · <span class="e">{{ counts().error }} errors</span> · <span class="w">{{ counts().warning }} warnings</span>
+            {{ store.findingsSource() }} · {{ store.activeFeederNode()?.name || store.activeFeeder() }}
+            <br>
+            <span class="e">{{ counts().error }} errors</span> · <span class="w">{{ counts().warning }} warnings</span>
           </button>
-          <button type="button" class="x" aria-label="Close" (click)="store.findings.set([])">&times;</button>
+          <button type="button" class="x" aria-label="Close" (click)="store.clearFindings()">&times;</button>
         </header>
         @if (!minimised()) {
           <ul>
@@ -34,11 +36,11 @@ import { WorkspaceStore } from '../../core/workspace.store';
     section { position: absolute; left: 10px; bottom: 36px; width: 380px; max-height: 40%; display: flex; flex-direction: column; z-index: 3;
       background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; box-shadow: 0 8px 24px rgba(20, 30, 40, .14); font-size: 12.5px; }
     /* the open bottom toolbar (map-toolbar: 26px + bar + hint pill, about 130px) keeps its room; folded, only its chip */
-    section.lifted { bottom: 136px; max-height: calc(40% - 100px); min-height: 0; }
+    section.lifted { bottom: var(--tools-clearance, 136px); max-height: calc(40% + 36px - var(--tools-clearance, 136px)); min-height: 0; }
     /* both positions keep the panel's top at or below 60% - 36px of the map height; the study legend
        (map-view .study-legend.with-findings) stops above that line */
     header { display: flex; align-items: center; padding: 8px 10px; border-bottom: 1px solid #eef0f2; }
-    .title { flex: 1; text-align: left; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
+    .title { flex: 1; overflow-wrap: anywhere; text-align: left; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
     .e { color: #e03131; } .w { color: #e8590c; }
     .x { border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); }
     ul { list-style: none; margin: 0; padding: 4px; overflow: auto; }

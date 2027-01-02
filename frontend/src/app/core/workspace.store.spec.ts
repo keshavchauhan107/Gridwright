@@ -3,6 +3,7 @@ import { Observable, Subject, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiService } from './api.service';
+import { ChatService } from './chat.service';
 import type { FeatureCollection, Meta, StudyOverlay, UiAction } from './models';
 import { CAMERA_WAIT_MS, MapCommand, WorkspaceStore } from './workspace.store';
 
@@ -21,11 +22,152 @@ function setup(api: unknown = {}): { store: WorkspaceStore; commands: MapCommand
 const geojson = (bbox: [number, number, number, number] | null, features: FeatureCollection['features'] = []): FeatureCollection =>
   ({ type: 'FeatureCollection', features, bbox, properties: { view: 'geo' } });
 
+describe('WorkspaceStore findings ownership', () => {
+  const finding = { rule_id: 'R1', severity: 'warning' as const, title: 't', message: 'm', feeder_code: 'A', element_ids: [] };
+  const report = { findings: [finding], counts: { error: 0, warning: 1 } };
+  const geo = () => of(geojson([0, 0, 1, 1]));
+
+  it('discards late validation after A → B → A, including its notification', async () => {
+    const pending = new Subject<typeof report>();
+    const { store } = setup({ validate: () => pending, geojson: geo });
+    await store.focusFeeder('A', 'geo');
+    const validation = store.validateActive();
+    await store.focusFeeder('B', 'geo');
+    await store.focusFeeder('A', 'geo');
+    pending.next(report);
+    await validation;
+    expect(store.findings()).toEqual([]);
+    expect(store.toast()).toBeNull();
+  });
+
+  it('clears existing findings on a schematic switch and rejects mismatched agent findings', async () => {
+    const { store } = setup({ validate: () => of(report), geojson: geo });
+    await store.focusFeeder('A', 'geo');
+    await store.validateActive();
+    expect(store.findings()).toEqual([finding]);
+    await store.focusFeeder('B', 'schematic');
+    expect(store.findings()).toEqual([]);
+    await store.applyActions([{ type: 'show_findings', feeder: 'A', findings: [finding] }]);
+    expect(store.findings()).toEqual([]);
+  });
+
+  it('keeps the newest validation and invalidates it on edit', async () => {
+    const first = new Subject<typeof report>();
+    const { store } = setup({ validate: vi.fn().mockReturnValueOnce(first).mockReturnValue(of(report)), geojson: geo });
+    await store.focusFeeder('A', 'geo');
+    const old = store.validateActive();
+    await store.validateActive();
+    first.next({ ...report, findings: [] });
+    await old;
+    expect(store.findings()).toEqual([finding]);
+    store.networkChanged('A');
+    expect(store.findings()).toEqual([]);
+  });
+
+  it('rejects validation pending during undo', async () => {
+    const pending = new Subject<typeof report>();
+    const { store } = setup({ validate: () => pending, undo: () => of({}), geojson: geo });
+    await store.focusFeeder('A', 'geo');
+    const validation = store.validateActive();
+    await store.undo();
+    pending.next(report);
+    await validation;
+    expect(store.findings()).toEqual([]);
+    expect(store.toast()?.text).toBe('Undone');
+  });
+
+  it('does not revive findings on a late failure or after an edit during validation', async () => {
+    const edit = new Subject<typeof report>();
+    const failure = new Subject<typeof report>();
+    const { store } = setup({ validate: vi.fn().mockReturnValueOnce(edit).mockReturnValue(failure), geojson: geo });
+    await store.focusFeeder('A', 'geo');
+    const validation = store.validateActive();
+    store.networkChanged('A');
+    edit.next(report);
+    await validation;
+    expect(store.findings()).toEqual([]);
+    const retry = store.validateActive();
+    store.setActiveFeeder('B');
+    failure.error(new Error('offline'));
+    await retry;
+    expect(store.toast()).toBeNull();
+  });
+
+  it('keeps newer validation when closing an older overlay, then clears it on deselection', async () => {
+    const { store } = setup({
+      study: () => of({ feeder: 'A', violations: [finding] }),
+      studyOverlay: () => of({ study_id: 'st', name: 'voltage', feeder: 'A' }),
+      validate: () => of(report), geojson: geo,
+    });
+    await store.showStudyOverlay('st', 'voltage', null);
+    expect(store.findingsSource()).toBe('Study');
+    await store.validateActive();
+    store.clearStudyOverlay();
+    expect(store.findingsSource()).toBe('Validation');
+    expect(store.findings()).toEqual([finding]);
+    store.setSelected('geo', ['A'], false);
+    expect(store.findings()).toEqual([]);
+    expect(store.toast()).toBeNull();
+  });
+
+  it('ignores a late study overlay after switching feeders in 3D', async () => {
+    const overlay = new Subject<StudyOverlay>();
+    const { store } = setup({ study: () => of({ feeder: 'A', violations: [finding] }), studyOverlay: () => overlay, geojson: geo });
+    store.meta.set({ scenes: true } as Meta);
+    await store.applyActions([{ type: 'focus_feeder', feeder: 'A', view: '3d' }]);
+    const loading = store.showStudyOverlay('st', 'voltage', null);
+    await Promise.resolve();
+    await store.focusFeeder('B', 'geo');
+    overlay.next({ study_id: 'st', name: 'voltage', feeder: 'A' } as StudyOverlay);
+    await loading;
+    expect(store.studyOverlay()).toBeNull();
+    expect(store.findings()).toEqual([]);
+  });
+});
+
 describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-control.md §6.1)', () => {
   let store: WorkspaceStore;
   let commands: MapCommand[];
   let focus: string[];
   beforeEach(() => ({ store, commands, focus } = setup()));
+
+  it('restores the exact panel arrangement after using a drawer in focus mode', () => {
+    store.toggleChat();
+    store.toggleFocusMode();
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([true, true]);
+    store.toggleChat();
+    store.toggleFocusMode();
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([false, true]);
+    expect(store.focusMode()).toBe(false);
+    expect(globalThis.localStorage?.getItem('gridplan.chatCollapsed')).toBe('1');
+  });
+
+  it('keeps a single overlay across phone and tablet sizes and restores desktop preferences', () => {
+    store.toggleChat();
+    store.layoutPanels(390);
+    expect(store.panelOpen()).toBe(false);
+    store.openDrawer('hierarchy');
+    store.toggleChat();
+    store.layoutPanels(768);
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([true, false]);
+    expect(globalThis.localStorage?.getItem('gridplan.chatCollapsed')).toBe('1');
+    store.openDrawer('properties');
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([false, true]);
+    store.showCanvas();
+    expect(store.panelOpen()).toBe(false);
+    store.layoutPanels(1260);
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([false, true]);
+  });
+
+  it('preserves desktop focus across a temporary compact layout', () => {
+    store.toggleFocusMode();
+    store.layoutPanels(1024);
+    store.toggleChat();
+    store.layoutPanels(1440);
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([true, true]);
+    store.toggleFocusMode();
+    expect([store.drawerCollapsed(), store.chatCollapsed()]).toEqual([false, false]);
+  });
 
   it('set_view switches the view without reloading the data', async () => {
     const version = store.sldVersion();
@@ -157,7 +299,7 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
   });
 
   it('zoom fit frames the selected device, else the active feeder', async () => {
-    store.activeFeeder.set('F1');
+    store.setActiveFeeder('F1');
     store.activeGeojson.set(geojson([1, 2, 3, 4], [
       { type: 'Feature', id: 'd1', geometry: { type: 'Point', coordinates: [5, 6] }, properties: { layer: 'device', type: 'fuse', id: 'FU-1' } },
     ]));
@@ -170,7 +312,7 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
 
   it('zoom fit in the Schematic view fits the open diagram', async () => {
     store.view.set('schematic');
-    store.activeFeeder.set('F1');
+    store.setActiveFeeder('F1');
     await store.applyActions([{ type: 'zoom', zoom: 'fit' }]);
     expect(focus).toEqual(['F1']);
   });
@@ -265,6 +407,25 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
   });
 });
 
+describe('Study diagram links', () => {
+  it('opens the study feeder and queues the named transformer for the new diagram', async () => {
+    const { store, commands } = setup();
+    store.layoutPanels(390);
+    store.toggleChat();
+    const chat = TestBed.inject(ChatService);
+    await chat.handleUiAction({
+      type: 'focus_feeder', humanFriendlyMessage: 'Show T5 in schematic',
+      params: { feeder: 'F1', view: 'schematic', element: 'transformer:T5' },
+    });
+    expect(store.panelOpen()).toBe(false);
+    expect(store.activeFeeder()).toBe('F1');
+    expect(store.view()).toBe('schematic');
+    expect(store.selected()).toEqual({ type: 'transformer', id: 'T5' });
+    expect(store.outlineWaiting).toEqual({ ids: ['transformer:T5'], quiet: true });
+    expect(commands.at(-1)).toMatchObject({ kind: 'highlight', ids: ['transformer:T5'] });
+  });
+});
+
 describe('WorkspaceStore.applyActions: the voice agent element actions (docs/voice-agent.md §12)', () => {
   let store: WorkspaceStore;
   let commands: MapCommand[];
@@ -332,7 +493,7 @@ describe('WorkspaceStore.applyActions: an edit made by voice (network_changed, d
       return answers[answers.length - 1];
     });
     ({ store, commands } = setup(api));
-    store.activeFeeder.set('F1');
+    store.setActiveFeeder('F1');
   });
 
   it('loads the feeder again where it is shown, then selects what was drawn without opening the drawer', async () => {

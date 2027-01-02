@@ -13,6 +13,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from gridwright.analysis.loadflow import loss_percent, loss_text
+
 if TYPE_CHECKING:
     from gridwright.agents.tools import ToolContext
 
@@ -188,7 +190,7 @@ def summarise(tool: str, output: dict[str, Any]) -> str:
         case "run_load_flow":
             return (
                 f"Max voltage drop {output.get('max_voltage_drop_pct')}%, max current {output.get('max_current_a')} A, "
-                f"losses {output.get('losses_pct')}%"
+                f"losses {loss_text(output['losses_kw'])} ({loss_percent(output['losses_pct'])})"
             )
         case "check_clearances":
             return f"{output.get('findings', 0)} places too close, on {output.get('spans_checked', 0)} spans"

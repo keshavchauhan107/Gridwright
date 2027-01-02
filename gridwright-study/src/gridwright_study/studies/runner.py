@@ -21,6 +21,7 @@ from gridwright_study.core.export import export_feeder
 from gridwright_study.core.feeder import Assumption, Feeder, build_feeder
 from gridwright_study.core.overlay import LEGENDS, custom, marker
 from gridwright_study.core.overlay import build as build_overlays
+from gridwright_study.core.revision import input_revision
 from gridwright_study.core.scenario import Applied, Composer
 from gridwright_study.core.violations import check, count_by_rule, diff
 from gridwright_study.errors import InvalidRequest, NotSupported
@@ -28,6 +29,7 @@ from gridwright_study.model import IMPLEMENTED, PHASE2, PLANNED, Scenario, Study
 from gridwright_study.studies import load_growth
 from gridwright_study.studies.der_impact import pv_limit_search
 from gridwright_study.studies.powerflow import delta, node_load_kw, worst
+from gridwright_study.studies.powerflow.metrics import capacity
 
 
 @dataclass
@@ -220,6 +222,7 @@ def run(req: StudyRequest, study_id: str) -> Outcome:
             )
     if "der_impact" in kinds and not (req.scenario and any(e.op == "add_der" for e in req.scenario.edits)):
         raise InvalidRequest("der_impact needs a scenario with an add_der edit")
+    revision = input_revision(req.networks or req.network or {}, req.equipment, req.substation)
     merged = None
     if req.networks:  # several feeders of a substation: one network joined at the substation bus
         net, merged = multifeeder.merge(req.networks, req.equipment, req.substation)
@@ -235,6 +238,7 @@ def run(req: StudyRequest, study_id: str) -> Outcome:
     result: dict[str, Any] = {
         "study_id": study_id,
         "feeder": feeder.code,
+        "input_revision": revision,
         "study_types": kinds,
         "status": "done",
         "levels": levels,
@@ -379,6 +383,11 @@ def run(req: StudyRequest, study_id: str) -> Outcome:
         "deenergised_nodes": len(final_snaps[levels[0]].off_nodes),
         "element_counts": engine.export.counts,
     }
+    # Merged networks can contain synthetic and renamed ids unsuitable for a direct diagram link.
+    if not merged and all(s.converged for s in all_snaps):
+        result["capacity"] = {"base": capacity(feeder, base_snaps[levels[0]], limits)}
+        if req.scenario is not None:
+            result["capacity"]["scenario"] = capacity(feeder, final_snaps[levels[0]], limits)
     result["engine"] = {
         "name": "opendss",
         "version": engine_version(),

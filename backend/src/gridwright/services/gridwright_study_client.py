@@ -244,6 +244,17 @@ def study_digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
         "levels": result.get("levels"),
         "summary": _pick(result.get("summary")),
     }
+    if result.get("input_revision"):
+        out["input_revision"] = result["input_revision"]
+    if result.get("capacity"):
+        out["capacity"] = {}
+        for name, case in result["capacity"].items():
+            compact = dict(case)
+            for field in ("isolated_nodes", "isolated_loads", "open_boundaries"):
+                values = case.get(field) or []
+                compact[field] = values[:top]
+                compact[f"{field}_count"] = len(values)
+            out["capacity"][name] = compact
     if "delta" in result:
         out["scenario_name"] = result.get("scenario_name")
         out["base"] = _pick(result.get("base"))

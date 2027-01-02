@@ -307,7 +307,7 @@ Tables read: `feeder` (code, mode, version, updated_at, head_node_id, source), `
   `nodes=false`, `/sld/layout`.
 - [test_postgres.py](../../backend/tests/integration/test_postgres.py): store round trips against a real database
   (needs `GRIDWRIGHT_DATABASE_URL`).
-- [tests/e2e/test_ui.py](../../backend/tests/e2e/test_ui.py) `test_toolbar_map_and_chat` (browser).
+- [tests/e2e/test_ui.py](../../backend/tests/e2e/test_ui.py) covers map tools in `test_map_toolbar`, button reachability in `test_toolbar_hit_targets` and responsive panel switching in `test_compact_workspace`.
 - Run: `cd backend && uv run pytest tests/unit/test_geojson.py tests/unit/test_graph_commands_layout.py`.
 
 ## 10. How to extend or change this flow
@@ -329,6 +329,7 @@ Tables read: `feeder` (code, mode, version, updated_at, head_node_id, source), `
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-30 | The editing and view bars share a wrapping row. Focus temporarily hides the side panels and restores their previous state on exit. | `map-view.component.ts`, `map-view.component.css`, `map-toolbar.component.ts`, `map-view-toolbar.component.ts`, `workspace.store.ts` |
 | 2026-10-17 | Feeder network loads in one statement; overview made set-based, cached by a feeder fingerprint, served with ETag + gzip (211 s → ~2 s on the dev database); migration 0005 adds `ix_device_open_switch` | `db/repository.py`, `store/postgres.py`, `api/v1/feeders.py`, `main.py`, `0005_network_read_indexes.py` |
 | 2026-10-17 | Schematic view never empty: nearest feeder to the map centre, loading note, per-view cache of 8 | `map-view.component.ts`, `workspace.store.ts` |
 | 2026-10-19 | Flow documented | — |

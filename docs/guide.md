@@ -80,6 +80,31 @@ install:
 `.nahb` files are not storage: they are how you **import and export** networks (and back up or share them). See
 [The database](#the-database-sqlite-or-postgresql).
 
+## Make room for the drawing
+
+Below 1260 pixels wide, use the bottom bar to switch between the drawing, **Network** and
+**Chat**. On phones each uses the full width. On tablets a single panel opens over the
+drawing. Choose a feeder to return to the drawing, or tap **Map** or **Schematic** to
+close a panel. Switching panels keeps your selection and unfinished chat message.
+
+On wider screens, click **Focus** in the status bar to hide the Network and Assistant panels. Click **Exit focus**
+to restore the panels that were open before. You can open a side tab temporarily while in focus
+mode. The usual panel preferences are kept for the next visit.
+
+When space is tight, the map tools switch to icons and the view controls move to a separate
+row. The schematic toolbar also wraps. Hover over an icon to see its action. Use **Hide the
+toolbar** to fold the editing tools and **Tools** to bring them back.
+
+## Recover a missing network hierarchy
+
+Open the Network panel and choose **Retry** if the hierarchy cannot load. If a refresh fails,
+the panel keeps the previous list and shows the time of its last successful update. Retry before
+relying on that list for a new edit. The current feeder stays selected if it still exists.
+**No feeders yet** means the server successfully returned a hierarchy without feeders.
+
+If the map overview is incomplete, the panel names the missing lines. **Retry** reloads only
+the affected map layers. You can still browse the hierarchy during a map outage.
+
 ## Import your own data
 
 Gridwright ships with **no network data**. A new workspace is empty: create feeders in the chat, draw them with the
@@ -108,6 +133,10 @@ network, poles, loads and the high-voltage grid around them. The regulator ANEEL
 > Utility network data is usually confidential. Keep it out of commits, issues, screenshots and test fixtures.
 
 ## Generative UI (OpenUI)
+
+The findings panel names the active feeder and identifies the results as **Validation** or **Study**.
+Switching feeders or editing the active network clears its findings and study overlay. Run validation
+again after an edit. A late response from a previous selection cannot replace the current findings.
 
 Answers show interactive cards under the text (validation findings, load flow, feeder tables and charts,
 bill of quantities, a feeder planning form), rendered with [OpenUI](https://github.com/thesysdev/openui).

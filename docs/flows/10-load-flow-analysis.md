@@ -54,7 +54,7 @@ sequenceDiagram
 
 ### 4.1 Callers
 
-1. **Tool** [`run_load_flow`](../../backend/src/gridwright/agents/tools.py#L852) (`FeederArgs{feeder?}`, read-only, no approval): `resolve_feeder()` (code, alias, fuzzy search, or `thread.entities["active_feeder"]`) → `services.networks.load_flow(code)` → `ctx.focus(code)` (queues `focus_feeder`) → returns `{"feeder": code, **result.summary()}`. `execute()` then calls `ctx.ui.from_tool()`, which builds the card (4.5).
+1. **Tool** `run_load_flow` resolves the feeder and reads its network once. It passes that network to the load-flow service and uses the same nodes to determine `has_map` and `has_sld`. It queues `focus_feeder` and returns the feeder code, view flags and numerical summary for the card.
 2. **REST** [`loadflow()`](../../backend/src/gridwright/api/v1/feeders.py#L211): `{"summary": result.summary()}`; with `detail=true` also `voltage_pu` (minimum phase voltage per node) and `current_a` (maximum phase current per section, 2 decimals). The frontend does not call this route today.
 3. **Service** [`NetworkService.load_flow(code, net=None)`](../../backend/src/gridwright/services/network_service.py#L223): loads the network (unless given) and the equipment library and calls `run_load_flow(net, library, nominal_kv=self.params.nominal_kv)`.
 4. **Validation** [`NetworkService.validate()`](../../backend/src/gridwright/services/network_service.py#L227): when `with_load_flow` (default true), the network has a head node and at least one load, it runs `run_load_flow(net, library, nominal_kv=params.nominal_kv)` where `params.nominal_kv` is the **feeder's** `voltage_kv`, and stores the result in `RuleContext.load_flow`.
@@ -94,8 +94,8 @@ The validation flow is described in [validation and rule book](11-validation-and
 
 ### 4.5 How results reach the UI
 
-- **Generative UI card** — [`UiBuilder._run_load_flow()`](../../backend/src/gridwright/agents/genui/__init__.py#L301): title "Load flow · <code>", subtitle "converged in N iterations" or "not converged"; `Metrics` (lowest voltage pu, max drop % with tone `bad` above 5, max current A, losses kW, load kW); a `BarChart` "Worst voltage drop vs 5 % limit"; a `Callout` when not converged; buttons "Validate" and "Show on map". The card travels as an OpenUI program in the final chat message (see [generative UI](16-generative-ui-openui.md)).
-- **Narration** — the live step line ([narrate.py:159](../../backend/src/gridwright/agents/narrate.py#L159)): "Max voltage drop X%, max current Y A, losses Z%"; the rule planner writes a one-paragraph answer ([rules_planner.py:345](../../backend/src/gridwright/agents/rules_planner.py#L345)).
+- **Generative UI card** — [UiBuilder](../../backend/src/gridwright/agents/genui/__init__.py) shows convergence, lowest voltage, maximum voltage drop, maximum current, losses and load. A chart compares voltage drop with the 5% limit. The card offers Validate and either Show on map or Show schematic, using the hierarchy’s view rules.
+- **Narration and exports** — The activity log, planner and card use the summary current rounded to 0.1 A. For losses between zero and 1 kW the display uses W, with a threshold below 0.001 W. Exact zero stays 0 kW. Positive percentages below 0.01% appear as `<0.01%`. The API keeps numeric kW and percentage values to six decimals and preserves smaller nonzero values.
 - **Map** — the `focus_feeder` action opens the feeder; there is no voltage/loading colouring. Load-flow problems appear on the map only as `VD-001`/`LOAD-001` findings after validation (`show_findings` action → findings panel; clicking a finding highlights its elements on the map, [findings-panel.component.ts:57](../../frontend/src/app/features/map/findings-panel.component.ts#L57)).
 - **Feeder creation** — the create-feeder card shows the validation result (which already includes the load-flow rules) and the BoQ table; see [feeder design](08-feeder-design-and-builder.md#46-back-to-the-ui).
 
@@ -116,9 +116,9 @@ Computed by the builder for every new feeder (`BuildResult.bill_of_quantities`, 
 ```json
 {"summary": {"converged": true, "iterations": 3, "min_voltage_pu": 0.9987, "min_voltage_node": "N12",
              "max_voltage_drop_pct": 0.13, "max_current_a": 1.2, "max_current_section": "S1",
-             "losses_kw": 0.0, "load_kw": 21.1, "load_kvar": 4.3, "losses_pct": 0.01},
+             "losses_kw": 0.00211, "load_kw": 21.1, "load_kvar": 4.3, "losses_pct": 0.01},
  "voltage_pu": {"SRC": 1.0, "N12": 0.9987},
- "current_a": {"S1": 1.2, "S7": 3.4}}
+ "current_a": {"S1": 1.2, "S7": 0.9}}
 ```
 
 `run_load_flow` tool result = `{"feeder": "<code>", ...summary}` (same keys as `summary` above).
@@ -199,4 +199,5 @@ cd backend && uv run pytest tests/unit/test_builder_loadflow.py tests/unit/test_
 
 | Date | Change | Files |
 |---|---|---|
+| 2027-01-01 | Align current, loss units and available feeder actions. | `loadflow.py`, `tools.py`, `narrate.py`, `rules_planner.py`, `genui/__init__.py` |
 | 2026-10-19 | Flow documented | — |

@@ -46,6 +46,9 @@ def digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
         "levels": result.get("levels"),
         "summary": _pick(result.get("summary")),
     }
+    for key in ("input_revision", "capacity"):
+        if key in result:
+            out[key] = result[key]
     if "delta" in result:
         out["scenario_name"] = result.get("scenario_name")
         out["base"] = _pick(result.get("base"))

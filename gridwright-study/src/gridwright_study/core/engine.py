@@ -39,6 +39,7 @@ class Snapshot:
     der_kw: float = 0.0
     dead_nodes: list[str] = field(default_factory=list)  # should be energised but have no voltage
     off_nodes: list[str] = field(default_factory=list)  # de-energised by an open switch, as designed
+    open_switches: dict[str, str] = field(default_factory=dict)  # solved switch uid -> section id
 
     def metrics(self) -> dict[str, Any]:
         live = {k: v for k, v in self.node_vmin_pu.items() if v > 0.05}
@@ -305,6 +306,8 @@ class Engine:
                         snap.section_current_a[ref.section] = cur
                 if ref.kind in ("switch",) and ref.device:
                     snap.device_current_a[ref.device] = cur
+                    if ref.section and dss.CktElement.IsOpen(1, 0):
+                        snap.open_switches[ref.device] = ref.section
                 if ref.section and names.section_head.get(ref.section) == full:
                     snap.section_flow_kw[ref.section] = kw_in
             i = dss.Lines.Next()

@@ -387,7 +387,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
 
     it('browser engine: a sentence waits for the one before and is sent with the screen that one left', async () => {
       const { voice, store } = setup({ status: BROWSER });
-      vi.spyOn(store, 'focusFeeder').mockImplementation(async (code) => store.activeFeeder.set(code));
+      vi.spyOn(store, 'focusFeeder').mockImplementation(async (code) => store.setActiveFeeder(code));
       await voice.start();
       const first = held();
       router = () => first.answer;
@@ -556,7 +556,7 @@ describe('VoiceController (docs/voice-control.md §3, §7.1)', () => {
       const loading = new Subject<void>();
       vi.spyOn(store, 'applyActions').mockImplementation(async () => {
         await new Promise<void>((resolve) => loading.subscribe({ complete: resolve }));
-        store.activeFeeder.set('F1');
+        store.setActiveFeeder('F1');
       });
       const reply = held();
       seen = reply.answer;

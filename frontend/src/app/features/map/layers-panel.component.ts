@@ -45,7 +45,27 @@ const GROUPS: { key: Availability; label: string; hint: string }[] = [
     </div>
     <input class="filter" type="search" placeholder="Filter feeders" (input)="filter.set($any($event.target).value.toUpperCase())" />
 
-    <ul class="tree" role="tree">
+    @let state = store.treeState();
+    @if (state === 'loading') {
+      <div class="notice" role="status">{{ store.treeUpdatedAt() ? 'Refreshing network…' : 'Loading network…' }}</div>
+    } @else if (state === 'failed' || state === 'stale') {
+      <div class="notice warning" role="status">
+        <span>
+          @if (store.treeUpdatedAt(); as updated) {
+            Could not refresh the network. Last updated {{ updated.toLocaleString() }}.
+          } @else {
+            Could not load the network hierarchy.
+          }
+        </span>
+        <button class="retry" type="button" (click)="store.refreshTree()">Retry</button>
+      </div>
+    } @else if (store.view() === 'geo' && (store.overviewError() || store.gridOverviewError())) {
+      <div class="notice warning" role="status">
+        <span>Map overview incomplete. Missing {{ store.overviewError() && store.gridOverviewError() ? 'feeder and grid lines' : store.overviewError() ? 'feeder lines' : 'grid lines' }}.</span>
+        <button class="retry" type="button" [disabled]="store.overviewLoading()" (click)="store.loadOverview(true)">{{ store.overviewLoading() ? 'Retrying…' : 'Retry' }}</button>
+      </div>
+    }
+    <ul class="tree" role="tree" [attr.aria-busy]="state === 'loading'">
       @for (g of groups(); track g.key) {
         @let on = allows(g.key, store.view());
         <li class="group" [class.off]="!on" role="treeitem" [attr.aria-expanded]="!isCollapsed(g.key)">
@@ -68,7 +88,7 @@ const GROUPS: { key: Availability; label: string; hint: string }[] = [
           }
         </li>
       } @empty {
-        <li class="empty">No feeders yet</li>
+        @if (state === 'empty') { <li class="empty">No feeders yet</li> }
       }
     </ul>
 
@@ -83,7 +103,7 @@ const GROUPS: { key: Availability; label: string; hint: string }[] = [
                 <input class="rename" [value]="node.name" aria-label="Feeder name" (keydown.enter)="saveName(node.code, $any($event.target).value)"
                   (keydown.escape)="renaming.set(null)" (blur)="saveName(node.code, $any($event.target).value)" #ren />
               } @else {
-              <button type="button" class="open" (click)="store.focusFeeder(node.code)" [title]="node.code + ' — open'">
+              <button type="button" class="open" (click)="store.showCanvas(); store.focusFeeder(node.code)" [title]="node.code + ' — open'">
                 <span class="name">{{ node.name }}</span>
                 <span class="tags">
                   @if (node.has_map ?? node.mode !== 'schematic') { <i class="tag">Map</i> }
@@ -182,6 +202,10 @@ const GROUPS: { key: Availability; label: string; hint: string }[] = [
     .design.draft { color: #e8590c; }
     .design.approved { color: var(--brand); }
     .empty { color: var(--muted); padding: 8px 12px; }
+    .notice { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 9px; border-radius: 6px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .warning { background: #fff6e3; color: #78400a; border: 1px solid #f0d6a3; }
+    .retry { margin-left: auto; background: white; color: inherit; border: 1px solid currentColor; border-radius: 5px; padding: 6px 10px; font: inherit; cursor: pointer; }
+    .retry:disabled { cursor: wait; opacity: .7; }
   `,
   imports: [NgTemplateOutlet],
 })

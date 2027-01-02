@@ -151,7 +151,7 @@ export interface SldTestHook {
               <span class="sep" aria-hidden="true"></span>
               <!-- One Export menu: the drawing (SVG, PNG, DXF) and the network file (.nahb), like the map toolbar's. -->
               <sld-upward-popover [open]="exportOpen()" (openChange)="exportOpen.set($event)">
-                <button trigger type="button" data-testid="sld-export" aria-haspopup="menu" [attr.aria-expanded]="exportOpen()"
+                <button trigger type="button" data-testid="sld-export" aria-label="Export" aria-haspopup="menu" [attr.aria-expanded]="exportOpen()"
                   (click)="exportOpen.set(!exportOpen())" title="Export the drawing (SVG, PNG, DXF) or the network file (.nahb); import a .nahb file">
                   <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg><span>Export</span>
                 </button>
@@ -180,11 +180,11 @@ export interface SldTestHook {
                 </button>
               </sld-upward-popover>
               <input #nahbInput type="file" accept=".nahb" hidden (change)="importNahb(nahbInput)" />
-              <button type="button" data-testid="sld-undo" [disabled]="!editing()" (click)="undo()"
+              <button type="button" data-testid="sld-undo" aria-label="Undo" [disabled]="!editing()" (click)="undo()"
                 title="Undo: the last drawing edit, or (when the drawing has none) the last network change">
                 <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg><span>Undo</span>
               </button>
-              <button type="button" data-testid="sld-auto-layout" [disabled]="!editing() || loading()" (click)="relayout()"
+              <button type="button" data-testid="sld-auto-layout" aria-label="Auto layout" [disabled]="!editing() || loading()" (click)="relayout()"
                 title="Lay the active feeder's diagram out automatically">
                 <svg viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M15 9h.01M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5" /></svg><span>Auto layout</span>
               </button>
@@ -230,7 +230,7 @@ export interface SldTestHook {
     :host { position: absolute; inset: 0 0 26px 0; z-index: 1; display: flex; flex-direction: column; background: #e8ecf1; }
     .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
     .pane { position: relative; min-width: 0; min-height: 0; }
-    .editor-pane { display: flex; --ole-top-inset: 58px; --ole-right-inset: 56px; }
+    .editor-pane { display: flex; container: diagram / inline-size; --ole-top-inset: 58px; --ole-right-inset: 56px; }
     .editor-pane > sld-editor { flex: 1; min-width: 0; height: 100%; }
     /* the "SLDs" chip at the left edge, below the search; the strip of previews opens beside it */
     .sld-chip { position: absolute; z-index: 30; left: 0; top: 72px; display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -286,8 +286,12 @@ export interface SldTestHook {
     /* menu items in the toolbar's popover are rows, not toolbar buttons */
     .app-tools button[role=menuitem] { display: flex; width: 100%; height: auto; padding: 6px 8px; white-space: nowrap; }
     .app-tools button.icon { padding: 0 8px; }
-    /* centred in the room left of the view toolbar (about 320 px at the bottom right) */
-    .tools-chip { position: absolute; z-index: 25; left: min(50%, calc(100% - 424px)); /* centred; only when the view is narrow, just clear of the zoom bar (right) */ bottom: 0; transform: translateX(-50%); display: inline-flex; align-items: center;
+    @container diagram (max-width: 810px) {
+      .app-tools button:not([role=menuitem]) { width: 36px; padding: 0; justify-content: center; }
+      .app-tools button:not([role=menuitem]) > span { display: none; }
+      .app-tools .sep { display: none; }
+    }
+    .tools-chip { position: absolute; z-index: 25; left: clamp(60px, 100% - 424px, 50%); bottom: 0; transform: translateX(-50%); display: inline-flex; align-items: center;
       gap: 6px; padding: 6px 12px; border: 1px solid #e3e6ea; border-bottom: 0; border-radius: 10px 10px 0 0; background: #fff; color: #0891b2;
       cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; box-shadow: 0 -2px 10px rgba(20, 30, 40, .12); }
     .tools-chip:hover { background: #ecfeff; }
@@ -437,7 +441,7 @@ export class SldViewComponent implements SldSession, OnDestroy {
       untracked(() => {
         if (code && this.store.activeFeeder() !== code) {
           this.store.selected.set(null);
-          this.store.activeFeeder.set(code);
+          this.store.setActiveFeeder(code);
         }
         if (this.api) void this.switchTo(code);
       });
@@ -519,7 +523,7 @@ export class SldViewComponent implements SldSession, OnDestroy {
   protected activate(code: string): void {
     if (code === this.editing()) return;
     this.store.selected.set(null);
-    this.store.activeFeeder.set(code);
+    this.store.setActiveFeeder(code);
   }
 
   /** Put the editing feeder's document into the editor (saving the previous feeder first). */

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, inject, signal } from '@angular/core';
 import { ChevronDown, Download, Hand, MousePointer2, Shapes, Spline, Undo2, CircleDot, Minus } from 'lucide';
 import { SldToolbarButton, SldUpwardPopover, popoverItemClass } from 'ngx-sldeditor';
 
@@ -86,17 +86,12 @@ const HOTKEYS: Record<string, MapTool> = { v: 'select', h: 'pan', b: 'busbar', j
     }
   `,
   styles: `
-    /* centred on the whole map: two equal side columns around the bar. Only when the map is too narrow for that, the
-       right column keeps the view bar's room (bottom-right) and the left one gives way, so the bar moves left */
-    :host { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 6; display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(var(--view-bar-room, 336px), 1fr); pointer-events: none; }
-    :host > .column { grid-column: 2; }
-    /* folded into the Tools chip: centred on the whole map */
-    :host(.folded) { display: flex; justify-content: flex-start; }
-    /* centred on the map; only when the map is narrow (chat open) moved just clear of the zoom bar on the right */
-    :host(.folded) .tools-chip { margin-left: calc(min(50%, 100% - 374px) - 48px); }
-    /* the editor's toolbar column: hint pill above the bar, 0.75rem from the bottom */
-    .column { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 12px; background: none; }
+    :host { max-width: 100%; min-width: 0; pointer-events: none; }
+    :host(.folded) { margin-bottom: -12px; }
+    .column { position: relative; background: none; }
+    [role=toolbar] { flex-wrap: wrap; justify-content: center; }
+    [data-sld-tool-hint] { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+      width: max-content; max-width: 100%; }
     .tools-chip { pointer-events: auto; margin-bottom: 0; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
       border: 1px solid #e3e6ea; border-bottom: 0; border-radius: 10px 10px 0 0; background: #fff; color: #0891b2; cursor: pointer;
       font: inherit; font-size: 12px; font-weight: 600; box-shadow: 0 -2px 10px rgba(20, 30, 40, .12); }
@@ -159,8 +154,11 @@ export class MapToolbarComponent {
     };
     window.addEventListener('keydown', onKey);
     const host = inject(ElementRef).nativeElement as HTMLElement;
-    const ro = new ResizeObserver(() => this.compact.set(host.clientWidth < 760));
-    ro.observe(host);
+    // The deferred toolbar joins its row after construction. Its own width changes with its labels.
+    const ro = new ResizeObserver(([entry]) => this.compact.set(entry.contentRect.width < 880));
+    afterNextRender(() => {
+      if (host.parentElement) ro.observe(host.parentElement);
+    });
     inject(DestroyRef).onDestroy(() => {
       window.removeEventListener('keydown', onKey);
       ro.disconnect();

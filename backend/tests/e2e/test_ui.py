@@ -10,7 +10,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
@@ -55,7 +55,7 @@ def server(test_settings: Settings, seeded_store: MemoryStore, tmp_path: Path) -
     thread.join(timeout=10)
 
 
-async def test_toolbar_map_and_chat(server: str) -> None:
+async def test_map_toolbar(server: str) -> None:
     async with playwright.async_playwright() as p:
         try:
             browser = await p.chromium.launch(channel="chrome", headless=True)
@@ -99,36 +99,178 @@ async def test_toolbar_map_and_chat(server: str) -> None:
         await page.locator("button[aria-label='Hide the side panel']").wait_for()
         assert "layers visible" in (await page.locator(".status").inner_text())
 
-        # Chat: the welcome screen lists what the agent can do; a turn streams, the answer renders and the map
-        # focuses the feeder
-        assert await page.locator("app-welcome-screen li button").count() == 6
-        await page.fill(
-            "app-composer textarea",
-            "create a connectivity only feeder from RIVERSIDE GRID with 6 DTs named E2E ONE",
-        )
-        await page.keyboard.press("Enter")
-        await page.locator("app-user-message .bubble").first.wait_for()
-        answer_text = page.locator("app-assistant-message .text").last
-        await answer_text.wait_for(timeout=30000)
-        await asyncio.sleep(1.5)
-        assert "Created draft feeder" in await answer_text.inner_text()
-        assert "Schematic view" in (await page.locator(".status").inner_text())
-        assert "E2E ONE" in (await page.locator(".status .feeder").inner_text())
-
-        # Photo: picked, uploaded, previewed in the composer and shown in the sent message
-        await page.set_input_files("app-composer input[type=file]", files=[PHOTO])
-        await page.locator("app-composer li.ready").wait_for()
-        await page.locator("app-composer button.send").click()
-        await page.locator("app-user-message .photos img").first.wait_for()
-        await page.locator("app-assistant-message").nth(1).wait_for(timeout=30000)
-        assert await page.locator("app-composer li").count() == 0
-
-        # Sessions: the history drawer lists this chat; New chat returns to the welcome screen
-        await page.locator("app-thread-header button[aria-label='Chat history']").click()
-        await page.locator("app-thread-list .row.selected").wait_for()
-        await page.locator("app-chat-sidebar button.new").click()
-        await page.locator("app-welcome-screen").wait_for()
         assert not errors, errors
+        await browser.close()
+
+
+@pytest.fixture(params=[(1600, 800), (768, 1024), (390, 844)], ids=["desktop", "tablet", "phone"])
+async def chat_page(server: str, request: pytest.FixtureRequest) -> AsyncIterator[playwright.Page]:
+    """Open an independent workspace for each workflow and screen size."""
+    width, height = request.param
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except playwright.Error as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": width, "height": height})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        try:
+            await page.goto(server, wait_until="domcontentloaded")
+            if width < 1260:
+                nav = page.get_by_role("navigation", name="Workspace")
+                await nav.get_by_role("button", name="Chat").click()
+            await page.locator("app-composer textarea").wait_for()
+            yield page
+            assert not errors, errors
+        finally:
+            await browser.close()
+
+
+async def test_chat_creates_schematic(chat_page: playwright.Page) -> None:
+    page = chat_page
+    await playwright.expect(page.locator("app-welcome-screen li button")).to_have_count(6)
+    composer = page.locator("app-composer textarea")
+    await composer.fill("create a connectivity only feeder from RIVERSIDE GRID with 6 DTs named E2E ONE")
+    await composer.press("Enter")
+    await page.locator("app-user-message .bubble", has_text="E2E ONE").wait_for()
+    await page.locator("app-assistant-message", has_text="Created draft feeder").wait_for()
+    action = page.locator("app-assistant-message button.gp-btn.map")
+    await playwright.expect(action).to_have_text("Show schematic")
+    nav = page.get_by_role("navigation", name="Workspace")
+    if await nav.is_visible():
+        await nav.get_by_role("button", name="Schematic").click()
+    await page.locator(".segmented button.on", has_text="Schematic").wait_for()
+    await page.locator(".status .feeder", has_text="E2E ONE").wait_for()
+    if not await nav.is_visible():
+        await page.get_by_text("Load flow", exact=True).first.click()
+        metrics = page.locator("app-assistant-message").nth(1).locator(".gp-metrics")
+        await playwright.expect(metrics).to_contain_text("3.9 A")
+        await playwright.expect(metrics).to_contain_text("6.618 W")
+        await page.locator(".segmented button", has_text="Map").click()
+        await playwright.expect(action.last).to_have_text("Show schematic")
+        await action.last.click()
+        await page.locator(".segmented button.on", has_text="Schematic").wait_for()
+
+
+async def test_chat_photo_upload(chat_page: playwright.Page) -> None:
+    page = chat_page
+    await page.set_input_files("app-composer input[type=file]", files=[PHOTO])
+    await page.locator("app-composer li.ready").wait_for()
+    await page.get_by_role("button", name="Send", exact=True).click()
+    photo = page.locator("app-user-message .photos img")
+    await playwright.expect(photo).to_have_attribute("alt", PHOTO["name"])
+    await photo.wait_for()
+    await page.locator("app-assistant-message").wait_for()
+    await playwright.expect(page.locator("app-composer li.ready")).to_have_count(0)
+
+
+async def test_chat_history_and_new_chat(chat_page: playwright.Page, server: str) -> None:
+    page = chat_page
+    prompt = "List feeders of RIVERSIDE GRID"
+    response = await page.request.post(
+        f"{server}/api/v1/chat/threads/new/messages?stream=false", data={"content": prompt}
+    )
+    assert response.ok, response.status
+    history = page.get_by_role("button", name="Chat history", exact=True)
+    await history.click()
+    await page.locator("app-thread-list button.title", has_text=prompt).click()
+    await page.locator("app-user-message .bubble", has_text=prompt).wait_for()
+    await page.locator("app-assistant-message").wait_for()
+    await history.click()
+    await page.locator("app-thread-list .row.selected", has_text=prompt).wait_for()
+    await page.locator("app-chat-sidebar button.new").click()
+    await page.locator("app-welcome-screen").wait_for()
+    await playwright.expect(page.locator("app-user-message")).to_have_count(0)
+
+
+async def test_toolbar_hit_targets(server: str) -> None:
+    """Both panels open. A visible toolbar can still intercept another toolbar's clicks."""
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 1600, "height": 800})
+        await page.goto(server, wait_until="domcontentloaded")
+        await page.locator(HIERARCHY).get_by_text("FEEDER ONE", exact=True).first.click()
+        for view, selector in [
+            ("Map", "app-map-toolbar, app-map-view-toolbar"),
+            ("Schematic", "sld-floating-toolbar, sld-view-toolbar"),
+        ]:
+            if view == "Schematic":
+                await page.locator(".segmented button", has_text=view).click()
+            controls = page.locator(selector).locator("[role=toolbar] button:enabled")
+            await controls.first.wait_for()
+            for width in (1600, 1440, 1280, 1024):
+                await page.set_viewport_size({"width": width, "height": 800})
+                await page.wait_for_function(
+                    """selector => {
+                      const canvas = document.querySelector('.map-col').getBoundingClientRect();
+                      const buttons = [...document.querySelectorAll(selector)]
+                        .flatMap(t => [...t.querySelectorAll('[role=toolbar] button:enabled')])
+                        .filter(b => b.getClientRects().length);
+                      return buttons.length > 0 && buttons.every(b => {
+                        const r = b.getBoundingClientRect();
+                        return r.left >= canvas.left && r.right <= canvas.right &&
+                          b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                      });
+                    }""",
+                    arg=selector,
+                )
+            await page.get_by_role("button", name="Hide the toolbar", exact=True).click()
+            await page.get_by_role("button", name="Show the toolbar", exact=True).click()
+            await page.set_viewport_size({"width": 1600, "height": 800})
+            focus = page.get_by_role("button", name="Focus mode", exact=True)
+            await focus.press("Enter")
+            await page.locator(".shell.full.hier-off").wait_for()
+            await focus.press("Space")
+            await page.locator(".shell:not(.full):not(.hier-off)").wait_for()
+        await browser.close()
+
+
+async def test_compact_workspace(server: str) -> None:
+    """Phone navigation and tablet drawers share one canvas, selection and chat draft."""
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:
+            pytest.skip(f"Chrome not available: {exc}")
+        page = await browser.new_page(viewport={"width": 390, "height": 844})
+        await page.goto(server, wait_until="domcontentloaded")
+        nav = page.get_by_role("navigation", name="Workspace")
+        await nav.get_by_text("Network").click()
+        await page.locator(HIERARCHY).get_by_text("FEEDER ONE", exact=True).first.click()
+        await page.locator(".status .feeder", has_text="FEEDER ONE").wait_for()
+        await page.locator(".segmented button", has_text="Schematic").click()
+        await page.locator("sld-floating-toolbar button").first.wait_for()
+        await nav.get_by_text("Chat").click()
+        draft = page.locator("app-composer textarea")
+        await draft.fill("Which feeder is selected?")
+        for width in (390, 768, 1024):
+            await page.set_viewport_size({"width": width, "height": 844})
+            await nav.get_by_text("Network").click()
+            await playwright.expect(draft).to_be_hidden()
+            await playwright.expect(page.locator(HIERARCHY)).to_be_visible()
+            await nav.get_by_text("Schematic").click()
+            await page.wait_for_function(
+                """() => {
+                  const canvas = document.querySelector('.map-col');
+                  return !canvas.inert && canvas.clientWidth === innerWidth;
+                }"""
+            )
+            await page.locator(".status .feeder", has_text="FEEDER ONE").wait_for()
+            await nav.get_by_text("Chat").click()
+            await playwright.expect(draft).to_be_visible()
+            await playwright.expect(draft).to_have_value("Which feeder is selected?")
+            assert await draft.evaluate("e => e.getBoundingClientRect().right <= innerWidth")
+        await draft.press("Enter")
+        await page.locator("app-assistant-message").first.wait_for()
+        await nav.get_by_text("Schematic").click()
+        await page.locator(".segmented button", has_text="Map").click()
+        await page.set_viewport_size({"width": 1280, "height": 800})
+        await page.locator(".shell:not(.full):not(.hier-off)").wait_for()
+        await page.locator(".status .feeder", has_text="FEEDER ONE").wait_for()
         await browser.close()
 
 

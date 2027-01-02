@@ -235,6 +235,7 @@ cable line added on that section.
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-30 | Wrap the unified toolbar within the editor and keep Export, Undo and Auto layout accessible as labelled icons on narrow diagrams. | `floating-toolbar.ts`, `sld-view.component.ts` |
 | 2026-10-28 | SLD document separate from the network (`SldDiagram` 1.0), automatic layout, reconciliation, drawn geometry, service and API, migration 0006, `.nahb` 1.1.0, JointJS canvas | `backend/src/gridwright/sld/`, `services/sld_service.py`, `frontend/src/app/features/sld/` |
 | 2026-10-29 | Several feeders on one canvas; linear rendering ([25](25-network-hierarchy-view-selection.md)) | `features/sld/*` |
 | 2026-11-02 | SLD view always a clean SLD; drawing only in the sketch review | `services/sld_service.py`, `sketch/service.py` |

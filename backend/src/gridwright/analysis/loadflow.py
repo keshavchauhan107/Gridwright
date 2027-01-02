@@ -27,6 +27,28 @@ PHASES = ("A", "B", "C")
 ANGLE = {"A": 0.0, "B": -2 * math.pi / 3, "C": 2 * math.pi / 3}
 
 
+def loss_quantity(kw: float) -> tuple[float | str, str]:
+    """Keep sub-kW losses visible within the card renderer's three decimal places."""
+    if 0 < abs(kw) < 1:
+        watts = round(kw * 1000, 3)
+        if not watts:
+            return ("<0.001" if kw > 0 else ">-0.001"), "W"
+        return watts, "W"
+    return round(kw, 3), "kW"
+
+
+def loss_text(kw: float | None) -> str:
+    if kw is None:
+        return "unavailable"
+    value, unit = loss_quantity(kw)
+    number = f"{value:.3f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
+    return f"{number} {unit}"
+
+
+def loss_percent(pct: float) -> str:
+    return "<0.01%" if 0 < pct < 0.01 else f"{pct:.2f}%"
+
+
 @dataclass
 class LoadFlowResult:
     converged: bool
@@ -47,6 +69,7 @@ class LoadFlowResult:
 
     def summary(self) -> dict[str, float | bool | int | str]:
         mins = self.min_voltage_pu
+        pct = self.losses_kw / self.load_kw * 100 if self.load_kw else 0.0
         worst = min(mins.items(), key=lambda kv: kv[1], default=("", 1.0))
         max_i = max(
             ((sid, self.section_current_a(sid)) for sid in self.current_a),
@@ -61,10 +84,11 @@ class LoadFlowResult:
             "max_voltage_drop_pct": round((1 - worst[1]) * 100, 2),
             "max_current_a": round(max_i[1], 1),
             "max_current_section": max_i[0],
-            "losses_kw": round(self.losses_kw, 2),
+            # Preserve milliwatts in the API and tool export, including smaller nonzero values.
+            "losses_kw": round(self.losses_kw, 6) or self.losses_kw,
             "load_kw": round(self.load_kw, 1),
             "load_kvar": round(self.load_kvar, 1),
-            "losses_pct": round(self.losses_kw / self.load_kw * 100, 2) if self.load_kw else 0.0,
+            "losses_pct": round(pct, 6) or pct,
         }
 
 

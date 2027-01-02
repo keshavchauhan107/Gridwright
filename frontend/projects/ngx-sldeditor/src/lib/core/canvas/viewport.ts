@@ -279,8 +279,8 @@ export function createViewport(
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !spaceDown) {
-        // Don't hijack a space typed into a name or note.
-        if (isTypingKeyEvent(e)) return;
+        // Space activates a focused button, including controls outside the editor.
+        if (isTypingKeyEvent(e) || (e.target instanceof Element && e.target.closest('button, [role="button"]'))) return;
         spaceDown = true;
         host.style.cursor = 'grab';
         e.preventDefault();

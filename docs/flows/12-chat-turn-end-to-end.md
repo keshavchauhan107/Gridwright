@@ -664,7 +664,7 @@ Code constants:
 | [backend/tests/unit/test_attachments.py](../../backend/tests/unit/test_attachments.py) | Photo turns: only the current turn sends `image_url`; the rule planner refuses photos |
 | [backend/tests/unit/test_voice_context.py](../../backend/tests/unit/test_voice_context.py) | Screen context: old `UiContext` body still valid, unknown fields dropped, caps, `Screen:` summary (order, 600-character cap); `test_the_agent_sees_the_screen` (the line reaches the supervisor prompt, only `active_feeder` is stored); `test_voice_api.py::test_chat_message_takes_the_screen_context` (HTTP) |
 | [backend/tests/evals/test_agent_evals.py](../../backend/tests/evals/test_agent_evals.py) | Golden prompts from `prompt.md` §1.1 with outcome checks (hierarchy, geo feeder with tie, schematic, like-feeder, validate/fix, list, export) |
-| [backend/tests/e2e/test_ui.py](../../backend/tests/e2e/test_ui.py) | `test_toolbar_map_and_chat`: welcome screen with 6 starters, Enter sends, answer renders, map switches to the schematic of the new feeder, photo upload, history drawer, new chat |
+| [backend/tests/e2e/test_ui.py](../../backend/tests/e2e/test_ui.py) | `test_chat_creates_schematic` checks all six starters, sends a request with Enter, waits for the draft response and verifies that the new feeder opens in Schematic. Upload and history run separately. Each workflow runs on desktop, tablet and phone layouts. |
 
 ```bash
 cd backend && uv run pytest tests/unit/test_agents.py tests/unit/test_live_progress.py tests/unit/test_attachments.py

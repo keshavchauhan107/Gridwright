@@ -14,6 +14,7 @@ from gridwright_study.config import Settings, get_settings
 from gridwright_study.core.engine import engine_version
 from gridwright_study.core.export import export_feeder
 from gridwright_study.core.feeder import build_feeder
+from gridwright_study.core.revision import input_revision
 from gridwright_study.errors import InvalidRequest, StudyError
 from gridwright_study.jobs import Jobs
 from gridwright_study.results import ResultStore
@@ -122,6 +123,8 @@ def create_app(settings: Settings | None = None, inline: bool = False) -> FastAP
         feeder = build_feeder(body["network"], body.get("equipment") or [])
         ex = export_feeder(feeder, float(body["frequency_hz"]) if body.get("frequency_hz") else None)
         out: dict[str, Any] = {
+            "feeder": feeder.code,
+            "input_revision": input_revision(body["network"], body.get("equipment") or [], body.get("substation")),
             "dss": ex.script,
             "counts": ex.counts,
             "assumptions": [a.to_dict() for a in feeder.assumptions],

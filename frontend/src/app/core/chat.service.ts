@@ -186,7 +186,15 @@ export class ChatService {
   async handleUiAction(event: ActionEvent): Promise<void> {
     const params = event.params ?? {};
     if (event.type === 'focus_feeder' && typeof params['feeder'] === 'string') {
-      await this.store.focusFeeder(params['feeder'], params['view'] as View | undefined);
+      const feeder = params['feeder'];
+      const view = params['view'] as View | undefined;
+      const element = params['element'];
+      this.store.showCanvas();
+      await this.store.focusFeeder(feeder, view);
+      if (view === 'schematic' && typeof element === 'string' && element &&
+          this.store.activeFeeder() === feeder && this.store.view() === view) {
+        await this.store.applyActions([{ type: 'zoom_to_element', id: element }]);
+      }
     } else if (event.type === 'open_url' && typeof params['url'] === 'string') {
       window.open(params['url'], '_blank', 'noopener');
     } else if (event.humanFriendlyMessage) {

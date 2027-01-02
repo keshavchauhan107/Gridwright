@@ -1,4 +1,16 @@
-:host { position: relative; display: block; height: 100%; background: #eceae6; overflow: hidden; }
+:host { position: relative; display: block; height: 100%; background: #eceae6; overflow: hidden; container: map / inline-size; }
+/* Let the actual button widths decide when to put navigation on its own row. */
+.map-controls { position: absolute; inset: auto 10px 38px; z-index: 6; pointer-events: none;
+  display: flex; align-items: end; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.map-controls > :only-child { margin-left: auto; }
+@container map (max-width: 695px) {
+  :host .compass { bottom: 156px; }
+  app-findings-panel { --tools-clearance: 194px; }
+}
+@container map (max-width: 415px) {
+  :host .compass { bottom: 196px; }
+  app-findings-panel { --tools-clearance: 234px; }
+}
 .map { position: absolute; inset: 0 0 26px 0; }
 .map.picking ::ng-deep canvas { cursor: crosshair !important; }
 .map.behind { visibility: hidden; }
@@ -25,11 +37,6 @@ svg { width: 18px; height: 18px; fill: none; stroke: #2b2f36; stroke-width: 1.8;
   color: #4a5361; white-space: nowrap; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
 .beside.on { background: #eef6f1; color: var(--brand); font-weight: 600; }
 
-.zoom { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; background: #fff; border: 1px solid #e3e6ea;
-  border-radius: 8px; overflow: hidden; z-index: 2; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
-.zoom button { width: 34px; height: 32px; border: 0; background: #fff; font-size: 20px; line-height: 1; cursor: pointer; color: #2b2f36; }
-.zoom button + button { border-top: 1px solid #e3e6ea; }
-
 .tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; background: #fff; border: 1px solid #e3e6ea;
   border-radius: 8px; overflow: hidden; z-index: 2; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
 .tools button { width: 34px; height: 33px; border: 0; background: #fff; display: grid; place-items: center; cursor: pointer; }
@@ -54,12 +61,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: #2b2f36; stroke-width: 1.8;
 .status { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: #fff; border-top: 1px solid #e3e6ea;
   display: flex; gap: 6px; align-items: center; padding: 0 12px; font-size: 12.5px; color: #4a5361; z-index: 2; }
 .status .busy { color: var(--brand); }
+.focus-mode { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 23px; padding: 0 5px;
+  border: 0; border-radius: 4px; color: var(--brand); background: transparent; cursor: pointer; }
+.focus-mode:hover, .focus-mode[aria-pressed=true] { background: #eef6f1; }
 .status .feeder strong { color: #1f2a37; font-weight: 600; }
-
-.tool-hint { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 3; background: #1f2a37; color: #fff;
-  border-radius: 18px; padding: 6px 8px 6px 14px; font-size: 12.5px; display: flex; gap: 10px; align-items: center; }
-.tool-hint { background: var(--brand); }
-.tool-hint button { border: 0; background: rgba(255,255,255,.18); color: #fff; border-radius: 12px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
 
 :host ::ng-deep .maplibregl-ctrl-attrib { font-size: 10px; }
 :host ::ng-deep .maplibregl-ctrl-bottom-right { bottom: 26px; right: 100px; }
@@ -90,6 +95,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: #2b2f36; stroke-width: 1.8;
 .status { white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
 .status > span { flex: none; }
 .status > span.feeder, .status > span.sld-doc { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container map (max-width: 600px) {
+  .status:has(.feeder) > span:not(.feeder,.save,.busy) { display: none; }
+}
 
 /* Gridwright Study overlay legend (top left, under the search and Map/Schematic switch; clear of the bottom toolbar) */
 /* left: clear of the edge tabs (app.ts .edge-chips, 32px wide, shown while the drawer is closed); height: leaves the

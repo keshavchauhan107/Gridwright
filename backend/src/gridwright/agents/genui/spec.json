@@ -46,8 +46,8 @@
       "description": "Button that sends a follow-up message to the assistant."
     },
     "MapButton": {
-      "signature": "MapButton(label: string, feeder: string, view?: \"geo\" | \"schematic\")",
-      "description": "Button that shows a feeder on the map without sending a message."
+      "signature": "MapButton(label: string, feeder: string, view?: \"geo\" | \"schematic\", element?: string)",
+      "description": "Show a feeder or frame a schematic element without sending a message."
     },
     "FeederForm": {
       "signature": "FeederForm(substation?: string, destination?: string)",

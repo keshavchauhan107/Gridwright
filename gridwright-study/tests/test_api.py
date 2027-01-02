@@ -39,6 +39,12 @@ def test_what_if_and_idempotency(client, small):
         "studies": ["powerflow"],
     }
     a = client.post("/what-if?wait=60", json=body).json()
+    result = client.get(f"/studies/{a['study_id']}").json()
+    exported = client.post("/export", json=small).json()
+    assert result["feeder"] == exported["feeder"] == small["network"]["feeder_code"]
+    assert result["input_revision"] == exported["input_revision"]
+    small["network"]["loads"][0]["kva"] += 1
+    assert client.post("/export", json=small).json()["input_revision"] != result["input_revision"]
     b = client.post("/what-if?wait=60", json=body).json()
     assert a["study_id"] == b["study_id"] and b["reused"]
     assert client.get(f"/studies/{a['study_id']}/overlays/delta_voltage?level=1").status_code == 200

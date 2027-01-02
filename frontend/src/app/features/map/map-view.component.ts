@@ -222,10 +222,12 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
     @if (store.view() === 'geo') {
       <!-- built from the SLD editor's toolbar parts: deferred so the editor library stays out of the initial bundle -->
       @defer (on idle) {
-        @if (!threeD()) { <app-map-toolbar /> }
-        <app-map-view-toolbar [zoom]="zoom()" [labels]="threeD() ? null : labels()" [feeder]="store.activeFeeder()"
-          (zoomIn)="shownMap()?.zoomIn()" (zoomOut)="shownMap()?.zoomOut()" (fit)="fitFeeder()" (toggleLabels)="update({ labels: !labels() })"
-          (validate)="store.validateActive()" />
+        <div class="map-controls">
+          @if (!threeD()) { <app-map-toolbar /> }
+          <app-map-view-toolbar [zoom]="zoom()" [labels]="threeD() ? null : labels()" [feeder]="store.activeFeeder()"
+            (zoomIn)="shownMap()?.zoomIn()" (zoomOut)="shownMap()?.zoomOut()" (fit)="fitFeeder()" (toggleLabels)="update({ labels: !labels() })"
+            (validate)="store.validateActive()" />
+        </div>
       }
     }
 
@@ -239,6 +241,16 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
 
     <!-- status bar -->
     <div class="status">
+      @if (!store.compact()) {
+      <button type="button" class="focus-mode" [attr.aria-pressed]="store.focusMode()" aria-label="Focus mode"
+        [title]="store.focusMode() ? 'Exit focus mode and restore panels' : 'Focus mode — hide both panels'"
+        (click)="store.toggleFocusMode()">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path [attr.d]="store.focusMode() ? 'M2 5h3V2M11 2v3h3M14 11h-3v3M5 14v-3H2' : 'M6 2H2v4M10 2h4v4M14 10v4h-4M6 14H2v-4'" />
+        </svg>
+        {{ store.focusMode() ? 'Exit focus' : 'Focus' }}
+      </button>
+      }
       <span>Zoom: {{ zoom() | number: '1.1-1' }}</span>
       @if (store.view() === 'geo' && cursor()) {
         <span>&bull; {{ cursor()![1] | number: '1.4-4' }}&deg;N, {{ cursor()![0] | number: '1.4-4' }}&deg;E</span>

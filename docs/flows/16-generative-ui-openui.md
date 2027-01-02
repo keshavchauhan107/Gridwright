@@ -138,10 +138,10 @@ Builders and block keys:
 
 | Tool | Builder | Block key | Card content |
 |---|---|---|---|
-| `create_feeder` | [`_create_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L185) | `feeder:<code>` | Metrics (DTs, connected kVA, conductor km, route km if routed, validation tone), bill-of-quantities Table, up to 3 warning Callouts, Actions: Show on map (with mode), Validate (primary when failing), Load flow |
-| `validate_feeder` | [`_validate_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L266) | `feeder:<code>` | Metrics (errors, warnings, notes), Findings (top 12, `more`), Actions: Apply automatic fixes (only if fixable) → "Fix CODE", Show on map, Load flow |
-| `feeder_summary` | [`_feeder_summary`](../../backend/src/gridwright/agents/genui/__init__.py#L1053) | `feeder:<code>` | Metrics (DTs, kVA, km, open points), device count Table, Actions: Map (geo feeders only), Single-line, Validate, Load flow |
-| `run_load_flow` | [`_run_load_flow`](../../backend/src/gridwright/agents/genui/__init__.py#L301) | `loadflow:<code>` | Metrics (lowest pu, max drop % red above 5, max A, losses kW, load kW), BarChart vs 5 % limit, "did not converge" Callout, Actions |
+| `create_feeder` | [`_create_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L185) | `feeder:<code>` | Metrics (DTs, connected kVA, conductor km, route km if routed, validation tone), bill-of-quantities Table, up to 3 warning Callouts, Actions: Show on map or Show schematic, Validate (primary when failing), Load flow |
+| `validate_feeder` | [`_validate_feeder`](../../backend/src/gridwright/agents/genui/__init__.py#L266) | `feeder:<code>` | Metrics (errors, warnings, notes), Findings (top 12, `more`), Actions: Apply automatic fixes (only if fixable) → "Fix CODE", Show on map or Show schematic, Load flow |
+| `feeder_summary` | [`_feeder_summary`](../../backend/src/gridwright/agents/genui/__init__.py#L1053) | `feeder:<code>` | Metrics (DTs, kVA, km, open points), device count Table, Actions: Map and Single-line when available, Validate, Load flow |
+| `run_load_flow` | [`_run_load_flow`](../../backend/src/gridwright/agents/genui/__init__.py#L301) | `loadflow:<code>` | Metrics (lowest pu, max drop % red above 5, max A, losses in W or kW, load kW), BarChart vs 5 % limit, "did not converge" Callout, Actions |
 | `check_clearances` | [`_check_clearances`](../../backend/src/gridwright/agents/genui/__init__.py) | `clearances:<code>` | Metrics (spans checked, too close, doubtful), Table of rules with the number of places and the worst, Callout when streets and buildings are not known, Actions: Show in 3D |
 | `list_feeders` | [`_list_feeders`](../../backend/src/gridwright/agents/genui/__init__.py#L1030) | `list_feeders` | Table of up to 15 feeders with `feederColumn = 0` (codes are map links), BarChart of connected load for the top 8 when more than one |
 | `hierarchy_overview` | [`_hierarchy_overview`](../../backend/src/gridwright/agents/genui/__init__.py#L1081) | `hierarchy_overview` | Metrics (sub-regions, substations, feeders), top 10 substations by feeders |
@@ -227,7 +227,7 @@ root = Stack([gp7])
 gp1 = Metrics([{label: "Errors", value: 1, tone: "bad"}, {label: "Warnings", value: 2, tone: "warn"}, {label: "Notes", value: 0}])
 gp2 = Findings([{rule: "PROT-003", severity: "error", message: "Fuse FU-12 is too small for DT-12", fixable: true}], "RVSD-11KV-000001")
 gp3 = Button("Apply automatic fixes", "Fix RVSD-11KV-000001", "primary")
-gp4 = MapButton("Show on map", "RVSD-11KV-000001")
+gp4 = MapButton("Show on map", "RVSD-11KV-000001", "geo")
 gp5 = Button("Load flow", "Run load flow on RVSD-11KV-000001")
 gp6 = Actions([gp3, gp4, gp5])
 gp7 = Card("Validation · RVSD-11KV-000001", [gp1, gp2, gp6], "fails")

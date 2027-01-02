@@ -1,6 +1,6 @@
 import { Injectable,
   Injector, computed, inject, signal } from '@angular/core';
-import { Subject, firstValueFrom } from 'rxjs';
+import { Subject, firstValueFrom, timeout } from 'rxjs';
 
 import { ApiService } from './api.service';
 import { FeatureCollection, Finding, Meta, StudyOverlay, StudyTable, TreeNode, UiAction, UiPanel, View } from './models';
@@ -60,6 +60,8 @@ export function deviceOfRef(ref: string): { type: string; id: string } | null {
   return type === 'node' || type === 'section' ? null : { type, id: ref.slice(cut + 1) };
 }
 
+const NETWORK_TIMEOUT_MS = 30_000;
+
 export interface Toast {
   text: string;
   tone: 'info' | 'error' | 'success';
@@ -75,10 +77,17 @@ export class WorkspaceStore {
 
   readonly meta = signal<Meta | null>(null);
   readonly tree = signal<TreeNode[]>([]);
+  readonly treeState = signal<'loading' | 'ready' | 'empty' | 'stale' | 'failed'>('loading');
+  readonly treeUpdatedAt = signal<Date | null>(null);
+  private treeRequest = 0;
+  private overviewRequest = 0;
+  readonly overviewError = signal(false);
+  readonly gridOverviewError = signal(false);
   readonly view = signal<View>('geo');
   /** The map is shown in 3D: the same view (`geo`), feeders and selection, drawn by `features/scene3d`. */
   readonly threeD = signal(false);
-  readonly activeFeeder = signal<string | null>(null);
+  private readonly activeCode = signal<string | null>(null);
+  readonly activeFeeder = this.activeCode.asReadonly();
   readonly activeGeojson = signal<FeatureCollection | null>(null);
   readonly overview = signal<FeatureCollection | null>(null);
   /** High-voltage lines, power transformers and substations around the feeders (map context). */
@@ -123,6 +132,10 @@ export class WorkspaceStore {
   /** Drawer width in px, stretched by dragging its right edge (min 280, max 60 % of the window). */
   readonly drawerWidth = signal(readNumber(DRAWER_WIDTH_KEY, 340));
   readonly findings = signal<Finding[]>([]);
+  readonly findingsSource = signal<'Validation' | 'Study'>('Validation');
+  // A new request supersedes previous writers to the shared findings panel, even on A → B → A.
+  private reportRequest: { source: 'Validation' | 'Study' } | null = null;
+  private reportToast: Toast | null = null;
   /** The findings panel is folded to its title bar. */
   readonly findingsMinimised = signal(false);
   /** What is selected in the single-line diagram, as network refs (`type` + `id`), for the screen context. */
@@ -194,41 +207,62 @@ export class WorkspaceStore {
   readonly activeFeederNode = computed(() => this.feeders().find((f) => f.code === this.activeFeeder()) ?? null);
 
   async init(): Promise<void> {
+    await Promise.all([this.loadMeta(), this.refreshTree()]);
+  }
+
+  private async loadMeta(): Promise<void> {
     try {
-      this.meta.set(await firstValueFrom(this.api.meta()));
+      this.meta.set(await firstValueFrom(this.api.meta().pipe(timeout(NETWORK_TIMEOUT_MS))));
     } catch {
-      this.notify('Cannot reach the Gridwright API. Is the backend running?', 'error');
+      this.notify('Could not load workspace settings.', 'error');
     }
-    await this.refreshTree();
   }
 
   async refreshTree(): Promise<void> {
-    this.geojsonCache.clear();
+    const request = ++this.treeRequest;
+    if (this.treeState() === 'failed' && !this.meta()) void this.loadMeta();
+    this.treeState.set('loading');
+    let tree: TreeNode[];
     try {
-      this.tree.set(await firstValueFrom(this.api.tree()));
-      this.restoreSelection();
-      void this.syncMapDetails();
-      await this.loadOverview();
+      tree = await firstValueFrom(this.api.tree().pipe(timeout(NETWORK_TIMEOUT_MS)));
+      if (!Array.isArray(tree)) throw new Error('Invalid hierarchy response');
     } catch {
-      /* reported by init */
+      if (request === this.treeRequest) this.treeState.set(this.treeUpdatedAt() ? 'stale' : 'failed');
+      return;
     }
+    if (request !== this.treeRequest) return;
+    this.geojsonCache.clear();
+    this.tree.set(tree);
+    this.treeUpdatedAt.set(new Date());
+    this.treeState.set(this.feeders().length ? 'ready' : 'empty');
+    this.restoreSelection();
+    if (this.activeFeeder() && !this.activeFeederNode()) this.clearActive();
+    void this.syncMapDetails();
+    await this.loadOverview();
   }
 
-  /** Thin network lines of every georeferenced feeder (context layer). */
-  async loadOverview(): Promise<void> {
+  /** The feeder and grid layers can fail independently of each other and of the hierarchy. */
+  async loadOverview(failedOnly = false): Promise<void> {
+    const request = ++this.overviewRequest;
     this.overviewLoading.set(true);
-    try {
-      this.overview.set(await firstValueFrom(this.api.overview()));
-    } catch {
-      this.overview.set(null);
-    } finally {
-      this.overviewLoading.set(false);
-    }
-    try {
-      this.gridOverview.set(await firstValueFrom(this.api.gridOverview()));
-    } catch {
-      this.gridOverview.set(null);
-    }
+    const load = async (grid: boolean) => {
+      const layer = grid ? this.gridOverview : this.overview;
+      const failed = grid ? this.gridOverviewError : this.overviewError;
+      if (failedOnly && !failed()) return;
+      try {
+        const response = grid ? this.api.gridOverview() : this.api.overview();
+        const data = await firstValueFrom(response.pipe(timeout(NETWORK_TIMEOUT_MS)));
+        if (request !== this.overviewRequest) return;
+        layer.set(data);
+        failed.set(false);
+      } catch {
+        if (request !== this.overviewRequest) return;
+        layer.set(null);
+        failed.set(true);
+      }
+    };
+    await Promise.all([load(false), load(true)]);
+    if (request === this.overviewRequest) this.overviewLoading.set(false);
   }
 
   /**
@@ -267,14 +301,14 @@ export class WorkspaceStore {
     if (this.activeFeeder() !== code) this.selected.set(null);
     if (target === 'schematic') {
       this.activeGeojson.set(null);
-      this.activeFeeder.set(code);
+      this.setActiveFeeder(code);
       if (fresh) this.sldVersion.update((v) => v + 1);
       if (fit) this.sldFocus.next(code);
       return;
     }
     void this.syncMapDetails(code);
     if (this.activeFeeder() !== code || this.activeGeojson()?.properties['view'] !== target) this.activeGeojson.set(null);
-    this.activeFeeder.set(code);
+    this.setActiveFeeder(code);
     if (fresh) this.geojsonCache.delete(`${code}|${target}`);
     const request = ++this.focusRequest;
     this.loading.set(true);
@@ -381,8 +415,15 @@ export class WorkspaceStore {
     return other;
   }
 
+  /** SLD tabs can change the active feeder without going through focusFeeder. */
+  setActiveFeeder(code: string | null): void {
+    if (code === this.activeFeeder()) return;
+    this.invalidateReports();
+    this.activeCode.set(code);
+  }
+
   private clearActive(): void {
-    this.activeFeeder.set(null);
+    this.setActiveFeeder(null);
     this.activeGeojson.set(null);
     this.selected.set(null);
   }
@@ -415,7 +456,10 @@ export class WorkspaceStore {
   }
 
   private restoreSelection(): void {
-    const stored = readSelection();
+    // On refresh the live selection is authoritative, even when browser storage is unavailable.
+    const stored = this.selectionRestored
+      ? { map: [...this.mapSelection()], sld: [...this.sldSelection()] }
+      : readSelection();
     const pick = (view: View, codes: string[]) => new Set(codes.filter((c) => this.feeders().some((f) => f.code === c) && this.canShow(c, view)));
     if (stored) {
       this.mapSelection.set(pick('geo', stored.map));
@@ -440,8 +484,46 @@ export class WorkspaceStore {
     } catch { /* storage unavailable */ }
   }
 
+  private readonly beforeFocus = signal<{ drawer: boolean; chat: boolean } | null>(null);
+  readonly focusMode = computed(() => this.beforeFocus() !== null);
+  private readonly desktopPanels = signal<{ drawer: boolean; chat: boolean } | null>(null);
+  readonly compact = computed(() => this.desktopPanels() !== null);
+  readonly panelOpen = computed(() => this.compact() && (!this.drawerCollapsed() || !this.chatCollapsed()));
+
+  /** Reserve 450px for the canvas alongside the default 340px drawer and 470px chat. */
+  layoutPanels(width: number): void {
+    const desktop = this.desktopPanels();
+    if (width < 1260 && !desktop) {
+      this.desktopPanels.set({ drawer: this.drawerCollapsed(), chat: this.chatCollapsed() });
+      this.showCanvas();
+    } else if (width >= 1260 && desktop) {
+      this.drawerCollapsed.set(desktop.drawer);
+      this.chatCollapsed.set(desktop.chat);
+      this.desktopPanels.set(null);
+    }
+  }
+
+  showCanvas(): void {
+    if (!this.compact()) return;
+    this.drawerCollapsed.set(true);
+    this.chatCollapsed.set(true);
+  }
+
+  /** Collapse both panels temporarily, keeping their usual state in local storage. */
+  toggleFocusMode(): void {
+    const previous = this.beforeFocus();
+    this.beforeFocus.set(previous ? null : { drawer: this.drawerCollapsed(), chat: this.chatCollapsed() });
+    this.drawerCollapsed.set(previous?.drawer ?? true);
+    this.chatCollapsed.set(previous?.chat ?? true);
+  }
+
   toggleDrawer(): void {
     this.drawerCollapsed.set(!this.drawerCollapsed());
+    if (this.compact()) {
+      this.chatCollapsed.set(true);
+      return;
+    }
+    if (this.focusMode()) return;
     try {
       localStorage.setItem(DRAWER_KEY, this.drawerCollapsed() ? '1' : '0');
     } catch { /* storage unavailable */ }
@@ -454,7 +536,8 @@ export class WorkspaceStore {
   }
 
   setDrawerWidth(px: number): void {
-    const max = Math.max(DRAWER_MIN_PX, Math.min(DRAWER_MAX_PX, (typeof window === 'undefined' ? 1600 : window.innerWidth) * 0.6));
+    const width = typeof window === 'undefined' ? 1600 : window.innerWidth;
+    const max = Math.max(DRAWER_MIN_PX, Math.min(DRAWER_MAX_PX, width - 450 - (this.chatCollapsed() ? 0 : 470)));
     this.drawerWidth.set(Math.round(Math.min(Math.max(px, DRAWER_MIN_PX), max)));
   }
 
@@ -466,6 +549,11 @@ export class WorkspaceStore {
 
   toggleChat(): void {
     this.chatCollapsed.set(!this.chatCollapsed());
+    if (this.compact()) {
+      this.drawerCollapsed.set(true);
+      return;
+    }
+    if (this.focusMode()) return;
     try {
       localStorage.setItem(CHAT_KEY, this.chatCollapsed() ? '1' : '0');
     } catch { /* storage unavailable */ }
@@ -498,11 +586,13 @@ export class WorkspaceStore {
    * would make the SLD view reload the document it just received.
    */
   networkChanged(code: string): void {
+    if (code === this.activeFeeder()) this.invalidateReports();
     for (const key of [...this.geojsonCache.keys()]) if (key.startsWith(`${code}|`)) this.geojsonCache.delete(key);
     this.networkVersion.update((v) => v + 1);
   }
 
   async reloadActive(): Promise<void> {
+    this.invalidateReports();
     this.networkVersion.update((v) => v + 1);
     const code = this.activeFeeder();
     if (code) await this.focusFeeder(code, this.view(), false, true);
@@ -556,39 +646,76 @@ export class WorkspaceStore {
     }
   }
 
+  private invalidateReports(): void {
+    this.clearStudyOverlay();
+    this.clearFindings();
+  }
+
+  clearFindings(): void {
+    this.reportRequest = null;
+    this.findings.set([]);
+    if (this.reportToast && this.toast() === this.reportToast) this.toast.set(null);
+    this.reportToast = null;
+  }
+
   async validateActive(): Promise<void> {
     const code = this.activeFeeder();
     if (!code) return;
-    const report = await firstValueFrom(this.api.validate(code));
-    this.findings.set(report.findings);
-    this.notify(`${report.counts['error']} errors, ${report.counts['warning']} warnings`, 'info');
+    const request = this.reportRequest = { source: 'Validation' };
+    try {
+      const report = await firstValueFrom(this.api.validate(code));
+      if (request !== this.reportRequest || code !== this.activeFeeder()) return;
+      this.findingsSource.set('Validation');
+      this.findings.set(report.findings);
+      this.notify(`${code}: ${report.counts['error']} errors, ${report.counts['warning']} warnings`, 'info');
+    } catch {
+      if (request !== this.reportRequest || code !== this.activeFeeder()) return;
+      this.notify(`Could not validate ${code}. Try again.`, 'error');
+    }
+    this.reportToast = this.toast();
   }
 
   /** Draw a Gridwright Study overlay on the map: open the feeder, colour it, list the violations, fly to the worst point. */
   async showStudyOverlay(studyId: string, name: string | null, level: number | null, feeder?: string, lonlat?: [number, number] | null): Promise<void> {
+    const request = this.reportRequest = { source: 'Study' };
     try {
       const result = await firstValueFrom(this.api.study(studyId));
+      if (request !== this.reportRequest) return;
       const overlay = name ?? result['primary_overlay'] ?? 'voltage';
       const code = feeder ?? result['feeder'];
-      if (code && (this.activeFeeder() !== code || this.view() !== 'geo')) await this.focusFeeder(code, 'geo', !lonlat);
+      if (code && (this.activeFeeder() !== code || this.view() !== 'geo')) {
+        // focusFeeder selects synchronously, then awaits geometry. Retain only our own switch.
+        const focusing = this.focusFeeder(code, 'geo', !lonlat);
+        this.reportRequest = request;
+        await focusing;
+        if (request !== this.reportRequest || this.activeFeeder() !== code) return;
+      }
       // an overlay may exist at other load levels only (hosting at light load, power flow at peak): use its own then
       const levels: number[] | undefined = result['overlay_levels_by_name']?.[overlay];
       const useLevel = level !== null && level !== undefined && (!levels || levels.includes(level)) ? level : null;
       const data = await firstValueFrom(this.api.studyOverlay(studyId, overlay, useLevel));
+      if (request !== this.reportRequest) return;
+      if (data.feeder && data.feeder !== this.activeFeeder()) {
+        this.notify('This study belongs to a different feeder.', 'error');
+        return;
+      }
       this.studyOverlay.set(data);
       this.lastStudyId.set(studyId);
       this.studyOverlayNames.set(Object.keys(result['overlays'] ?? {}).sort());
       this.studyLevels.set(result['overlay_levels'] ?? []);
       this.studyTable.set((result['table'] as StudyTable | undefined) ?? null);
       const findings = (('delta' in result) ? result['violations_new'] : result['violations']) ?? [];
+      this.findingsSource.set('Study');
       this.findings.set(findings as Finding[]);
       if (lonlat) this.mapCommands.next({ kind: 'fly', lonlat, zoom: 16 });
     } catch {
-      this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
+      if (request === this.reportRequest) this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
     }
   }
 
   clearStudyOverlay(): void {
+    if (this.reportRequest?.source === 'Study') this.reportRequest = null;
+    if (this.findingsSource() === 'Study') this.findings.set([]);
     this.studyOverlay.set(null);
     this.studyOverlayNames.set([]);
     this.studyLevels.set([]);
@@ -613,6 +740,8 @@ export class WorkspaceStore {
     for (const action of actions) {
       switch (action.type) {
         case 'refresh_hierarchy':
+          // Agent edits can replace network data without an explicit network_changed action.
+          this.invalidateReports();
           await this.refreshTree();
           break;
         case 'focus_feeder':
@@ -661,9 +790,16 @@ export class WorkspaceStore {
         case 'show_route':
           this.route.set(action.coordinates ?? null);
           break;
-        case 'show_findings':
-          this.findings.set(action.findings ?? []);
+        case 'show_findings': {
+          const active = this.activeFeeder();
+          const findings = action.findings ?? [];
+          if (!active || (action.feeder && action.feeder !== active) ||
+              findings.some(f => f.feeder_code && f.feeder_code !== active)) break;
+          this.clearFindings();
+          this.findingsSource.set('Validation');
+          this.findings.set(findings);
           break;
+        }
         case 'download':
           if (action.url) window.open(action.url, '_blank');
           break;
@@ -811,7 +947,7 @@ export class WorkspaceStore {
         this.searchOpen.set(false);
         break;
       case 'findings':
-        this.findings.set([]); // as the panel's close button
+        this.clearFindings();
         break;
       case 'map_toolbar':
         if (!this.toolbarCollapsed()) this.toggleToolbar();
@@ -937,6 +1073,7 @@ export class WorkspaceStore {
         if (!ok) return;
         result = await firstValueFrom(this.api.importNahb(file, file.name, true));
       }
+      this.invalidateReports();
       await this.refreshTree();
       this.networkVersion.update((v) => v + 1);
       this.notify(`Imported ${result.feeders} feeder(s) and ${result.diagrams} diagram(s) from ${file.name}`, 'success');

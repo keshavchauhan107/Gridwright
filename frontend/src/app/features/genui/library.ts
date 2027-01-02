@@ -373,7 +373,9 @@ export class MapButtonComponent extends GenUiBase<'MapButton'> {
   private readonly trigger = injectTriggerAction();
   protected show(): void {
     const p = this.props();
-    if (p?.feeder) void this.trigger(p.label, undefined, { type: FOCUS_FEEDER, params: { feeder: p.feeder, view: p.view } });
+    if (p?.feeder) void this.trigger(p.label, undefined, {
+      type: FOCUS_FEEDER, params: { feeder: p.feeder, view: p.view, element: p.element },
+    });
   }
 }
 

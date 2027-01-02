@@ -15,6 +15,20 @@
     "feeder": {
       "type": "string"
     },
+    "input_revision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 of supplied network, equipment and substation inputs, shared with /export."
+    },
+    "capacity": {
+      "type": "object",
+      "description": "First load level of a converged single-feeder run. Margins are separate from violations.",
+      "required": ["base"],
+      "properties": {
+        "base": {"$ref": "#/$defs/Capacity"},
+        "scenario": {"$ref": "#/$defs/Capacity"}
+      }
+    },
     "study_types": {
       "type": "array",
       "items": {
@@ -367,6 +381,60 @@
     }
   },
   "$defs": {
+    "Capacity": {
+      "type": "object",
+      "required": ["thermal", "voltage", "isolated_nodes", "open_boundaries", "isolated_loads"],
+      "properties": {
+        "thermal": {
+          "type": "array",
+          "description": "Worst element per loading class, lowest remaining percentage points first.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "id", "loading_pct", "limit_pct", "margin_pp"],
+            "properties": {
+              "kind": {"enum": ["line", "transformer", "substation"]},
+              "id": {"type": "string"},
+              "loading_pct": {"type": "number"},
+              "limit_pct": {"type": "number"},
+              "margin_pp": {"type": "number"}
+            }
+          }
+        },
+        "voltage": {
+          "type": "array",
+          "description": "Lowest remaining voltage margin first.",
+          "items": {
+            "type": "object",
+            "required": ["bound", "id", "voltage_pu", "limit_pu", "margin_pu"],
+            "properties": {
+              "bound": {"enum": ["min", "max"]},
+              "id": {"type": "string"},
+              "voltage_pu": {"type": "number"},
+              "limit_pu": {"type": "number"},
+              "margin_pu": {"type": "number"}
+            }
+          }
+        },
+        "isolated_nodes": {"type": "array", "items": {"type": "string"}},
+        "open_boundaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "section_id"],
+            "properties": {"id": {"type": "string"}, "section_id": {"type": "string"}}
+          }
+        },
+        "isolated_loads": {
+          "type": "array",
+          "description": "Connected kVA from the input network, before scenario multipliers.",
+          "items": {
+            "type": "object",
+            "required": ["node", "kva"],
+            "properties": {"node": {"type": "string"}, "kva": {"type": "number"}}
+          }
+        }
+      }
+    },
     "Metrics": {
       "type": "object",
       "properties": {

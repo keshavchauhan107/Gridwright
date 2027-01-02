@@ -4,6 +4,8 @@
 
 ## 1. What it does
 
+For converged single-feeder power flows, the comparison card shows remaining thermal capacity in percentage points and voltage margin in pu at the first requested load level. The closest thermal constraint opens in the feeder schematic. The isolation note lists modeled source connectivity and connected nameplate load. The input revision identifies the network and equipment used for the comparison and DSS export.
+
 `gridwright-study/` is a separate Python project (package `gridwright_study`, port 8095) that runs OpenDSS studies and what-if
 scenarios on a feeder and returns metrics, violations, verified recommendations and map overlays. In the app, the
 `engineer` specialist (or the built-in planner) turns a question such as "What if I add 1 MW PV at Meadow

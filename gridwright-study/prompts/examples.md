@@ -156,3 +156,11 @@ losses_energy]. Payback questions read `recommendations[].economics` (typical ta
 Tool: `run_study` powerflow with `substation: "Ashbourne"`. Answer from `by_feeder`; for "can X backfeed Y" use
 contingency_n1 and `by_feeder[Y].backfed_by`.
 
+## 16. Which limit is closest after a 20% load increase?
+
+Use the load scaling example above with `studies: ["powerflow"]`. Report the limiting thermal element and its loading margin in percentage points at the first load level. Use pu for the closest voltage bound. Give the violation count, isolated nodes, open boundaries and connected load from the corresponding case. Compare the input revision with the export when reporting a saved comparison.
+
+| Date | Change |
+|---|---|
+| 2027-01-02 | Added load-growth margin and isolation reporting. |
+

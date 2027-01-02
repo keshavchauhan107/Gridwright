@@ -233,6 +233,7 @@ type Segment =
     '[class]': 'hostClass()',
     '[style.bottom]': '"calc(0.75rem + var(--ole-bottom-inset, 0px) + var(--ole-safe-bottom, 0px))"',
     '[style.left.px]': 'center()',
+    '[style.max-width]': 'unified() ? "calc(100% - 16px)" : null',
   },
   template: `
     @if (notice()) {
@@ -536,7 +537,7 @@ export class SldFloatingToolbar {
   protected readonly barClass = computed(() =>
     cn(
       'ole-glass pointer-events-auto flex flex-row items-center rounded-2xl border border-border shadow-sm',
-      this.unified() ? 'gap-0.5 p-1' : 'gap-0.5 p-1.5',
+        this.unified() ? 'max-w-full flex-wrap justify-center gap-0.5 p-1' : 'gap-0.5 p-1.5',
     ),
   );
 

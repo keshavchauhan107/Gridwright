@@ -33,7 +33,7 @@ describe('buildScreenContext', () => {
   it('describes the active feeder, the selection, the overlay and the map camera', () => {
     const store = makeStore();
     store.tree.set([feeder('ASHB_11KV_008261', 'Ashbrook 8261')]);
-    store.activeFeeder.set('ASHB_11KV_008261');
+    store.setActiveFeeder('ASHB_11KV_008261');
     store.selected.set({ type: 'breaker', id: 'BRK-1' });
     store.studyOverlay.set({ study_id: 'st_123', name: 'voltage' } as StudyOverlay);
     store.lastStudyId.set('st_123');
@@ -98,7 +98,7 @@ describe('buildScreenContext', () => {
     const store = makeStore();
     const code = 'F'.repeat(100);
     store.tree.set([feeder(code, 'N'.repeat(300))]);
-    store.activeFeeder.set(code);
+    store.setActiveFeeder(code);
     store.selected.set({ type: 'breaker', id: 'B'.repeat(200) });
     store.lastStudyId.set('s'.repeat(80));
     const ctx = buildScreenContext(store);

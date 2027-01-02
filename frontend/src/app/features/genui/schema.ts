@@ -2,7 +2,7 @@
 //
 // Shared by the Angular renderer (library.ts) and the prompt generator (scripts/genui-prompt.mts), which
 // writes the system prompt and spec the backend uses. Zod key order is the positional argument order in
-// OpenUI Lang, so keep it in sync with backend/src/gridplan/agents/genui.py.
+// OpenUI Lang, so keep it in sync with backend/src/gridwright/agents/genui/.
 import { z } from 'zod';
 
 export const metricSchema = z.object({
@@ -68,6 +68,7 @@ const MapButton = z.object({
   label: z.string(),
   feeder: z.string().describe('Feeder code to show on the map'),
   view: z.enum(['geo', 'schematic']).optional(),
+  element: z.string().optional().describe('Optional diagram reference from the result, e.g. transformer:T5'),
 });
 const Actions = z.object({ buttons: z.array(z.union([Button, MapButton])) });
 const FeederForm = z.object({
@@ -96,7 +97,7 @@ export const SCHEMAS = {
   Sources: { props: Sources, description: 'Collapsed list of web sources (title, link, excerpt) from web_search results; only URLs a tool returned.' },
   Actions: { props: Actions, description: 'Row of buttons.' },
   Button: { props: Button, description: 'Button that sends a follow-up message to the assistant.' },
-  MapButton: { props: MapButton, description: 'Button that shows a feeder on the map without sending a message.' },
+  MapButton: { props: MapButton, description: 'Show a feeder or frame a schematic element without sending a message.' },
   FeederForm: { props: FeederForm, description: 'Form to plan a new feeder (substation, destination, DTs, RMUs, mode).' },
 } as const;
 

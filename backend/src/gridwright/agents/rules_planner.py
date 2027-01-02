@@ -14,7 +14,9 @@ from typing import Any
 from gridwright.agents import commands
 from gridwright.agents.followups import study_brief, study_followups
 from gridwright.agents.narrate import run_step
+from gridwright.agents.study_capacity import current_case, isolation_note, thermal_margin
 from gridwright.agents.tools import ToolContext, execute
+from gridwright.analysis.loadflow import loss_percent, loss_text
 from gridwright.domain.enums import HierarchyLevel
 
 _CREATE = (
@@ -388,8 +390,8 @@ class RulePlanner:
                 or (
                     f"Load flow on **{r['feeder']}** ({'converged' if r['converged'] else 'did not converge'}): "
                     f"lowest voltage {r['min_voltage_pu']:.3f} pu ({r['max_voltage_drop_pct']:.2f} % drop), "
-                    f"highest current {r['max_current_a']:.0f} A, losses {r['losses_kw']:.1f} kW "
-                    f"({r['losses_pct']:.2f} %) for {r['load_kw']:.0f} kW of load."
+                    f"highest current {r['max_current_a']} A, losses {loss_text(r['losses_kw'])} "
+                    f"({loss_percent(r['losses_pct'])}) for {r['load_kw']} kW of load."
                 )
             )
 
@@ -913,6 +915,11 @@ def _study_intent(text: str, low: str) -> tuple[str, dict[str, Any]] | None:
 
 def _study_answer(r: dict[str, Any]) -> str:
     text = _study_answer_core(r)
+    case = current_case(r)
+    if thermal := case.get("thermal"):
+        text += "\nClosest thermal limit · " + thermal_margin(thermal[0]) + "."
+    if note := isolation_note(case):
+        text += "\n" + note
     priced = [x for x in r.get("recommendations") or [] if x.get("economics")]
     if r.get("status") == "done" and priced:
         lines = []
@@ -1142,11 +1149,13 @@ def _study_answer_core(r: dict[str, Any]) -> str:
         lines = [" ".join(parts), ""]
         for label, key, unit, digits in (("Lowest voltage", "min_voltage_pu", "pu", 3),
                                          ("Highest voltage", "max_voltage_pu", "pu", 3),
-                                         ("Max line loading", "max_line_loading_pct", "%", 0),
-                                         ("Losses", "losses_kw", "kW", 1)):  # fmt: skip
+                                         ("Max line loading", "max_line_loading_pct", "%", 0)):  # fmt: skip
             if key in s and key in b:
                 lines.append(f"- {label}: {b[key]:.{digits}f} → {s[key]:.{digits}f} {unit} "
                              f"({d.get(key, 0):+.{digits}f})")  # fmt: skip
+        if b.get("losses_kw") is not None and s.get("losses_kw") is not None:
+            before, after = b["losses_kw"], s["losses_kw"]
+            lines.append(f"- Losses: {loss_text(before)} → {loss_text(after)} ({loss_text(after - before)})")
         new = r.get("violations_new") or []
         lines.append("")
         lines.append(
@@ -1159,7 +1168,8 @@ def _study_answer_core(r: dict[str, Any]) -> str:
             lines.append(f"- Recommendation: {rec['title']}")
     else:
         lines = [f"OpenDSS study on **{r['feeder']}**: lowest voltage {s.get('min_voltage_pu', 0):.3f} pu, "
-                 f"max line loading {s.get('max_line_loading_pct', 0):.0f} %, losses {s.get('losses_kw', 0):.1f} kW, "
+                 f"max line loading {s.get('max_line_loading_pct', 0):.0f} %, "
+                 f"losses {loss_text(s.get('losses_kw'))}, "
                  f"{s.get('violations', 0)} violations."]  # fmt: skip
         first = r.get("load_growth_first_binding_factor") or {}
         if first:
@@ -1186,7 +1196,8 @@ def _applied_answer(r: dict[str, Any]) -> str:
     after = r.get("power_flow_after") or {}
     if after.get("min_voltage_pu") is not None:
         lines.append(
-            f"Power flow now: lowest voltage {after['min_voltage_pu']:.3f} pu, losses {after.get('losses_kw')} kW, "
+            f"Power flow now: lowest voltage {after['min_voltage_pu']:.3f} pu, "
+            f"losses {loss_text(after.get('losses_kw'))}, "
             f"{after.get('violations', 0)} violations. Undo is available."
         )
     return "\n".join(lines)

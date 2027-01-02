@@ -27,7 +27,11 @@ import { SldToolbarButton } from 'ngx-sldeditor';
       </div>
     </div>
   `,
-  styles: `:host { position: absolute; right: 56px; bottom: 38px; z-index: 6; } .ole-root { background: none; }`,
+  styles: `
+    :host { pointer-events: auto; max-width: 100%; }
+    .ole-root { background: none; }
+    [role=toolbar] { flex-wrap: wrap; justify-content: center; }
+  `,
 })
 export class MapViewToolbarComponent {
   readonly zoom = input(0);

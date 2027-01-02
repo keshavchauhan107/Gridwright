@@ -5,6 +5,15 @@ feeders are drawn at once in each view, and how the chat collapses to give the v
 
 ## 1. What it does
 
+The panel shows loading while the hierarchy request is pending. A failed first load offers
+Retry. A failed refresh preserves the last successful tree, selection and geometry cache,
+and displays the last update time. Only a successful response without feeders shows the empty
+state. Refresh uses the current map and SLD selections, dropping unavailable entries.
+
+Hierarchy and overview requests time out after 30 seconds. Each refresh ignores responses from
+older requests. Feeder lines and grid lines load independently after the tree succeeds. A map
+overview retry requests only the failed layers and leaves the hierarchy in place.
+
 The **Network Hierarchy** panel (the hierarchy button in the map's tool column) is the one place that configures
 what is drawn. It lists every feeder twice-grouped:
 
@@ -230,6 +239,8 @@ Run: `pytest tests/unit/test_services.py -k "tree or feeder_views"`, `npx ng tes
 
 | Date | Change | Files |
 |---|---|---|
+| 2026-12-30 | Below 1260 px, switch between the drawing and a single Network or Chat panel. Opening a feeder returns to the drawing. Restore the desktop panel arrangement on resize. | `app.ts`, `workspace.store.ts`, `side-drawer.component.ts`, `layers-panel.component.ts` |
+| 2026-12-30 | Distinguish empty, unavailable and stale hierarchy data, preserve valid selections and retry missing map layers. | `workspace.store.ts`, `layers-panel.component.ts`, `layers-panel.spec.ts` |
 | 2026-10-29 | Created: Network Hierarchy panel configures the map and SLD views (availability groups, tri-state ticks, per-view selections), several feeders per view, multi-frame SLD canvas with linear-cost rendering, chat collapse | `hierarchy_service.py`, `store/*.py`, `workspace.store.ts`, `layers-panel.component.ts`, `map-view.component.ts`, `sld-canvas.ts`, `sld-view.component.ts`, `app.ts`, `thread-header.component.ts` |
 | 2026-11-12 | One canvas with frames replaced by the SLD editor for the active feeder and read-only viewer panes for the other ticked feeders ([24](24-sld-diagram.md)) | `features/sld/sld-view.component.ts` |
 | 2026-11-13 | Hierarchy docked as a collapsible left panel (`App` grid column, left edge tab) instead of a tool-column popover; edge tabs centred | `app.ts`, `core/workspace.store.ts`, `features/map/map-view.component.ts`, `layers-panel.component.ts` |

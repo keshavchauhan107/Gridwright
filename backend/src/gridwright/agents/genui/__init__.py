@@ -20,6 +20,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from gridwright.agents.study_capacity import current_case, element_name, isolation_note, thermal_margin
+from gridwright.analysis.loadflow import loss_quantity, loss_text
+
 HERE = Path(__file__).parent
 MAX_BLOCKS = 4
 MAX_WEB_SOURCES = 12  # sources listed under one answer (several searches merged)
@@ -166,6 +169,11 @@ class UiBuilder:
     def map_button(self, label: str, feeder: str, view: str | None = None) -> Ref:
         return self.node("MapButton", label, feeder, view)
 
+    def feeder_button(self, result: dict[str, Any]) -> Ref:
+        if result.get("has_map", result.get("mode") != "schematic"):
+            return self.map_button("Show on map", result["feeder"], "geo")
+        return self.map_button("Show schematic", result["feeder"], "schematic")
+
     def card(self, title: str, children: list[Ref | None], subtitle: str | None = None) -> Ref:
         return self.node("Card", title, [c for c in children if c is not None], subtitle)
 
@@ -226,7 +234,7 @@ class UiBuilder:
             self.node("Table", ["Item", "Equipment", "Qty"], rows) if rows else None,
             *[self.node("Callout", n, "warn") for n in notes[:3]],
             self.actions(
-                self.map_button("Show on map", code, r.get("mode")),
+                self.feeder_button(r),
                 self.button("Validate", f"Validate feeder {code}", primary=not v["passed"]),
                 self.button("Load flow", f"Run load flow on {code}"),
             ),
@@ -302,7 +310,7 @@ class UiBuilder:
             self.node("Findings", findings, code, r.get("more") or None),
             self.actions(
                 self.button("Apply automatic fixes", f"Fix {code}", primary=True) if fixable else None,
-                self.map_button("Show on map", code),
+                self.feeder_button(r),
                 self.button("Load flow", f"Run load flow on {code}"),
             ),
         ]
@@ -334,6 +342,7 @@ class UiBuilder:
     def _run_load_flow(self, r: dict[str, Any]) -> None:
         code = r["feeder"]
         drop = r["max_voltage_drop_pct"]
+        loss, unit = loss_quantity(r["losses_kw"])
         children = [
             self.node(
                 "Metrics",
@@ -345,16 +354,14 @@ class UiBuilder:
                         "unit": "%",
                         "tone": "bad" if drop > 5 else "ok",
                     },
-                    {"label": "Max current", "value": round(r["max_current_a"]), "unit": "A"},
-                    {"label": "Losses", "value": round(r["losses_kw"], 1), "unit": "kW"},
-                    {"label": "Load", "value": round(r["load_kw"]), "unit": "kW"},
+                    {"label": "Max current", "value": r["max_current_a"], "unit": "A"},
+                    {"label": "Losses", "value": loss, "unit": unit},
+                    {"label": "Load", "value": r["load_kw"], "unit": "kW"},
                 ],
             ),
             self.node("BarChart", "Worst voltage drop vs 5 % limit", ["Max drop"], [round(drop, 2)], "%", 5),
             None if r["converged"] else self.node("Callout", "The load flow did not converge.", "bad"),
-            self.actions(
-                self.button("Validate", f"Validate feeder {code}"), self.map_button("Show on map", code)
-            ),
+            self.actions(self.button("Validate", f"Validate feeder {code}"), self.feeder_button(r)),
         ]
         sub = f"converged in {r['iterations']} iterations" if r["converged"] else "not converged"
         self.block(f"loadflow:{code}", self.card(f"Load flow · {code}", children, sub))
@@ -371,13 +378,13 @@ class UiBuilder:
             if code.startswith("_"):
                 continue
             rows.append([code, f.get("min_voltage_pu", ""), f.get("max_line_loading_pct", ""),
-                         f.get("max_transformer_loading_pct", ""), f.get("losses_kw", ""), f.get("load_kw", ""),
+                         f.get("max_transformer_loading_pct", ""), loss_text(f.get("losses_kw")), f.get("load_kw", ""),
                          f.get("violations", "")])  # fmt: skip
             for b in f.get("backfed_by") or []:
                 back.append([b.get("outage"), code, b.get("from_feeder"), b.get("tie"), b.get("restored_kw"),
                              b.get("unserved_kw")])  # fmt: skip
         children: list[Ref | None] = [self.node("Table", ["Feeder", "Lowest V (pu)", "Max line %", "Max DT %",
-                                                          "Losses kW", "Load kW", "Violations"], rows)]  # fmt: skip
+                                                          "Losses", "Load kW", "Violations"], rows)]  # fmt: skip
         if back:
             children.append(self.node("Table", ["Outage", "Feeder", "Backfed from", "Tie", "Restored kW", "Unserved kW"],
                                       back[:12]))  # fmt: skip
@@ -424,26 +431,57 @@ class UiBuilder:
             loading = s["substation_transformer_loading_pct"]
             metrics.append({"label": "Substation transformer", "value": round(loading), "unit": "%",
                             "tone": tone(loading <= lim.get("transformer_loading_max_pct", 100))})  # fmt: skip
-        metrics.append({"label": "Losses", "value": round(s.get("losses_kw", 0), 1), "unit": "kW"})
+        if s.get("losses_kw") is not None:
+            loss, unit = loss_quantity(s["losses_kw"])
+            metrics.append({"label": "Losses", "value": loss, "unit": unit})
         metrics.append(
             {"label": "Violations", "value": s.get("violations", 0), "tone": tone(not s.get("violations"))}
         )
         children: list[Ref | None] = [self.node("Metrics", metrics)]
+        case = current_case(r)
+        if thermal := case.get("thermal"):
+            closest = thermal[0]
+            children.append(
+                self.node("Callout", "Closest thermal limit · " + thermal_margin(closest), "info")
+            )
+            ref = closest["id"]
+            children.append(
+                self.actions(
+                    self.node("MapButton", f"Show {element_name(ref)} in schematic", code, "schematic", ref)
+                )
+            )
+        if capacity := r.get("capacity"):
+            margins = []
+            for name, values in capacity.items():
+                for item in values.get("thermal", []):
+                    margins.append([name.title(), item["id"], f"{item['margin_pp']:.2f} pp"])
+                for item in values.get("voltage", []):
+                    margins.append(
+                        [name.title(), f"{item['id']} ({item['bound']})", f"{item['margin_pu']:.5f} pu"]
+                    )
+            if margins:
+                children.append(self.node("Table", ["Case", "Limit at element", "Margin"], margins))
+        if note := isolation_note(case):
+            children.append(self.node("Callout", note, "info"))
         scenario = "delta" in r
         if scenario:
-            rows = []
+            rows: list[list[Any]] = []
             for label, key, unit, digits in (
                 ("Lowest voltage", "min_voltage_pu", "pu", 3),
                 ("Highest voltage", "max_voltage_pu", "pu", 3),
                 ("Max line loading", "max_line_loading_pct", "%", 0),
                 ("Max transformer loading", "max_transformer_loading_pct", "%", 0),
                 ("Substation transformer loading", "substation_transformer_loading_pct", "%", 0),
-                ("Losses", "losses_kw", "kW", 1),
+                ("Losses", "losses_kw", "", 0),
                 ("Reverse flow", "reverse_flow_kw", "kW", 0),
                 ("Violations", "violations", "", 0),
             ):
                 b, a = (r.get("base") or {}).get(key), (r.get("scenario") or {}).get(key)
                 if b is None and a is None:
+                    continue
+                if key == "losses_kw":
+                    delta = loss_text(a - b) if a is not None and b is not None else "unavailable"
+                    rows.append([label, loss_text(b), loss_text(a), delta])
                     continue
                 b, a = b or 0, a or 0
                 d = a - b
@@ -506,6 +544,8 @@ class UiBuilder:
         title = f"{kind} · {r.get('scenario_name') or code}" if scenario else f"{kind} · {code}"
         engine = r.get("engine") or {}
         sub = f"OpenDSS · {code} · " + ("converged" if engine.get("converged") else "NOT converged")
+        if revision := r.get("input_revision"):
+            sub += f" · input {revision[:12]}"
         self.block(f"study:{sid}", self.card(title, children, sub))
         # a what-if that also ran engineering studies: one card per study, under the scenario (table and
         # recommendations belong to the last one, as in the result)
@@ -1004,7 +1044,7 @@ class UiBuilder:
             "max_line_loading_pct": "Max line loading (%)",
             "max_transformer_loading_pct": "Max DT loading (%)",
             "substation_transformer_loading_pct": "Substation transformer loading (%)",
-            "losses_kw": "Losses (kW)",
+            "losses_kw": "Losses",
             "load_kw": "Load (kW)",
             "reverse_flow_kw": "Reverse flow (kW)",
             "violations": "Violations",
@@ -1028,9 +1068,16 @@ class UiBuilder:
             ],
         ]
         rows = []
+        if any(d.get("input_revision") for d in studies):
+            rows.append(["Feeder", *[d.get("feeder", "") for d in studies]])
+            rows.append(
+                ["Input revision", *[(d.get("input_revision") or "unavailable")[:12] for d in studies]]
+            )
         for key, label in labels.items():
             vals = [(d.get("summary") or {}).get(key) for d in studies]
             if sum(v is not None for v in vals) >= 2:
+                if key == "losses_kw":
+                    vals = [loss_text(v) for v in vals]
                 rows.append([label, *[("" if v is None else v) for v in vals]])
         children: list[Ref | None] = (
             [self.node("Table", cols, rows)]
@@ -1106,8 +1153,8 @@ class UiBuilder:
             ),
             self.node("Table", ["Device", "Count"], devices) if devices else None,
             self.actions(
-                self.map_button("Map", code, "geo") if f.get("mode") == "geo" else None,
-                self.map_button("Single-line", code, "schematic"),
+                self.map_button("Map", code, "geo") if r.get("has_map", f.get("mode") == "geo") else None,
+                self.map_button("Single-line", code, "schematic") if r.get("has_sld", True) else None,
                 self.button("Validate", f"Validate feeder {code}"),
                 self.button("Load flow", f"Run load flow on {code}"),
             ),

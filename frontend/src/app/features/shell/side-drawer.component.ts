@@ -63,8 +63,10 @@ export const DRAWER_MAX = 900;
         }
       }
     </div>
-    <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" title="Drag to resize"
-      (pointerdown)="startResize($event)" (dblclick)="store.setDrawerWidth(340)"></div>
+    @if (!store.compact()) {
+      <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" title="Drag to resize"
+        (pointerdown)="startResize($event)" (dblclick)="store.setDrawerWidth(340)"></div>
+    }
   `,
   styles: `
     :host { position: relative; display: flex; flex-direction: column; min-width: 0; background: #fff; border-right: 1px solid #e3e6ea; }
@@ -109,7 +111,7 @@ export class SideDrawerComponent {
   protected startResize(e: PointerEvent): void {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = this.store.drawerWidth();
+    const startW = (e.currentTarget as HTMLElement).parentElement!.clientWidth;
     const move = (ev: PointerEvent) => this.store.setDrawerWidth(startW + ev.clientX - startX);
     const up = () => this.stop?.();
     document.addEventListener('pointermove', move);

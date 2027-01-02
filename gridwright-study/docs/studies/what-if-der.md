@@ -47,9 +47,14 @@ where new violations appear. This is the general what-if path: a [scenario](../s
 - Single-phase PV is placed on the section's phase; the phase can be forced with `phases`.
 - Fault contribution of inverter DER is modelled as 1.2 × rated current (assumption, listed).
 
+## Capacity and isolation
+
+For a converged single-feeder comparison, `capacity.base` and `capacity.scenario` describe the first requested load level. Thermal margins use percentage points below the configured loading limit. Voltage margins use pu above the lower limit or below the upper limit. Negative margins indicate exceeded limits. The open-boundary list identifies modeled isolation and connected load in nameplate kVA. Compare the feeder code and `input_revision` with the DSS export to identify the source network and equipment.
+
 ## Change history
 
 | Date | Change |
 |---|---|
+| 2027-01-02 | Added capacity margins, open-switch isolation and input identity to comparisons. |
 | 2026-12-11 | First version |
 | 2026-12-12 | Implemented. Recommendations so far only for PV overvoltage: volt-var, and the largest verified export at the same node. A place resolves to the nearest energised MV node for 200 kW or more |

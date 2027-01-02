@@ -26,7 +26,7 @@ Callout(text: string, tone?: "info" | "ok" | "warn" | "bad") — One highlighted
 Sources(items: {title: string, url: string, excerpt?: string, published?: string}[], label?: string) — Collapsed list of web sources (title, link, excerpt) from web_search results; only URLs a tool returned.
 Actions(buttons: (Button | MapButton)[]) — Row of buttons.
 Button(label: string, message: string, variant?: "primary" | "secondary") — Button that sends a follow-up message to the assistant.
-MapButton(label: string, feeder: string, view?: "geo" | "schematic") — Button that shows a feeder on the map without sending a message.
+MapButton(label: string, feeder: string, view?: "geo" | "schematic", element?: string) — Show a feeder or frame a schematic element without sending a message.
 FeederForm(substation?: string, destination?: string) — Form to plan a new feeder (substation, destination, DTs, RMUs, mode).
 
 ## Hoisting & Streaming (CRITICAL)

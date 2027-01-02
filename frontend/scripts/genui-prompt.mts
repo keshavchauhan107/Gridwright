@@ -9,7 +9,7 @@ import { createLibrary, defineComponent, generateSystemPrompt } from '@openuidev
 import { PROMPT_OPTIONS, SCHEMAS } from '../src/app/features/genui/schema.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = resolve(here, '../../backend/src/gridplan/agents/genui');
+const out = resolve(here, '../../backend/src/gridwright/agents/genui');
 
 const library = createLibrary({
   root: 'Stack',

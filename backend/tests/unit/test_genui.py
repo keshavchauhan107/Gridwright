@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from gridwright.agents.genui import UiBuilder, lit, split_fenced, system_prompt
+from gridwright.agents.narrate import summarise
 from gridwright.agents.prompts import SUPERVISOR
+from gridwright.analysis.loadflow import LoadFlowResult
 from gridwright.llm.gateway import LLMResponse, ScriptedLLM, tool_call
 from gridwright.services.container import Services
 from tests.unit.test_agents import chat_service
@@ -46,10 +50,49 @@ class TestOpenUiLang:
 
 
 class TestChatUi:
+    @pytest.mark.parametrize(
+        ("kw", "display", "unit"),
+        [(0.0, "0.0", "kW"), (0.000004, "0.004", "W"), (0.006618, "6.618", "W"), (1.234, "1.234", "kW")],
+    )
+    def test_load_flow_card_and_export(self, kw: float, display: str, unit: str) -> None:
+        flow = LoadFlowResult(
+            converged=True,
+            iterations=2,
+            base_kv_ll=11,
+            current_a={"S": {"A": 3.91}},
+            losses_kw=kw,
+            load_kw=75,
+        )
+        result = {"feeder": "F1", "has_map": False, **flow.summary()}
+        assert result["losses_kw"] == kw
+        assert result["max_current_a"] == 3.9
+        step = summarise("run_load_flow", result)
+        assert "3.9 A" in step and f"{float(display):g} {unit}" in step
+        ui = UiBuilder()
+        ui.from_tool("run_load_flow", result)
+        program = ui.program() or ""
+        assert f'label: "Losses", value: {display}, unit: "{unit}"' in program
+        assert 'label: "Max current", value: 3.9, unit: "A"' in program
+        assert 'MapButton("Show schematic", "F1", "schematic")' in program
+
+    async def test_schematic_actions_and_losses(self, services: Services, tmp_path: Any) -> None:
+        chat = chat_service(services, tmp_path=tmp_path)
+        r = await chat.send(
+            None, "create a connectivity only feeder from RIVERSIDE GRID with 6 DTs named E2E TWO"
+        )
+        for prompt in (None, "validate it", "run load flow"):
+            if prompt:
+                r = await chat.send(r["thread_id"], prompt)
+            program = r["message"]["ui"][0]
+            assert 'MapButton("Show schematic"' in program and "Show on map" not in program
+        assert "3.9 A" in r["message"]["content"]
+        assert "6.618 W" in r["message"]["content"]
+
     async def test_rule_planner_answers_carry_cards(self, services: Services, tmp_path: Any) -> None:
         chat = chat_service(services, tmp_path=tmp_path)
         r = await chat.send(None, "validate RVSD-11KV-000001")
         (program,) = r["message"]["ui"]
+        assert 'MapButton("Show on map", "RVSD-11KV-000001", "geo")' in program
         assert (
             program.startswith("root = Stack([")
             and "Findings(" in program

@@ -33,6 +33,7 @@ from gridwright.geo.osm import GeoService, Place, Route
 from gridwright.importers.cyme.naming import to_code
 from gridwright.knowledge.service import KnowledgeService
 from gridwright.services.container import Services
+from gridwright.services.hierarchy_service import feeder_views
 from gridwright.sketch.live import LiveStage
 
 log = get_logger(__name__)
@@ -479,12 +480,22 @@ class FeederArgs(_Args):
     )
 
 
+def _views(feeder: Feeder, nodes: int, located: int) -> dict[str, bool]:
+    has_map, has_sld = feeder_views(feeder, nodes, located)
+    return {"has_map": has_map, "has_sld": has_sld}
+
+
 @tool("feeder_summary", "Key facts of one feeder: size, load, open points, status, mode.", FeederArgs)
 async def feeder_summary(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
     feeder = await resolve_feeder(ctx, a.feeder)
     net = await ctx.services.networks.get(feeder.code)
     ctx.focus(feeder.code)
-    return {"feeder": feeder.model_dump(mode="json"), "summary": net.summary()}
+    summary = net.summary()
+    return {
+        "feeder": feeder.model_dump(mode="json"),
+        "summary": summary,
+        **_views(feeder, summary["nodes"], summary["georeferenced_nodes"]),
+    }
 
 
 class RouteArgs(_Args):
@@ -683,6 +694,7 @@ async def create_feeder(ctx: ToolContext, a: CreateFeederArgs) -> dict[str, Any]
         "name": result.feeder.name,
         "status": result.feeder.status.value,
         "mode": a.mode.value,
+        **_views(result.feeder, result.summary["nodes"], result.summary["georeferenced_nodes"]),
         "summary": result.summary,
         "validation": result.validation,
         "bill_of_quantities": result.bill_of_quantities,
@@ -800,8 +812,9 @@ async def delete_feeder(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
 )
 async def validate_feeder(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
     feeder = await resolve_feeder(ctx, a.feeder)
+    net = await ctx.services.networks.get(feeder.code)
     report = await ctx.services.networks.validate(
-        feeder.code, trigger="agent", actor="agent", thread_id=ctx.thread.id
+        feeder.code, net=net, feeder=feeder, trigger="agent", actor="agent", thread_id=ctx.thread.id
     )
     ctx.focus(feeder.code)
     order = {"error": 0, "warning": 1, "info": 2}
@@ -815,6 +828,7 @@ async def validate_feeder(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
     )
     return {
         "feeder": feeder.code,
+        **_views(feeder, len(net.nodes), sum(n.lonlat is not None for n in net.nodes)),
         "passed": report.passed,
         "counts": report.counts,
         "findings": [
@@ -851,9 +865,14 @@ async def auto_fix(ctx: ToolContext, a: FixArgs) -> dict[str, Any]:
 @tool("run_load_flow", "Run a load flow: voltage drop, loading, losses.", FeederArgs)
 async def run_load_flow(ctx: ToolContext, a: FeederArgs) -> dict[str, Any]:
     feeder = await resolve_feeder(ctx, a.feeder)
-    result = await ctx.services.networks.load_flow(feeder.code)
+    net = await ctx.services.networks.get(feeder.code)
+    result = await ctx.services.networks.load_flow(feeder.code, net=net)
     ctx.focus(feeder.code)
-    return {"feeder": feeder.code, **result.summary()}
+    return {
+        "feeder": feeder.code,
+        **_views(feeder, len(net.nodes), sum(n.lonlat is not None for n in net.nodes)),
+        **result.summary(),
+    }
 
 
 NO_3D = "The 3D view is not available: Gridwright 3D is not connected (GRIDWRIGHT_SCENE_URL is not set)"
