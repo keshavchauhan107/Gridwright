@@ -1,0 +1,4 @@
+interface:
+  display_name: "Configure Gridwright Relay"
+  short_description: "Configure inference profiles and quota pools"
+  default_prompt: "Use $relay-config to configure and validate Gridwright Relay routes."

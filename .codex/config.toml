@@ -1,0 +1,22 @@
+[shell_environment_policy.set]
+UV_LINK_MODE = "copy"
+PYTHONIOENCODING = "utf-8"
+
+[mcp_servers.gridwright-study]
+command = "powershell.exe"
+startup_timeout_sec = 60
+cwd = "gridwright-study"
+args = ["-NoProfile", "-NonInteractive", "-Command", "& \"$HOME/.venvs/gridwright-study/Scripts/gridwright-study.exe\" mcp --transport stdio"]
+env = { GRIDWRIGHT_STUDY_LOG_LEVEL = "WARNING" }
+
+[mcp_servers.gridwright]
+command = "powershell.exe"
+startup_timeout_sec = 60
+cwd = "backend"
+args = ["-NoProfile", "-NonInteractive", "-Command", "& \"$HOME/.venvs/gridwright/Scripts/gridwright.exe\" mcp"]
+env = { GRIDWRIGHT_LOG_LEVEL = "WARNING" }
+
+[mcp_servers.playwright]
+enabled = false
+command = "npx"
+args = ["@playwright/mcp@latest", "--browser", "chrome", "--viewport-size", "1600,1000"]

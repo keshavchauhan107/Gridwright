@@ -15,6 +15,8 @@ acknowledgments of coding assistance from commit messages.
 
 ## Checks
 
+- For Relay read `gridwright-relay/AGENTS.md`. Use `$relay-check` for offline verification and `$relay-config` for route configuration. Specialist roles are `relay-engineer` and `relay-reviewer`.
+
 - In backend, run `uv run pytest -m "not e2e"`, `uv run ruff check src tests`,
   `uv run ruff format --check src tests` and `uv run mypy src` for backend changes.
 - In frontend, use `npm run test:all` and `npm run build` for frontend changes.

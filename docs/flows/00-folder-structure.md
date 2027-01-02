@@ -77,6 +77,10 @@ gridwright/                      repository root (ADR 0004)
 │   ├── tools/                   make_samples.ps1 (synthetic speech), vocabulary.py, smoke_stream.py, ab_bias.py
 │   └── tests/                   176 tests (FakeStt, synthetic audio; segmenter, VAD, session, API, contracts with
 │                                drift checks, live server) + 4 real-model tests behind GRIDWRIGHT_VOICE_TEST_REAL=1
+├── gridwright-relay/                  standalone project (own uv env ~/.venvs/gridwright-relay, package `gridwright_relay`, port 8098):
+│                                optional inference router with shared quota pools and queues; off unless started with -Relay [15]
+├── CLAUDE.md · AGENTS.md        project rules for Claude Code and Codex; skills and agents in .claude/, .agents/ and .codex/;
+│                                MCP servers in .mcp.json
 ├── gridwright-3d/                     standalone project (own uv env ~/.venvs/gridwright-3d, package `gridwright_3d`, CLI `gridwright-3d`,
 │                                port 8097): network → 3D Tiles scenes on real ground, clearance check; no dependency on
 │                                backend/ (ADR 0019) [29]
@@ -801,3 +805,4 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-12-27 | `gridwright-3d/`, `features/scene3d/`, `api/v1/scenes.py`, `services/gridwright_3d_client.py`, `tests/unit/test_scenes.py`, ADR 0019 ([29](29-3d-view.md)) |
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |
 | 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |
+| 2027-01-02 | `gridwright-relay/`, `services/gridwright_relay_client.py`, `agents/study_capacity.py`; root `CLAUDE.md`, `.claude/`, `.mcp.json` ([15](15-llm-gateway.md)) |

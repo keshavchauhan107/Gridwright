@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "env": {
+    "UV_LINK_MODE": "copy",
+    "PYTHONIOENCODING": "utf-8"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(uv run mypy:*)",
+      "Bash(uv run gridwright-study:*)",
+      "Bash(uv run gridwright-relay check:*)",
+      "Bash(npm run test:*)",
+      "Bash(npm run test:all)",
+      "Bash(npm run build)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "mcp__gridwright-study__*",
+      "mcp__gridwright__list_feeders",
+      "mcp__gridwright__feeder_summary",
+      "mcp__gridwright__hierarchy_search",
+      "mcp__gridwright__run_load_flow"
+    ],
+    "ask": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --delete:*)"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Read(./.env)",
+      "Read(./backend/.env)",
+      "Read(./backend/secrets/**)",
+      "Read(./gridwright-*/.env)"
+    ]
+  },
+  "disabledMcpjsonServers": ["playwright"]
+}

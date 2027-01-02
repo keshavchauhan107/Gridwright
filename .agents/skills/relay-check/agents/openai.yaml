@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verify Gridwright Relay"
+  short_description: "Check Relay routing and quotas offline"
+  default_prompt: "Use $relay-check to verify local routing and usage without live provider calls."

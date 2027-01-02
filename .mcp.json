@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "gridwright-study": {
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Set-Location '${CLAUDE_PROJECT_DIR:-.}/gridwright-study'; & \"$HOME/.venvs/gridwright-study/Scripts/gridwright-study.exe\" mcp --transport stdio"
+      ],
+      "env": { "GRIDWRIGHT_STUDY_LOG_LEVEL": "WARNING", "PYTHONIOENCODING": "utf-8" }
+    },
+    "gridwright": {
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Set-Location '${CLAUDE_PROJECT_DIR:-.}/backend'; & \"$HOME/.venvs/gridwright/Scripts/gridwright.exe\" mcp"
+      ],
+      "env": { "GRIDWRIGHT_LOG_LEVEL": "WARNING", "PYTHONIOENCODING": "utf-8" }
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["@playwright/mcp@latest", "--browser", "chrome", "--viewport-size", "1600,1000"]
+    }
+  }
+}
