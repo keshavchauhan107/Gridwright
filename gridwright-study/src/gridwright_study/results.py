@@ -5,7 +5,9 @@
     <results>/<study_id>/status.json     {status, progress, error} while queued/running
     <results>/<study_id>/overlays/<name>@<level>.json
     <results>/<study_id>/feeder.dss      the compiled script
-    <results>/index.sqlite              study_run(id, feeder, types, status, created, finished, summary)
+    <results>/index.sqlite              study_run: one row per study; study_origin: what it was solved on and by
+
+A study is never overwritten: each run has its own id, and running one again makes a new study (``rerun_of``).
 
 Several worker processes write here; each writes only its own study folder, and the index uses SQLite locking.
 """
@@ -17,16 +19,28 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from gridwright_study.core.revision import request_revision
 from gridwright_study.errors import NotFound
 
 _SAFE_ID = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+_ORIGIN = ("input_revision", "scenario_name", "engine_version", "service_version", "rerun_of")
 
 
 def new_study_id() -> str:
     return time.strftime("st_%Y%m%d_%H%M%S_") + secrets.token_hex(3)
+
+
+def timestamp(at: float | None) -> str | None:
+    """A moment as results give it: ISO 8601 in UTC, to the millisecond."""
+    return datetime.fromtimestamp(at, UTC).isoformat(timespec="milliseconds") if at is not None else None
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 class ResultStore:
@@ -38,9 +52,28 @@ class ResultStore:
                 id text primary key, feeder text, types text, status text, created real, finished real,
                 summary text, request_id text)""")
             db.execute("create index if not exists study_run_feeder on study_run(feeder, created)")
+            # beside study_run, whose columns stay as they are: a service of version 0.1.0 may share this store
+            db.execute(f"create table if not exists study_origin (id text primary key, {' text, '.join(_ORIGIN)} text)")
 
     def _db(self) -> sqlite3.Connection:
         return sqlite3.connect(self.root / "index.sqlite", timeout=30)
+
+    def _trace(self, study_id: str) -> None:
+        """Note the origin of a finished study that a service of version 0.1.0 stored, from its files."""
+        folder = self.folder(study_id)
+        request = _read(folder / "request.json") if (folder / "request.json").exists() else None
+        result = _read(folder / "result.json") if (folder / "result.json").exists() else {}
+        origin = (
+            request_revision(request) if request else result.get("input_revision"),
+            result.get("scenario_name") or ((request or {}).get("scenario") or {}).get("name"),
+            (result.get("engine") or {}).get("version"),
+        )
+        with closing(self._db()) as db, db:
+            db.execute(
+                "insert or ignore into study_origin (id, input_revision, scenario_name, engine_version)"
+                " values (?,?,?,?)",
+                (study_id, *origin),
+            )
 
     def folder(self, study_id: str) -> Path:
         if not study_id or set(study_id) - _SAFE_ID:
@@ -60,8 +93,17 @@ class ResultStore:
         self.set_status(study_id, "queued")
         with closing(self._db()) as db, db:
             db.execute(
-                "insert into study_run values (?,?,?,?,?,?,?,?)",
-                (study_id, feeder, ",".join(types), "queued", time.time(), None, None, request.get("request_id")),
+                "insert into study_run (id, feeder, types, status, created, request_id) values (?,?,?,?,?,?)",
+                (study_id, feeder, ",".join(types), "queued", time.time(), request.get("request_id")),
+            )
+            db.execute(
+                "insert into study_origin (id, input_revision, scenario_name, rerun_of) values (?,?,?,?)",
+                (
+                    study_id,
+                    request_revision(request),
+                    (request.get("scenario") or {}).get("name"),
+                    request.get("rerun_of"),
+                ),
             )
 
     def find_request(self, request_id: str) -> str | None:
@@ -86,7 +128,12 @@ class ResultStore:
     def save(
         self, study_id: str, result: dict[str, Any], overlays: dict[str, dict[str, Any]], artifacts: dict[str, str]
     ) -> None:
+        """Keep a finished study. ``result`` gets its ``created`` and ``finished`` times here: solving has no clock."""
         folder = self.folder(study_id)
+        finished = time.time()
+        with closing(self._db()) as db:
+            row = db.execute("select created from study_run where id=?", (study_id,)).fetchone()
+        result |= {"created": timestamp(row[0] if row else finished), "finished": timestamp(finished)}
         for key, ov in overlays.items():
             self._write(folder / "overlays" / f"{key}.json", ov)
         for name, text in artifacts.items():
@@ -100,7 +147,16 @@ class ResultStore:
         with closing(self._db()) as db, db:
             db.execute(
                 "update study_run set status='done', finished=?, summary=? where id=?",
-                (time.time(), json.dumps(summary), study_id),
+                (finished, json.dumps(summary), study_id),
+            )
+            db.execute(
+                "update study_origin set scenario_name=?, engine_version=?, service_version=? where id=?",
+                (
+                    result.get("scenario_name"),
+                    (result.get("engine") or {}).get("version"),
+                    result.get("service_version"),
+                    study_id,
+                ),
             )
 
     # ------------------------------------------------------------------ reading
@@ -108,14 +164,39 @@ class ResultStore:
         path = self.folder(study_id) / "status.json"
         if not path.exists():
             raise NotFound(f"No study {study_id!r}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return _read(path)
+
+    def _identity(self, study_id: str) -> dict[str, Any]:
+        """What the index knows of a study that its result may not say: one stored by version 0.1.0, or unfinished."""
+        sql = (
+            "select input_revision, created, finished, rerun_of,"
+            " study_origin.id is null and status in ('done', 'failed')"
+            " from study_run left join study_origin using (id) where study_run.id=?"
+        )
+        with closing(self._db()) as db:
+            row = db.execute(sql, (study_id,)).fetchone()
+        if row and row[4]:
+            self._trace(study_id)
+            with closing(self._db()) as db:
+                row = db.execute(sql, (study_id,)).fetchone()
+        if not row:
+            return {}
+        out = {
+            "input_revision": row[0],
+            "created": timestamp(row[1]),
+            "finished": timestamp(row[2]),
+            "rerun_of": row[3],
+        }
+        return {k: v for k, v in out.items() if v is not None}
 
     def result(self, study_id: str) -> dict[str, Any]:
         path = self.folder(study_id) / "result.json"
         if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
+            res = _read(path)
+            return res if "created" in res else res | self._identity(study_id)
         st = self.status(study_id)
         out = {"study_id": study_id, "status": st["status"], "progress": st.get("progress")}
+        out |= self._identity(study_id)
         if st.get("error"):
             out["error"] = st["error"].get("message")
             out["error_code"] = st["error"].get("error")
@@ -154,7 +235,12 @@ class ResultStore:
         return path
 
     def list(self, feeder: str | None = None, study_type: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        sql, args = "select id, feeder, types, status, created, finished, summary from study_run", []
+        """Runs, newest first."""
+        columns = "study_run.id, feeder, types, status, created, finished, summary, study_origin.id, " + ", ".join(
+            _ORIGIN
+        )
+        sql = "select " + columns + " from study_run left join study_origin using (id)"  # noqa: S608 - column names from this file
+        args: list[Any] = []
         where = []
         if feeder:
             where.append("feeder=?")
@@ -168,15 +254,21 @@ class ResultStore:
         args.append(limit)
         with closing(self._db()) as db:
             rows = db.execute(sql, args).fetchall()
+        if untraced := [r[0] for r in rows if r[7] is None and r[3] in ("done", "failed")]:
+            for study_id in untraced:
+                self._trace(study_id)
+            with closing(self._db()) as db:
+                rows = db.execute(sql, args).fetchall()
         return [
             {
                 "study_id": r[0],
                 "feeder": r[1],
                 "study_types": r[2].split(","),
                 "status": r[3],
-                "created": r[4],
-                "finished": r[5],
+                "created": timestamp(r[4]),
+                "finished": timestamp(r[5]),
                 "summary": json.loads(r[6]) if r[6] else None,
+                **dict(zip(_ORIGIN, r[8:], strict=True)),
             }
             for r in rows
         ]
@@ -189,3 +281,4 @@ class ResultStore:
             shutil.rmtree(folder)
         with closing(self._db()) as db, db:
             db.execute("delete from study_run where id=?", (study_id,))
+            db.execute("delete from study_origin where id=?", (study_id,))

@@ -24,7 +24,7 @@ import {
   ThreadSummary,
   TreeNode,
   View,
-  StudyOverlay,
+  StudyOverlay, StudyRun,
   LlmCallDetail,
   LlmUsage,
   UsagePeriod,
@@ -96,7 +96,17 @@ export class ApiService {
     return this.http.post<SldView>(`${API}/feeders/${encodeURIComponent(feeder)}/sld/layout`, {});
   }
 
-  /** A Gridwright Study result (proxied by the backend to the study service). */
+  /** The finished studies of a feeder, newest first. */
+  studies(feeder: string): Observable<StudyRun[]> {
+    return this.http.get<StudyRun[]>(`${API}/studies`, { params: new HttpParams().set('feeder', feeder) });
+  }
+
+  /** The same study on the network as it is now: a new study, its result or `{study_id, status}` while it runs. */
+  rerunStudy(id: string): Observable<Record<string, any>> {
+    return this.http.post<Record<string, any>>(`${API}/studies/${encodeURIComponent(id)}/rerun`, {});
+  }
+
+  /** A Gridwright Study result (proxied by the backend to the study service), with `network_state`. */
   study(id: string): Observable<Record<string, any>> {
     return this.http.get<Record<string, any>>(`${API}/studies/${encodeURIComponent(id)}`);
   }

@@ -98,6 +98,30 @@ def build_mcp_server(settings: Settings | None = None) -> MCPServer:
         }
         return await _run(body, wait_seconds)
 
+    @server.tool(
+        description="Run an earlier study again with the same options, scenario and limits, as a new study: on the "
+        "network given (network+equipment, or feeder+gridwright_url), or on the network it had. The earlier "
+        "study is kept."
+    )
+    async def rerun_study(
+        study_id: str,
+        network: dict | None = None,
+        equipment: list | None = None,
+        feeder: str | None = None,
+        gridwright_url: str | None = None,
+        wait_seconds: float = 120,
+    ) -> dict[str, Any]:
+        try:
+            inputs: dict[str, Any] = {}
+            if network or feeder:
+                net, eq = await asyncio.to_thread(_inputs, network, equipment, feeder, gridwright_url)
+                inputs = {"network": net, "equipment": eq}
+            new_id = jobs.rerun(study_id, inputs)
+            await jobs.wait(new_id, wait_seconds)
+            return digest(store.result(new_id))
+        except StudyError as exc:
+            return exc.to_dict()
+
     @server.tool(description="Status of a study (queued, running, done, failed).")
     async def study_status(study_id: str) -> dict[str, Any]:
         try:

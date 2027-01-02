@@ -116,7 +116,15 @@ Both runs converged in four iterations and balanced to the displayed precision. 
 
 **Verification.** All nine jobs passed on commit 6a08a7c. Study's two entry points collect the same 141 tests, with 137 passed and 4 skipped locally. With the build or Chrome made unavailable, the browser tests failed in required mode and skipped otherwise. Study has no type check yet: `mypy src` reports 111 errors. Vision has no linter configured.
 
-- [ ] **D2 · Make results traceable.** Extend A1 with a persistent network revision or input hash, run ID, solver version, assumptions and timestamp. Preserve older runs as history. Separate selection, geometry caching, validation and study state incrementally. Verify that opening an old result after editing offers a rerun and cannot overwrite the current result.
+- [x] **D2 · Make results traceable.** Verified locally on 2 January 2027.
+
+**Change.** Each Study result now carries its run ID, time, input revision, solver and service version and assumptions. The app compares that revision with the stored network and labels the result current, changed or unknown. Only a current result becomes the current study and writes the findings panel. Any other opens over it as an earlier result with **Run again** and **Back to current result**. A rerun is a new study on the network as it is now. Every run is kept and listed per feeder. Study state, findings order and the geometry cache moved out of `WorkspaceStore` into their own classes. Selection is still in the store.
+
+**Verification.** In the old store, opening an old result replaced the current findings. The regression test fails there and passes now. A Chrome test at 1366 × 633 edits the network after a study, opens the old result over a newer one, goes back, and runs the old one again. It passed with the real solver and with the stand-in that CI uses. Passed locally: backend 1,885 with 11 skipped, Study 144 with 4 skipped, frontend 379, schematic 22 and 757, browser 16.
+
+**Also fixed.** The A1 check refused to draw studies of a whole substation, because those results are named after the substation. They are shown on the open feeder again. **Limit.** Load curves are not part of the input revision, so importing other curves does not mark a result as changed. **Found, not fixed.** OpenDSS writes its harmonics voltages to a file in the working folder. Two harmonics studies of one feeder at the same time can therefore fail with errors 711 or 713.
+
+**Original task.** Extend A1 with a persistent network revision or input hash, run ID, solver version, assumptions and timestamp. Preserve older runs as history. Separate selection, geometry caching, validation and study state incrementally. Verify that opening an old result after editing offers a rerun and cannot overwrite the current result.
 
 - [ ] **D3 · Measure performance and recovery.** The build produced a 1.28 MB initial bundle against a 700 kB warning threshold, with 279.49 kB estimated transfer. Sketch review CSS exceeded its 8 kB warning budget by 332 bytes. Inspect the largest 592.46 kB chunk before moving optional imports. Compare first usable map, redraw, memory and selection latency across small, medium and large synthetic networks on an idle machine.
 

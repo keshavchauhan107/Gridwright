@@ -131,6 +131,8 @@ Choose the tool from the question:
   what_if with the add_der edits and studies [microgrid_island] + the same options. Answer: holds or not and why,
   battery kWh/kW needed, unserved kWh; the recommendation (a battery) can be applied.
 - "compare these studies" -> compare_studies with their ids.
+- "run it again / is this still true after my change" -> rerun_study with the study_id. A result with
+  network_state "changed" describes the feeder before the last edit: say so, and do not present it as today's.
 - "apply / implement / do it" about a study recommendation -> apply_study_recommendation (study_id, index). It
   changes the stored network only after the user approves; tell them to approve the card. PV, batteries and
   generators are applied as new devices at the study's node (a short section with the device at its end, ratings in
@@ -221,6 +223,7 @@ SPECIALISTS: dict[str, tuple[str, list[str]]] = {
             "run_study",
             "what_if",
             "study_status",
+            "rerun_study",
             "get_study",
             "show_study_overlay",
             "compare_studies",
@@ -251,6 +254,7 @@ SUPERVISOR_TOOLS = [
     "export_nahb",
     "show_study_overlay",
     "study_status",
+    "rerun_study",
     "apply_study_recommendation",
     "compare_studies",
 ]

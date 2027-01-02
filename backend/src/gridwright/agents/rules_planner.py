@@ -266,7 +266,7 @@ class RulePlanner:
         if study is not None:
             tool_name, args = study
             # before the loose "move ... to" hierarchy rule: "which laterals should move?" is a study question
-            if tool_name in ("apply_study_recommendation", "compare_studies"):
+            if "study_id" in args or "study_ids" in args:
                 r = await call(tool_name, **args)
             else:
                 r = await call(tool_name, feeder=_feeder_ref(t), **args)
@@ -577,7 +577,10 @@ _OVERLAY = re.compile(r"\bshow (?:the )?(\w+) overlay of study (st_\w+)( in 3d)?
 
 def _overlay_answer(r: dict[str, Any], args: dict[str, Any]) -> str:
     name = str(r.get("shown") or "overlay").replace("_", " ")
-    return f"Showing the {name} of study {args['study_id']} {'in 3D' if args.get('view') == '3d' else 'on the map'}."
+    text = f"Showing the {name} of study {args['study_id']} {'in 3D' if args.get('view') == '3d' else 'on the map'}."
+    if r.get("network_state") == "changed":
+        text += " It is an earlier result: the network was changed after it ran."
+    return text
 
 
 def _hierarchy_overview(r: dict[str, Any]) -> str:
@@ -772,6 +775,8 @@ def _study_intent(text: str, low: str) -> tuple[str, dict[str, Any]] | None:
     if m:
         return "apply_study_recommendation", {"study_id": m.group(2), "index": int(m.group(1) or 1) - 1}
     ids = re.findall(r"\bst_[a-z0-9_]+", low)
+    if len(ids) == 1 and re.search(r"\b(?:re-?run|run|repeat)\b.*\bst_\w+", low):
+        return "rerun_study", {"study_id": ids[0]}
     if len(ids) >= 2 and re.search(r"\bcompare\b", low):
         return "compare_studies", {"study_ids": ids[:6]}
     sub = re.search(
@@ -915,6 +920,8 @@ def _study_intent(text: str, low: str) -> tuple[str, dict[str, Any]] | None:
 
 def _study_answer(r: dict[str, Any]) -> str:
     text = _study_answer_core(r)
+    if r.get("network_state") == "changed":
+        text += "\nThe network was changed after this study ran."
     case = current_case(r)
     if thermal := case.get("thermal"):
         text += "\nClosest thermal limit · " + thermal_margin(thermal[0]) + "."

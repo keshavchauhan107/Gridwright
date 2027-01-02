@@ -16,6 +16,9 @@ from gridwright_study.results import ResultStore, new_study_id
 
 log = structlog.get_logger("gridwright_study.jobs")
 
+# what a rerun may replace: the network and what comes with it
+_INPUTS = {"network", "networks", "substation", "equipment", "profiles"}
+
 
 def execute(study_id: str, request: dict[str, Any], results_dir: str) -> str:
     """Worker entry point (runs in a child process): solve, store, return the final status."""
@@ -70,6 +73,23 @@ class Jobs:
         self.futures[study_id] = self.pool.submit(execute, study_id, data, str(self.store.root))
         log.info("study queued", study_id=study_id, feeder=req.feeder_code, types=req.kinds())
         return study_id, False
+
+    def rerun(self, study_id: str, inputs: dict[str, Any] | None = None) -> str:
+        """Run an earlier study again as a new one: the same question, on the network given in ``inputs`` or, without
+        one, on the network it had. The earlier study stays as it is. Returns the new study id."""
+        inputs = inputs or {}
+        if unknown := sorted(set(inputs) - _INPUTS):
+            raise InvalidRequest(
+                f"A rerun takes {', '.join(sorted(_INPUTS))}; it cannot change {', '.join(unknown)}. "
+                "Start a new study for that."
+            )
+        request = self.store.request(study_id)
+        request.pop("request_id", None)  # it would return the earlier study
+        if "network" in inputs or "networks" in inputs:
+            for key in ("network", "networks", "substation"):
+                request.pop(key, None)
+        new_id, _ = self.submit(request | inputs | {"rerun_of": study_id})
+        return new_id
 
     async def wait(self, study_id: str, seconds: float) -> None:
         fut = self.futures.get(study_id)

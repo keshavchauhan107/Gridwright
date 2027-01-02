@@ -235,6 +235,7 @@ class Limits(BaseModel):
 class StudyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str | None = None
+    rerun_of: str | None = None  # the earlier study this one repeats (set by Jobs.rerun)
     network: dict[str, Any] | None = None
     networks: list[dict[str, Any]] | None = None  # several feeders of one substation (core/multifeeder.py)
     substation: dict[str, Any] | None = None

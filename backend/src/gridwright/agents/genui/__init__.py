@@ -368,8 +368,17 @@ class UiBuilder:
 
     def _study_result(self, r: dict[str, Any]) -> None:
         self._study_result_cards(r)
+        if r.get("network_state") == "changed":
+            self._earlier_result(r["study_id"])
         if r.get("by_feeder"):
             self._by_feeder(r)
+
+    def _earlier_result(self, sid: str) -> None:
+        children: list[Ref | None] = [
+            self.node("Callout", "The network was changed after this study ran.", "warn"),
+            self.actions(self.button("Run again", f"Run study {sid} again", True)),
+        ]
+        self.block(f"study:{sid}:earlier", self.card("Earlier result", children))
 
     def _by_feeder(self, r: dict[str, Any]) -> None:
         """Several feeders of a substation: one row per feeder, and N-1 backfeeds between them."""

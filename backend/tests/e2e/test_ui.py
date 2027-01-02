@@ -14,6 +14,7 @@ import socket
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
@@ -23,6 +24,7 @@ import uvicorn
 from gridwright.config import PROJECT_DIR, Settings
 from gridwright.main import create_app
 from gridwright.store.memory import MemoryStore
+from tests.fixtures.study_service import FakeStudy
 
 STATIC = PROJECT_DIR / "frontend" / "dist" / "gridwright" / "browser"
 REQUIRED = os.environ.get("GRIDWRIGHT_E2E_REQUIRED") == "1"
@@ -62,12 +64,13 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-@pytest.fixture
-def server(test_settings: Settings, seeded_store: MemoryStore, tmp_path: Path) -> Iterator[str]:
+@contextmanager
+def serving(settings: Settings, store: MemoryStore) -> Iterator[str]:
+    """The app with the built frontend on a free port."""
     port = _free_port()
-    settings = test_settings.model_copy(update={"static_dir": STATIC, "port": port})
+    settings = settings.model_copy(update={"static_dir": STATIC, "port": port})
     config = uvicorn.Config(
-        create_app(settings, seeded_store, seed=False), host="127.0.0.1", port=port, log_level="warning"
+        create_app(settings, store, seed=False), host="127.0.0.1", port=port, log_level="warning"
     )
     srv = uvicorn.Server(config)
     thread = threading.Thread(target=srv.run, daemon=True)
@@ -75,9 +78,17 @@ def server(test_settings: Settings, seeded_store: MemoryStore, tmp_path: Path) -
     deadline = time.time() + 30
     while not srv.started and time.time() < deadline:
         time.sleep(0.1)
-    yield f"http://127.0.0.1:{port}"
-    srv.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        srv.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture
+def server(test_settings: Settings, seeded_store: MemoryStore) -> Iterator[str]:
+    with serving(test_settings, seeded_store) as url:
+        yield url
 
 
 async def test_map_toolbar(server: str) -> None:
@@ -605,3 +616,99 @@ PHOTO = {
         "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
     ),
 }
+
+
+async def test_an_earlier_study_offers_a_rerun_and_leaves_the_current_result(
+    test_settings: Settings, seeded_store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """docs/audit-and-fix-plan.md D2. With GRIDWRIGHT_E2E_STUDY_URL a running Study service solves; otherwise the
+    stand-in of the unit tests answers."""
+    study_url = os.environ.get("GRIDWRIGHT_E2E_STUDY_URL")
+    if not study_url:
+        FakeStudy().install(monkeypatch)
+    settings = test_settings.model_copy(update={"study_url": study_url or "http://study.test"})
+    code = next(f.code for f in (await seeded_store.hierarchy()).feeders)
+    shots = os.environ.get("GRIDWRIGHT_E2E_SHOTS")  # folder for screenshots
+
+    with serving(settings, seeded_store) as base:
+        async with playwright.async_playwright() as p:
+            browser = await _chrome(p)
+            page = await browser.new_page(viewport={"width": 1366, "height": 633})
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            await page.goto(base, wait_until="domcontentloaded")
+            legend, earlier = page.get_by_test_id("study-legend"), page.get_by_test_id("study-earlier")
+            findings = page.locator("app-findings-panel section")
+            expect = playwright.expect
+
+            async def say(text: str) -> None:
+                await page.locator("app-composer textarea").fill(text)
+                await page.locator("app-composer textarea").press("Enter")
+
+            async def shown(other_than: str = "") -> str:
+                """The id of the study on the map, once it is another one."""
+                await legend.wait_for(timeout=60_000)
+                await expect(legend).not_to_have_attribute("data-study", other_than, timeout=60_000)
+                return str(await legend.get_attribute("data-study"))
+
+            async def picture(name: str) -> None:
+                if shots:
+                    await page.wait_for_timeout(700)
+                    await page.screenshot(path=Path(shots) / f"{name}.png")
+
+            await say(f"run an OpenDSS power flow study on feeder {code}")
+            first = await shown()
+            await expect(earlier).to_have_count(0)
+            await picture("1-current")
+
+            # edited in another window: this one learns of it when the study is opened again
+            node = {"op": "add_node", "node": {"id": "E2E-NEW", "lonlat": [77.2, 28.7]}}
+            r = await page.request.post(
+                f"{base}/api/v1/feeders/{code}/commands", data={"commands": [node], "summary": "node"}
+            )
+            assert r.ok, await r.text()
+            await say(f"Show the voltage overlay of study {first}")
+            await expect(earlier).to_contain_text(
+                "The network was changed after this study ran", timeout=60_000
+            )
+            await expect(page.get_by_test_id("study-back")).to_have_count(0)
+            await picture("2-earlier-alone")
+
+            await say(f"run an OpenDSS power flow study on feeder {code}")
+            second = await shown(first)
+            await expect(earlier).to_have_count(0)
+            before = await findings.all_inner_texts()
+
+            await say(f"Show the loading overlay of study {first}")
+            await expect(earlier).to_be_visible(timeout=60_000)
+            await expect(legend).to_have_attribute("data-study", first)
+            assert await findings.all_inner_texts() == before
+            await picture("3-earlier-over-current")
+            await page.get_by_test_id("study-back").click()
+            await expect(legend).to_have_attribute("data-study", second)
+            await expect(earlier).to_have_count(0)
+
+            await page.get_by_test_id("study-runs").locator("summary").click()
+            await expect(page.get_by_test_id(f"study-run-{second}")).to_contain_text("network as it is now")
+            await page.get_by_test_id(f"study-run-{first}").scroll_into_view_if_needed()
+            await picture("4-runs")
+            await page.get_by_test_id(f"study-run-{first}").click()
+            await expect(legend).to_have_attribute("data-study", first)
+            await page.get_by_test_id("study-rerun").click()
+            third = await shown(first)
+            assert third not in (first, second)
+            await expect(earlier).to_have_count(0)
+            await page.get_by_test_id("study-about").locator("summary").click()
+            await expect(page.get_by_test_id("study-about")).to_contain_text(first)  # what it repeats
+            await page.get_by_test_id("study-about").locator("dl").scroll_into_view_if_needed()
+            await picture("5-rerun")
+
+            runs = await (await page.request.get(f"{base}/api/v1/studies", params={"feeder": code})).json()
+            # newest first; a running service may also hold runs from before this test
+            assert [(r["study_id"], r["network_state"]) for r in runs[:3]] == [
+                (third, "current"),
+                (second, "current"),
+                (first, "changed"),
+            ]
+            assert not errors, errors
+            await browser.close()

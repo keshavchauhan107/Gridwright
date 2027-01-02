@@ -1,6 +1,6 @@
 # Gridwright Study service (standalone `gridwright-study/`)
 
-> Part of the [flow docs](README.md). Last verified against the code: 2026-12-13.
+> Part of the [flow docs](README.md). Last verified against the code: 2027-01-02.
 
 ## 1. What it does
 
@@ -21,8 +21,10 @@ a study card, coloured feeder on the map, and the new violations in the findings
 | Chat question (LLM) | supervisor delegates to `engineer` ([prompts.py](../../backend/src/gridwright/agents/prompts.py)) | `what_if` / `run_study` tools |
 | Chat question (built-in planner) | `_study_intent()` in [rules_planner.py](../../backend/src/gridwright/agents/rules_planner.py) | same tools |
 | Card buttons "Map: ..." | `UiBuilder._study_result` ([genui](../../backend/src/gridwright/agents/genui/__init__.py)) | chat message -> `show_study_overlay` |
-| Legend chips | [map-view.component.ts](../../frontend/src/app/features/map/map-view.component.ts) | `WorkspaceStore.showStudyOverlay()` |
-| `GET /api/v1/studies/{id}[/overlays/{name}]` | [api/v1/studies.py](../../backend/src/gridwright/api/v1/studies.py) | proxy to the service |
+| Legend chips, runs of this feeder, **Run again** | [study-legend.component.ts](../../frontend/src/app/features/map/study-legend.component.ts) | `WorkspaceStore.switchStudyOverlay()`, `showStudyOverlay()`, `rerunStudy()` |
+| `GET /api/v1/studies/{id}[/overlays/{name}]` | [api/v1/studies.py](../../backend/src/gridwright/api/v1/studies.py) | proxy to the service; a result also gets `network_state` |
+| `GET /api/v1/studies?feeder=`, `POST /api/v1/studies/{id}/rerun` | the same file | [study_history.py](../../backend/src/gridwright/services/study_history.py) |
+| "Run study st_… again" (chat, or the button of an earlier result's card) | `_study_intent()` or the specialist | `rerun_study` tool |
 | Playwright (MCP or `tools/ui_walkthrough.py`) | `?uiHook=1` -> `window.gridplanUi.apply` ([app.ts](../../frontend/src/app/app.ts)) | `applyActions` |
 | `gridwright-study serve | mcp | run | export | catalogue` | [cli.py](../../gridwright-study/src/gridwright_study/cli.py) | service directly |
 
@@ -66,7 +68,7 @@ sequenceDiagram
 4. **Back in the tool** `_after_study`: `study_digest` for the model; `ctx.focus`; `ctx.ui.from_tool("study_result")`
    builds the card; `ctx.act(show_overlay{study_id, feeder, overlay: primary, lonlat: worst})` streams the action.
 5. **Frontend** `WorkspaceStore.showStudyOverlay` fetches the result (overlay names, levels, violations) and the
-   overlay, focuses the feeder in the map view, sets `studyOverlay` and `findings`, flies to the worst point.
+   overlay, focuses the feeder in the map view, shows it (§6) and flies to the worst point.
    `MapViewComponent.studyCollection` joins overlay values onto the active feeder's features by id;
    `paintStudy` sets an `interpolate` colour from the legend stops.
 
@@ -77,7 +79,7 @@ sequenceDiagram
    [protection.py](../../gridwright-study/src/gridwright_study/studies/protection_adequacy/protection.py), [placement.py](../../gridwright-study/src/gridwright_study/studies/capacitor_placement/placement.py)
    or [hosting.py](../../gridwright-study/src/gridwright_study/studies/hosting_capacity/hosting.py); their figures lead `summary`, their table goes to
    `table`, their overlays (`fault_margin`/`fault_current`, `placements`, `hosting_kw`) to the store.
-7. The card is `UiBuilder._study_phase2`; the legend shows `table` (`store.studyTable`, rows call
+7. The card is `UiBuilder._study_phase2`; the legend shows `table` (`store.study.shown().table`, rows call
    `showStudyRow` -> fly + highlight) and switches overlays at a level each one exists at (`overlay_levels_by_name`).
 
 ### Phase-3 studies (2026-12-12)
@@ -112,9 +114,30 @@ UI action: `{"type": "show_overlay", "study_id", "feeder", "overlay"?, "level"?,
 The platform network is never changed. Results live in the service's store (`gridwright-study/var/results/<study_id>/`
 plus `index.sqlite`). The app keeps only the study id in the chat message's actions and card.
 
+**Runs are history.** A run is never overwritten: each has its own id, and running one again makes a new one
+(`rerun_of`). A result says what produced it: run id, time, `input_revision`, solver and service version, assumptions
+([api.md](../../gridwright-study/docs/api.md)).
+
+**Is it still true?** `input_revision` is the SHA-256 of the network, its equipment and the substation as they were
+solved. `study_history.with_state` asks the service for the revision of the same feeders as they are stored now
+(`POST /revision`, nothing is solved; about 2 s for a whole substation) and answers `current`, `changed` (also when the feeder is gone) or `unknown` (the
+service is older than 0.2). An edit that is undone makes the result current again. Load curves are not part of the
+revision: importing other curves does not mark a result.
+
+**On the map.** [study-state.ts](../../frontend/src/app/core/study-state.ts) has two places. Only a `current` result
+becomes the current study and writes the findings panel. Any other opens over it as an *earlier result*: the legend
+says so and offers **Run again** and **Back to current result**; the findings stay those of the network as it is.
+Going back asks again, because the network may have been edited in another window. Another overlay or load level of the
+study on the map only loads that overlay (`switchStudyOverlay`). `rerunStudy` sends today's network
+with the stored question, waits for the result and shows it as the current study. Switching feeder or editing closes
+both.
+
 ## 7. Errors, edge cases and fallbacks
 
 - No `GRIDWRIGHT_STUDY_URL`: the tools answer "not configured"; the rest of the chat is unaffected.
+- A rerun on a network that no longer has an element of the scenario: a failed study; the message says which element,
+  and the earlier result stays on the map.
+- A rerun that ends after the user opened another feeder: a message, and the map stays as it is.
 - Service down: "not reachable at <url>"; the legend shows a toast if an overlay cannot load.
 - A study still running after `SYNC_WAIT`: the tool returns `status: running` and the id; `study_status` finishes it.
 - Unknown ids, a place that cannot be located, a later-phase study type: a failed result with `error_code`.
@@ -181,6 +204,9 @@ plus `index.sqlite`). The app keeps only the study id in the chat message's acti
 
 `gridwright-study/tests` (125 since phase 10, 63 since phase 5, 39 in phase 1: hand-checked voltage drop, energy balance, voltage levels, scenarios, contracts, API, MCP,
 12 real feeders when `var/platform` exists); `backend/tests/unit/test_grid_study.py` (16, canned service) and `test_der_devices.py` (14);
+history and reruns: `gridwright-study/tests/test_history.py`, `backend/tests/unit/test_study_history.py`,
+`workspace.store.spec.ts`, `study-legend.spec.ts` and one browser test in `backend/tests/e2e/test_ui.py` (set
+`GRIDWRIGHT_E2E_STUDY_URL` to run that one against a real service);
 `gridwright-study/tools/ui_walkthrough.py` for the browser.
 
 ## 10. How to extend or change this flow
@@ -188,12 +214,13 @@ plus `index.sqlite`). The app keeps only the study id in the chat message's acti
 - New study type: `gridwright-study/docs/studies/README.md` checklist, then add the id to `StudyArgs.study_type` in
   tools.py, a cue in `ENGINEER`, and a card branch in `_study_result` if it has its own table.
 - New scenario op: `gridwright-study/docs/scenario-dsl.md`, `Composer._op_<name>`, `STUDY_SCENARIO_HELP` in tools.py.
-- New overlay: `overlay.LEGENDS` in the service, `overlayLabel()` in the map view.
+- New overlay: `overlay.LEGENDS` in the service, `OVERLAYS` in the study legend component.
 
 ## 11. Change history
 
 | Date | Change |
 |---|---|
+| 2027-01-02 | Results are traceable: `network_state`, runs of a feeder, `rerun_study` and **Run again**; a result of an earlier network opens over the current one instead of replacing it; the map shows studies of a whole substation again (the check of 2026-12-30 refused them, as they are named after the substation) |
 | 2026-12-27 | Overlays also colour the 3D view: card button "See in 3D", `/overlay <study> [name] 3d` |
 | 2026-12-26 | Values per region, the network's own frequency, measured load profiles, customer counts and energy; substation transformer with tap changer and its loading; settings file read once (whole-substation protection studies 4 times faster) |
 | 2026-12-13 | Phases 6-10 (in parallel): EV and load profiles (`set_profile`, `add_load.profile`), cost / benefit on recommendations, MAIFI / fuse-saving / customer weighting, spectra per class; `protection_coordination` (TCC), `arc_flash` (IEEE 1584-2018), `motor_starting` (locked rotor + IndMach012 dynamics), `yearly_energy` (representative days / 8760), `microgrid_island` and reliability islanding, several feeders of a substation (`networks`, `substation` tool argument, per-feeder card); stored PV / battery / generator devices exported like `add_der` and applicable; device ids keyed by type (fuse/cable id clash fixed) |

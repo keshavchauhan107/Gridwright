@@ -347,6 +347,7 @@ backend/src/gridwright/
 │   ├── geojson.py (200)         feeder_to_geojson() (geo, or schematic preview at SLD anchors), overview_collection() [05]
 │   ├── import_service.py (42)   persist_import(): CYME import into PostgreSQL in one transaction                    [18]
 │   ├── gridwright_study_client.py      GridStudyClient: the Gridwright Study service (studies, what-if, overlays)                [27]
+│   ├── study_history.py                 is a stored study still true of the network; runs of a feeder; rerun      [27]
 │   ├── gridwright_3d_client.py         SceneClient: scenes, files and clearance reports of Gridwright 3D                        [29]
 │   ├── gridwright_voice_client.py      GridVoiceClient: Gridwright Voice health and its WS /v1/stream (websockets), GridVoiceStream [28]
 │   └── file_migration.py (61)   import_workspace_files(): backend/var → database, once                              [03]
@@ -613,6 +614,9 @@ frontend/
         │   ├── api.service.ts   ApiService: typed HttpClient calls to /api/v1 + streamMessage() (fetch SSE reader)  [22] [12]
         │   ├── workspace.store.ts  WorkspaceStore: signals for tree, view, active feeder/GeoJSON, overview, findings,
         │   │                    route, tool, selection, sketch job, toast; applyActions() for agent UI actions   [22] [05] [06]
+        │   ├── study-state.ts   StudyState: the current study and an earlier one opened over it                       [27]
+        │   ├── findings-state.ts FindingsState: the findings list and whose answer may write it                       [11]
+        │   ├── geometry-cache.ts GeometryCache: feeders as drawn, per view                                            [05]
         │   ├── chat.service.ts  ChatService: thread/messages/streaming signals, SSE event handling, approvals,
         │   │                    generative-UI actions; labelFor(), agentLabel()                                [12] [13]
         │   ├── workspace.store.spec.ts  the voice UI actions in applyActions (set_view, zoom, panels, selection, route) [28] [22]
@@ -631,6 +635,7 @@ frontend/
             │   ├── layers-panel.component.ts Network Hierarchy (docked left in App): availability groups, tri-state ticks [25]
             │   ├── layers-panel.spec.ts      grouping and pruning tests                                            [25]
             │   ├── findings-panel.component.ts validation findings list                                            [11]
+            │   ├── study-legend.component.ts (+ .css, .spec.ts)  study colours, origin, rerun, runs of the feeder   [27]
             │   ├── device-properties.component.ts (+ .html, .css)  properties of the selected device               [06] [07]
             │   └── equipment-picker.component.ts (+ .css)  searchable equipment list                               [07]
             ├── scene3d/         the 3D view (lazy chunk)                                                         [29]
@@ -787,7 +792,7 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | [22](22-frontend-architecture.md) | Frontend architecture | `main.py` (`_mount_frontend`), `config.py` (`static_dir`) | everything under `frontend/src/` | `core/symbols.spec.ts`, `features/sketch/pan-zoom.spec.ts`, `e2e/test_ui.py` |
 | [25](25-network-hierarchy-view-selection.md) | Network hierarchy: what the map and SLD draw | `services/hierarchy_service.py` (`feeder_views`), `store/*` (`network_extent`) | `features/map/layers-panel.component.ts`, `core/workspace.store.ts` (selections), `map-view.component.ts`, `features/sld/*` (multi-frame), `app.ts` (chat collapse) | `unit/test_services.py`, `layers-panel.spec.ts`, `e2e/test_ui.py` |
 | [24](24-sld-diagram.md) | Single-line diagram (SLD document) | `sld/*`, `services/sld_service.py`, `sketch/diagram.py`, `db/repository.py` (`load_diagram`, `save_diagram`), `api/v1/feeders.py` (sld) | `features/sld/*`, `map-view.component.ts`, `WorkspaceStore.sldVersion` | `unit/test_sld.py`, `unit/test_nahb_format.py`, `integration/test_postgres.py`, `gridwright-vision/tests/test_sld.py` |
-| [27](27-gridwright-study-standalone.md) | Gridwright Study service (OpenDSS studies) | `services/gridwright_study_client.py`, `api/v1/studies.py`, `agents/tools.py` (study tools), `agents/prompts.py` (`engineer`), `agents/rules_planner.py` (`_study_intent`), `agents/genui/__init__.py` (`_study_result`) | `core/workspace.store.ts` (`showStudyOverlay`), `map-view.component.ts` (study layers, legend), `app.ts` (hook) | `unit/test_grid_study.py`, `gridwright-study/tests/*` |
+| [27](27-gridwright-study-standalone.md) | Gridwright Study service (OpenDSS studies) | `services/gridwright_study_client.py`, `services/study_history.py`, `api/v1/studies.py`, `agents/tools.py` (study tools), `agents/prompts.py` (`engineer`), `agents/rules_planner.py` (`_study_intent`), `agents/genui/__init__.py` (`_study_result`) | `core/workspace.store.ts` (`showStudyOverlay`), `core/study-state.ts`, `map-view.component.ts` (study layers), `study-legend.component.ts`, `app.ts` (hook) | `unit/test_grid_study.py`, `unit/test_study_history.py`, `gridwright-study/tests/*` |
 | [26](26-sld-editor-angular.md) | SLD editor library (ngx-sldeditor) | — | `frontend/projects/ngx-sldeditor/*` | `npm run sld:test:core`, `sld:test:ui`, `sld:check` (in `frontend/`) |
 | [28](28-voice-control.md) | Voice control (Gridwright Voice) | `voice/*`, `api/v1/voice.py`, `services/gridwright_voice_client.py`, `api/v1/chat.py` (`MessageIn.context`), `agents/service.py` (`Screen:` line), `agents/runtime.py` (`_entity_context`), `config.py` (`GRIDWRIGHT_VOICE_*`, `GRIDWRIGHT_VOICE_*`) | `features/voice/*` (incl. `live-draft.ts`), `features/chat/composer/` (mic, modes, voice line, `voice-input.ts`), `core/chat.service.ts` (context on every message), `core/workspace.store.ts` (new UI actions), `core/models.ts` (`UiAction`, `ScreenContext`, `VoiceDecision`) | `unit/test_voice_*.py`, `gridwright-voice/tests/*`, `features/voice/*.spec.ts`, `core/workspace.store.spec.ts` |
 
@@ -815,4 +820,5 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |
 | 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |
 | 2027-01-02 | `gridwright-relay/`, `services/gridwright_relay_client.py`, `agents/study_capacity.py`; root `CLAUDE.md`, `.claude/`, `.mcp.json` ([15](15-llm-gateway.md)) |
+| 2027-01-02 | `services/study_history.py`, `core/study-state.ts`, `core/findings-state.ts`, `core/geometry-cache.ts`, `features/map/study-legend.component.ts`, `tests/fixtures/study_service.py`, `gridwright-study/tests/test_history.py` ([27](27-gridwright-study-standalone.md)) |
 | 2027-01-02 | CI jobs for study, vision, voice, relay and the browser tests; `gridwright-study/tests/contract_checks.py` (shared by the contract and motor tests) |

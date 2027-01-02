@@ -1410,6 +1410,12 @@ class CompareArgs(_Args):
     study_ids: list[str] = Field(min_length=2, max_length=6)
 
 
+NETWORK_CHANGED = (
+    "The network was changed after this study ran, so it shows how the feeder was, not how it is. "
+    "rerun_study runs the same study on the network as it is now."
+)
+
+
 def _study_client(ctx: ToolContext) -> Any:
     from gridwright.services.gridwright_study_client import GridStudyClient
 
@@ -1447,9 +1453,14 @@ async def _after_study(
     ctx: ToolContext, result: dict[str, Any], show: bool = True, map_feeder: str | None = None
 ) -> dict[str, Any]:
     from gridwright.agents.followups import study_brief
+    from gridwright.services import study_history
     from gridwright.services.gridwright_study_client import study_digest
 
+    if "network_state" not in result:
+        result = await study_history.with_state(ctx.services, _study_client(ctx), result)
     digest = study_digest(result)
+    if digest.get("network_state") == "changed":
+        digest["note"] = NETWORK_CHANGED
     if result.get("study_id"):  # follow-ups and later turns ("apply it", "compare") refer to the latest study
         ctx.thread.entities["last_study"] = study_brief(result)
     if result.get("status") == "done":
@@ -1475,6 +1486,8 @@ async def _after_study(
     StudyArgs,
 )
 async def run_study(ctx: ToolContext, a: StudyArgs) -> dict[str, Any]:
+    from gridwright.services.study_history import just_run
+
     client = _study_client(ctx)
     if a.substation:
         await ctx.progress(f"Sending the feeders of {a.substation} to the study service", key="send")
@@ -1494,7 +1507,8 @@ async def run_study(ctx: ToolContext, a: StudyArgs) -> dict[str, Any]:
         await _locate_places(ctx, holder, anchor)
         options["place"] = holder["edits"][0]["at"]["place"]
     body.update(study_type=a.study_type, options=options)
-    return await _after_study(ctx, await client.submit(body, what_if=False), map_feeder=on_map)
+    result = just_run(await client.submit(body, what_if=False))
+    return await _after_study(ctx, result, map_feeder=on_map)
 
 
 @tool(
@@ -1504,6 +1518,8 @@ async def run_study(ctx: ToolContext, a: StudyArgs) -> dict[str, Any]:
     WhatIfArgs,
 )
 async def what_if(ctx: ToolContext, a: WhatIfArgs) -> dict[str, Any]:
+    from gridwright.services.study_history import just_run
+
     client = _study_client(ctx)
     scenario = json.loads(json.dumps(a.scenario))
     on_map = None
@@ -1520,7 +1536,21 @@ async def what_if(ctx: ToolContext, a: WhatIfArgs) -> dict[str, Any]:
         body = await client.payload(ctx.services, feeder.code)
     has_der = any(e.get("op") == "add_der" for e in scenario.get("edits") or [])
     body.update(scenario=scenario, studies=a.studies or (["der_impact"] if has_der else ["powerflow"]))
-    return await _after_study(ctx, await client.submit(body, what_if=True), map_feeder=on_map)
+    result = just_run(await client.submit(body, what_if=True))
+    return await _after_study(ctx, result, map_feeder=on_map)
+
+
+@tool(
+    "rerun_study",
+    "Run an earlier study again on the network as it is now (same options, scenario and limits), e.g. after the feeder "
+    "was edited. Makes a new study; the earlier one is kept.",
+    StudyIdArgs,
+)
+async def rerun_study(ctx: ToolContext, a: StudyIdArgs) -> dict[str, Any]:
+    from gridwright.services import study_history
+
+    await ctx.progress("Sending the network as it is now to the study service", key="send")
+    return await _after_study(ctx, await study_history.rerun(ctx.services, _study_client(ctx), a.study_id))
 
 
 @tool("study_status", "Check a study that was still running; shows it when done.", StudyIdArgs)
@@ -1539,28 +1569,41 @@ async def get_study(ctx: ToolContext, a: StudyIdArgs) -> dict[str, Any]:
     OverlayArgs,
 )
 async def show_study_overlay(ctx: ToolContext, a: OverlayArgs) -> dict[str, Any]:
+    from gridwright.services import study_history
+
     if a.view == "3d" and not ctx.services.settings.scene_url:
         return {"error": NO_3D}
-    result = await _study_client(ctx).get(a.study_id)
+    client = _study_client(ctx)
+    result = await study_history.with_state(ctx.services, client, await client.get(a.study_id))
     if result.get("status") != "done":
         return {"error": f"Study {a.study_id} is {result.get('status')}"}
     overlay = a.overlay or result.get("primary_overlay") or "voltage"
     if overlay not in (result.get("overlays") or {}):
         return {"error": f"No overlay {overlay!r}", "overlays": sorted(result.get("overlays") or {})}
-    ctx.focus(result["feeder"])
+    # a study of several feeders is named after its substation: the map opens the one on screen, or the first
+    feeders = result.get("feeders") or [result["feeder"]]
+    active = ctx.thread.entities.get("active_feeder")
+    on_map = str(active) if active in feeders else feeders[0]
+    ctx.focus(on_map)
     worst = next((w for w in result.get("worst") or [] if w.get("lonlat")), None)
-    await ctx.act({"type": "show_overlay", "study_id": a.study_id, "feeder": result["feeder"], "overlay": overlay,
+    await ctx.act({"type": "show_overlay", "study_id": a.study_id, "feeder": on_map, "overlay": overlay,
                    "level": a.level, "lonlat": worst["lonlat"] if worst else None,
                    **({"view": a.view} if a.view else {})})  # fmt: skip
-    return {"shown": overlay, "study_id": a.study_id, "levels": result.get("overlay_levels")}
+    out = {"shown": overlay, "study_id": a.study_id, "levels": result.get("overlay_levels"),
+           "network_state": result["network_state"]}  # fmt: skip
+    return out | ({"note": NETWORK_CHANGED} if result["network_state"] == "changed" else {})
 
 
 @tool("compare_studies", "Side-by-side numbers of several studies.", CompareArgs)
 async def compare_studies(ctx: ToolContext, a: CompareArgs) -> dict[str, Any]:
+    from gridwright.services import study_history
     from gridwright.services.gridwright_study_client import study_digest
 
     client = _study_client(ctx)
-    return {"studies": [study_digest(await client.get(sid)) for sid in a.study_ids]}
+    results = [await client.get(sid) for sid in a.study_ids]
+    return {
+        "studies": [study_digest(r) for r in await study_history.with_states(ctx.services, client, results)]
+    }
 
 
 class ApplyRecommendationArgs(_Args):

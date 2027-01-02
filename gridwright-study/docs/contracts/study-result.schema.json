@@ -18,7 +18,25 @@
     "input_revision": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$",
-      "description": "SHA-256 of supplied network, equipment and substation inputs, shared with /export."
+      "description": "SHA-256 of supplied network, equipment and substation inputs, whatever the order of elements; shared with /export and /revision."
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the study was asked for (UTC). Set by the result store."
+    },
+    "finished": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the result was stored (UTC). Set by the result store."
+    },
+    "service_version": {
+      "type": "string",
+      "description": "Version of Gridwright Study that made the result; the solver's own is engine.version. Missing in results of 0.1.0."
+    },
+    "rerun_of": {
+      "type": "string",
+      "description": "The earlier study this one repeats (POST /studies/{id}/rerun)."
     },
     "capacity": {
       "type": "object",

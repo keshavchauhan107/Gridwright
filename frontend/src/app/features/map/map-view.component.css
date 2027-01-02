@@ -98,33 +98,3 @@ svg { width: 18px; height: 18px; fill: none; stroke: #2b2f36; stroke-width: 1.8;
 @container map (max-width: 600px) {
   .status:has(.feeder) > span:not(.feeder,.save,.busy) { display: none; }
 }
-
-/* Gridwright Study overlay legend (top left, under the search and Map/Schematic switch; clear of the bottom toolbar) */
-/* left: clear of the edge tabs (app.ts .edge-chips, 32px wide, shown while the drawer is closed); height: leaves the
-   bottom for the findings panel and the toolbar */
-.study-legend { position: absolute; left: 44px; top: 64px; z-index: 6; width: 300px; max-height: calc(100% - 200px); overflow: auto; padding: 8px 10px 9px;
-  background: var(--surface, #fff); color: var(--text, #1f2a37); border: 1px solid var(--border, #d0d7de); border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); font-size: 12px; }
-.study-legend .sl-head { display: flex; align-items: baseline; gap: 6px; }
-.study-legend .sl-unit { color: var(--muted, #667085); font-size: 11px; }
-.study-legend .sl-close { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1;
-  cursor: pointer; padding: 0 2px; }
-.study-legend .sl-bar { height: 10px; border-radius: 3px; margin: 6px 0 2px; }
-.study-legend .sl-ticks { display: flex; justify-content: space-between; color: var(--muted, #667085); font-size: 10px; }
-.study-legend .sl-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
-.study-legend .sl-chips button { border: 1px solid var(--border, #d0d7de); background: transparent; color: inherit; border-radius: 999px;
-  padding: 2px 8px; font-size: 11px; cursor: pointer; }
-.study-legend .sl-chips button.on { background: #1c7ed6; border-color: #1c7ed6; color: #fff; }
-.study-legend .sl-table { margin-top: 8px; }
-.study-legend .sl-table summary { cursor: pointer; font-weight: 600; font-size: 11px; }
-.study-legend .sl-scroll { max-height: 220px; overflow: auto; margin-top: 4px; }
-.study-legend table { width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }
-.study-legend th { text-align: left; color: var(--muted, #667085); font-weight: 500; padding: 2px 4px; position: sticky; top: 0;
-  background: var(--surface, #fff); }
-.study-legend td { padding: 2px 4px; border-top: 1px solid var(--border, #eef0f3); max-width: 110px; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-.study-legend tr.go { cursor: pointer; }
-.study-legend tr.go:hover td { background: rgba(28, 126, 214, 0.08); }
-/* the findings panel shares the left column: it never rises above 60 % of the map height minus 36px
-   (findings-panel.component.ts), so the legend stops 8px above that line */
-.study-legend.with-findings { max-height: calc(60% - 108px); }

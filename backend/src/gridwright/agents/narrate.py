@@ -80,6 +80,8 @@ def describe(tool: str, args: dict[str, Any]) -> str:
             return f"Marking {_feeder(a)} as {_v(a, 'status') or 'draft'}"
         case "delete_feeder":
             return f"Deleting {_feeder(a)}"
+        case "rerun_study":
+            return f"Running study {_v(a, 'study_id')} again on the network as it is now"
         case "apply_study_recommendation":
             n = int(a.get("index") or 0) + 1
             return (

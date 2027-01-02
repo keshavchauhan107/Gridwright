@@ -27,6 +27,7 @@ import { MapToolbarComponent } from './map-toolbar.component';
 import { MapViewToolbarComponent } from './map-view-toolbar.component';
 import { DEFAULT_MAP_SETTINGS, MapSettings, SYMBOL_SCALES, loadMapSettings, saveMapSettings } from './map-settings';
 import { BASEMAPS, FONT, HV_COLOR, MARKER_COLORS, MARKER_TEXT, PHASE_COLORS } from './map-styles';
+import { StudyLegendComponent } from './study-legend.component';
 import { SldViewComponent } from '../sld/sld-view.component';
 import { SceneViewComponent } from '../scene3d/scene-view.component';
 import type { CameraMove, SceneViewComponent as SceneView } from '../scene3d/scene-view.component';
@@ -68,7 +69,7 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
 @Component({
   selector: 'app-map-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DecimalPipe, FindingsPanelComponent, MapToolbarComponent, MapViewToolbarComponent, SldViewComponent, SceneViewComponent],
+  imports: [DecimalPipe, FindingsPanelComponent, MapToolbarComponent, MapViewToolbarComponent, SldViewComponent, SceneViewComponent, StudyLegendComponent],
   template: `
     <div #mapEl class="map" [class.picking]="!!store.activeTool()" [class.behind]="store.view() === 'schematic' || threeD()"></div>
     @if (threeD()) {
@@ -173,54 +174,8 @@ const STACK_TEXT_OFFSET = stackTextOffset() as [number, number];
     }
 
     <app-findings-panel />
-    @if (store.studyOverlay(); as ov) {
-      <div class="study-legend" data-testid="study-legend" [attr.data-overlay]="ov.name"
-        [class.with-findings]="store.findings().length > 0">
-        <div class="sl-head">
-          <strong>{{ ov.legend.title ?? ov.name }}</strong>
-          <span class="sl-unit">{{ ov.legend.unit }}</span>
-          @if (ov.level !== undefined && ov.level !== null && ov.level !== 1) { <span class="sl-unit">at {{ ov.level * 100 | number: '1.0-0' }} % load</span> }
-          <button type="button" class="sl-close" title="Remove the study colours" aria-label="Remove the study colours"
-            data-testid="study-legend-close" (click)="store.clearStudyOverlay()">&times;</button>
-        </div>
-        <div class="sl-bar" [style.background]="legendGradient()"></div>
-        <div class="sl-ticks">@for (s of ov.legend.stops; track $index) { <span>{{ s[0] }}</span> }</div>
-        @if (store.studyOverlayNames().length > 1) {
-          <div class="sl-chips" role="group" aria-label="Overlay">
-            @for (n of store.studyOverlayNames(); track n) {
-              <button type="button" [class.on]="n === ov.name" [attr.data-testid]="'overlay-chip-' + n"
-                (click)="switchOverlay(n)">{{ overlayLabel(n) }}</button>
-            }
-          </div>
-        }
-        @if (store.studyTable(); as t) {
-          <details class="sl-table" open data-testid="study-table">
-            <summary>{{ t.title }} <span class="sl-unit">({{ t.rows.length }})</span></summary>
-            <div class="sl-scroll">
-              <table>
-                <thead><tr>@for (c of t.columns.slice(0, 4); track $index) { <th>{{ c }}</th> }</tr></thead>
-                <tbody>
-                  @for (r of t.rows.slice(0, 25); track $index) {
-                    <tr [class.go]="!!r.lonlat" [attr.title]="r.lonlat ? 'Show on the map' : null" (click)="store.showStudyRow(r)"
-                      [attr.data-testid]="'study-row-' + $index">
-                      @for (c of r.cells.slice(0, 4); track $index) { <td>{{ c }}</td> }
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          </details>
-        }
-        @if (store.studyLevels().length > 1) {
-          <div class="sl-chips" role="group" aria-label="Load level">
-            @for (l of store.studyLevels(); track l) {
-              <button type="button" [class.on]="l === (ov.level ?? 1)" [attr.data-testid]="'level-chip-' + l"
-                (click)="switchLevel(l)">{{ l === 1 ? 'Peak' : (l * 100 | number: '1.0-0') + ' %' }}</button>
-            }
-          </div>
-        }
-      </div>
-    }
+    <!-- only needed once a study is shown -->
+    @defer (when store.study.shown()) { <app-study-legend /> }
     @if (store.view() === 'geo') {
       <!-- built from the SLD editor's toolbar parts: deferred so the editor library stays out of the initial bundle -->
       @defer (on idle) {
@@ -338,31 +293,6 @@ export class MapViewComponent implements AfterViewInit, OnDestroy {
     }
     return { type: 'FeatureCollection', features, bbox: null, properties: {} } as FeatureCollection;
   });
-  protected readonly legendGradient = computed(() => {
-    const stops = this.store.studyOverlay()?.legend.stops ?? [];
-    if (stops.length < 2) return 'transparent';
-    const lo = stops[0][0];
-    const span = stops[stops.length - 1][0] - lo || 1;
-    return `linear-gradient(to right, ${stops.map(([v, c]) => `${c} ${(((v - lo) / span) * 100).toFixed(1)}%`).join(', ')})`;
-  });
-
-  protected overlayLabel(name: string): string {
-    return ({ voltage: 'Voltage', loading: 'Loading', delta_voltage: 'Voltage change', delta_loading: 'Loading change',
-      hosting_kw: 'Hosting', placements: 'Banks', fault_margin: 'Margins', fault_current: 'Fault current',
-      losses: 'Losses', n1_unserved: 'Unserved if it trips', unbalance: 'Unbalance',
-      thd: 'Distortion (THD)', interruptions: 'Interruptions', coordination: 'Coordination margin',
-      arc_flash: 'Arc flash', voltage_dip: 'Voltage dip', yearly_losses: 'Losses per year', island: 'Island' } as Record<string, string>)[name] ?? name;
-  }
-
-  protected switchOverlay(name: string): void {
-    const ov = this.store.studyOverlay();
-    if (ov) void this.store.showStudyOverlay(ov.study_id, name, ov.level ?? null, ov.feeder);
-  }
-
-  protected switchLevel(level: number): void {
-    const ov = this.store.studyOverlay();
-    if (ov) void this.store.showStudyOverlay(ov.study_id, ov.name, level, ov.feeder);
-  }
 
   private paintStudy(): void {
     const map = this.map;

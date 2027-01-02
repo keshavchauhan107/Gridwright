@@ -79,6 +79,28 @@ export interface StudyTable {
   rows: { cells: (string | number | null)[]; ref?: string | null; lonlat?: [number, number] | null }[];
 }
 
+/** `current`: solved on the network as it is now. `changed`: the network was edited since. `unknown`: cannot tell. */
+export type NetworkState = 'current' | 'changed' | 'unknown';
+
+/** One study run and where it came from, as `GET /studies` lists it; an open result also has the last two. */
+export interface StudyRun {
+  study_id: string;
+  study_types: string[];
+  scenario_name: string | null;
+  /** When it was asked for (ISO 8601, UTC). */
+  created: string | null;
+  /** Identity of the network, its equipment and the substation it was solved on. */
+  input_revision: string | null;
+  network_state: NetworkState;
+  engine_version: string | null;
+  service_version: string | null;
+  /** The earlier study it repeats. */
+  rerun_of: string | null;
+  /** Values used for missing data. */
+  assumptions?: { element?: string; field: string; value: unknown; reason?: string }[];
+  findings?: number;
+}
+
 /** A Gridwright Study map overlay (gridwright-study/docs/contracts/overlay.schema.json). */
 export interface StudyOverlay {
   study_id: string;

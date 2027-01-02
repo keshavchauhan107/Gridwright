@@ -415,8 +415,10 @@ cd backend && uv run pytest tests/evals
 
 A fifth specialist, `engineer`, runs OpenDSS studies in the Gridwright Study service with six tools: `run_study`
 (`powerflow`, `load_growth`), `what_if` (scenario edits; place names geocoded by the tool), `study_status`,
-`get_study`, `show_study_overlay` and `compare_studies`. They are read-only and need no approval. The supervisor can
-also call `show_study_overlay` and `study_status`. Results reach the model as a digest; the card and the map get the
+`get_study`, `show_study_overlay` and `compare_studies`. `rerun_study` (2027-01-02) runs an earlier study on the
+network as it is now. They do not change the network and need no approval. The supervisor can also call
+`show_study_overlay`, `study_status`, `rerun_study` and `compare_studies`. A result carries `network_state`; when the
+network was changed since, the tool adds a note so that the answer does not present it as today's. Results reach the model as a digest; the card and the map get the
 full result. Details: [27](27-gridwright-study-standalone.md).
 
 ## 10. How to extend or change this flow

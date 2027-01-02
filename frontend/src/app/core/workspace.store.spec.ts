@@ -95,7 +95,7 @@ describe('WorkspaceStore findings ownership', () => {
 
   it('keeps newer validation when closing an older overlay, then clears it on deselection', async () => {
     const { store } = setup({
-      study: () => of({ feeder: 'A', violations: [finding] }),
+      study: () => of({ feeder: 'A', network_state: 'current', violations: [finding] }),
       studyOverlay: () => of({ study_id: 'st', name: 'voltage', feeder: 'A' }),
       validate: () => of(report), geojson: geo,
     });
@@ -112,7 +112,7 @@ describe('WorkspaceStore findings ownership', () => {
 
   it('ignores a late study overlay after switching feeders in 3D', async () => {
     const overlay = new Subject<StudyOverlay>();
-    const { store } = setup({ study: () => of({ feeder: 'A', violations: [finding] }), studyOverlay: () => overlay, geojson: geo });
+    const { store } = setup({ study: () => of({ feeder: 'A', network_state: 'current', violations: [finding] }), studyOverlay: () => overlay, geojson: geo });
     store.meta.set({ scenes: true } as Meta);
     await store.applyActions([{ type: 'focus_feeder', feeder: 'A', view: '3d' }]);
     const loading = store.showStudyOverlay('st', 'voltage', null);
@@ -122,6 +122,172 @@ describe('WorkspaceStore findings ownership', () => {
     await loading;
     expect(store.studyOverlay()).toBeNull();
     expect(store.findings()).toEqual([]);
+  });
+});
+
+/** A Study service with results of several runs; `state` says what the backend answers about the network of each. */
+function studies(state: Record<string, string>, more: Record<string, Record<string, unknown>> = {}) {
+  const result = (id: string) => ({
+    study_id: id, feeder: 'A', status: 'done', study_types: ['powerflow'], network_state: state[id], created: '2027-01-02T08:00:00+00:00',
+    overlays: { voltage: '/v', loading: '/l' }, primary_overlay: 'voltage', overlay_levels: [1],
+    violations: [{ rule_id: id, severity: 'warning', title: 't', message: 'm', feeder_code: 'A', element_ids: [] }], ...more[id],
+  });
+  return {
+    study: vi.fn((id: string) => of(result(id))),
+    studyOverlay: (id: string, name: string) => of({ study_id: id, name, feeder: 'A' } as StudyOverlay),
+    geojson: () => of(geojson([0, 0, 1, 1])),
+    validate: () => of({ findings: [], counts: { error: 0, warning: 0 } }),
+    commands: () => of({}),
+    result,
+  };
+}
+
+describe('WorkspaceStore: results of an earlier network (docs/audit-and-fix-plan.md D2)', () => {
+  const rules = (store: WorkspaceStore) => store.findings().map((f) => f.rule_id);
+
+  it('an old result opened after an edit does not take the place of the current one', async () => {
+    const { store } = setup(studies({ st_old: 'changed', st_new: 'current' }));
+    await store.focusFeeder('A', 'geo');
+    await store.applyCommands([{}], 'edit');
+    await store.showStudyOverlay('st_new', 'voltage', null);
+    expect(rules(store)).toEqual(['st_new']);
+
+    await store.showStudyOverlay('st_old', 'loading', null);
+    expect(store.studyOverlay()).toMatchObject({ study_id: 'st_old', name: 'loading' }); // on the map, as an earlier result
+    expect(store.study.earlier()?.run).toMatchObject({ study_id: 'st_old', network_state: 'changed' });
+    expect(store.study.current()?.run.study_id).toBe('st_new');
+    expect(rules(store)).toEqual(['st_new']);
+    expect(store.lastStudyId()).toBe('st_new');
+
+    store.closeStudy();
+    expect(store.studyOverlay()).toMatchObject({ study_id: 'st_new', name: 'voltage' });
+    store.closeStudy();
+    expect(store.studyOverlay()).toBeNull();
+    expect(rules(store)).toEqual([]);
+  });
+
+  it('the current result becomes an earlier one when the network was edited in another window', async () => {
+    const state: Record<string, string> = { st_old: 'changed', st_new: 'current' };
+    const { store } = setup(studies(state));
+    await store.showStudyOverlay('st_new', 'voltage', null);
+    await store.showStudyOverlay('st_old', 'voltage', null);
+    state['st_new'] = 'changed';
+    store.closeStudy();
+    await vi.waitFor(() => expect(store.study.earlier()?.run.study_id).toBe('st_new'));
+    expect(store.study.current()).toBeNull();
+    expect(rules(store)).toEqual([]);
+
+    state['st_new'] = 'current'; // and opened again from the chat
+    await store.showStudyOverlay('st_new', 'voltage', null);
+    expect(rules(store)).toEqual(['st_new']);
+    state['st_new'] = 'changed';
+    await store.showStudyOverlay('st_new', 'voltage', null);
+    expect(store.study.current()).toBeNull();
+    expect(rules(store)).toEqual([]);
+  });
+
+  it('a result that cannot be compared is an earlier one too', async () => {
+    const { store } = setup(studies({}));
+    await store.showStudyOverlay('st_1', null, null);
+    expect(store.study.current()).toBeNull();
+    expect(store.study.earlier()?.run.network_state).toBe('unknown');
+    expect(rules(store)).toEqual([]);
+  });
+
+  it('opening an old result leaves a validation on its way alone', async () => {
+    const pending = new Subject<unknown>();
+    const { store } = setup({ ...studies({ st_old: 'changed' }), validate: () => pending });
+    await store.focusFeeder('A', 'geo');
+    const validation = store.validateActive();
+    await store.showStudyOverlay('st_old', null, null);
+    const finding = { rule_id: 'V', severity: 'error', title: 't', message: 'm', feeder_code: 'A', element_ids: [] };
+    pending.next({ findings: [finding], counts: { error: 1, warning: 0 } });
+    await validation;
+    expect(rules(store)).toEqual(['V']);
+    expect(store.findingsSource()).toBe('Validation');
+  });
+
+  it('the findings asked for last stay, whichever answer comes first', async () => {
+    const overlay = new Subject<StudyOverlay>();
+    const { store } = setup({ ...studies({ st: 'current' }), studyOverlay: () => overlay });
+    await store.focusFeeder('A', 'geo');
+    const study = store.showStudyOverlay('st', 'voltage', null);
+    await store.validateActive(); // asked later, answered first
+    overlay.next({ study_id: 'st', name: 'voltage', feeder: 'A' } as StudyOverlay);
+    await study;
+    expect(store.studyOverlay()?.study_id).toBe('st');
+    expect(store.findingsSource()).toBe('Validation');
+    expect(rules(store)).toEqual([]);
+  });
+
+  it('runs an old study again and shows the new result in its place, with the overlay that was open', async () => {
+    const api = { ...studies({ st_old: 'changed', st_2: 'current' }), rerunStudy: vi.fn() };
+    api.rerunStudy.mockReturnValue(of(api.result('st_2')));
+    const { store } = setup(api);
+    await store.showStudyOverlay('st_old', 'loading', null);
+    await store.rerunStudy('st_old');
+    expect(api.rerunStudy).toHaveBeenCalledExactlyOnceWith('st_old');
+    expect(store.study.earlier()).toBeNull();
+    expect(store.studyOverlay()).toMatchObject({ study_id: 'st_2', name: 'loading' });
+    expect(rules(store)).toEqual(['st_2']);
+    expect(store.study.rerunning()).toBeNull();
+  });
+
+  it('waits for a study that takes long, and shows nothing when another feeder was opened meanwhile', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = { ...studies({ st_old: 'changed', st_2: 'current' }), rerunStudy: () => of({ study_id: 'st_2', status: 'queued' }) };
+      const { store } = setup(api);
+      await store.showStudyOverlay('st_old', null, null);
+      api.study.mockReturnValueOnce(of({ study_id: 'st_2', status: 'running' } as any));
+      const again = store.rerunStudy('st_old');
+      expect(store.study.rerunning()).toBe('st_old');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(store.study.rerunning()).toBe('st_old');
+      await store.focusFeeder('B', 'geo');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await again;
+      expect(store.activeFeeder()).toBe('B');
+      expect(store.studyOverlay()).toBeNull();
+      expect(store.toast()?.text).toContain('The study of A has finished');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says why a study cannot be run again and keeps what is shown', async () => {
+    const { store } = setup({ ...studies({ st_old: 'changed' }), rerunStudy: () => of({ study_id: 'st_2', status: 'failed', error: "No node 'N9'" }) });
+    await store.showStudyOverlay('st_old', null, null);
+    await store.rerunStudy('st_old');
+    expect(store.toast()).toMatchObject({ tone: 'error', text: expect.stringContaining("No node 'N9'") });
+    expect(store.studyOverlay()?.study_id).toBe('st_old');
+  });
+
+  it('another overlay or level of the study on the map asks for that overlay only', async () => {
+    const api = { ...studies({ st_old: 'changed', st_new: 'current' }, { st_old: { overlay_levels_by_name: { loading: [0.5], voltage: [1, 0.5] } } }),
+      studyOverlay: vi.fn((id: string, name: string, level: number | null) => of({ study_id: id, name, feeder: 'A', level } as StudyOverlay)) };
+    const { store } = setup(api);
+    await store.showStudyOverlay('st_new', null, null);
+    await store.showStudyOverlay('st_old', 'voltage', 1);
+    await store.switchStudyOverlay('loading', 1); // there is none at this level: its own
+    expect(api.studyOverlay).toHaveBeenLastCalledWith('st_old', 'loading', null);
+    await store.switchStudyOverlay('voltage', 0.5);
+    expect(api.studyOverlay).toHaveBeenLastCalledWith('st_old', 'voltage', 0.5);
+    expect(api.study).toHaveBeenCalledTimes(2);
+    expect(store.study.earlier()?.overlay).toMatchObject({ study_id: 'st_old', name: 'voltage', level: 0.5 });
+    expect(store.study.current()?.overlay).toMatchObject({ study_id: 'st_new', name: 'voltage' });
+  });
+
+  it('a study of a whole substation is shown on the feeder that is open, though it is named after the substation', async () => {
+    const api = studies({ st: 'current' }, { st: { feeder: 'SUB', feeders: ['A', 'B'] } });
+    const { store } = setup({ ...api, studyOverlay: () => of({ study_id: 'st', name: 'voltage', feeder: 'SUB' } as StudyOverlay) });
+    await store.focusFeeder('B', 'geo');
+    await store.showStudyOverlay('st', null, null);
+    expect(store.activeFeeder()).toBe('B');
+    expect(store.studyOverlay()).toMatchObject({ study_id: 'st', feeder: 'B' });
+    await store.focusFeeder('C', 'geo');
+    await store.showStudyOverlay('st', null, null);
+    expect(store.activeFeeder()).toBe('A');
   });
 });
 
@@ -204,7 +370,7 @@ describe('WorkspaceStore.applyActions: voice and view actions (docs/voice-contro
   it('show_overlay shows a study in 3D when it is asked to, and stays there for the next one', async () => {
     const overlay = { study_id: 'st_1', name: 'voltage', feeder: 'F1' } as StudyOverlay;
     ({ store, commands } = setup({
-      study: () => of({ feeder: 'F1', overlays: { voltage: '/v' }, violations: [] }),
+      study: () => of({ feeder: 'F1', network_state: 'current', overlays: { voltage: '/v' }, violations: [] }),
       studyOverlay: (_: string, name: string) => of({ ...overlay, name }),
       geojson: () => of(geojson([0, 0, 1, 1])),
     }));

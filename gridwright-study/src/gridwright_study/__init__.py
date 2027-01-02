@@ -11,4 +11,4 @@ Layout (see .claude/CLAUDE.md and docs/architecture.md):
     gridwright_study.errors
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

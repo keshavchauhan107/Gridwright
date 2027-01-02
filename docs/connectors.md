@@ -7,7 +7,7 @@ app says so in plain words.
 
 ## The connectors
 
-Gridwright Study power-flow results carry a feeder identifier and input revision for matching a comparison to its DSS export. Single-feeder results can include thermal and voltage margins and modeled isolation alongside violations.
+Gridwright Study power-flow results carry a feeder identifier and input revision for matching a comparison to its DSS export and for telling whether the network was edited since. Single-feeder results can include thermal and voltage margins and modeled isolation alongside violations.
 
 | Connector | Folder | Default port | Feature | Main-app setting | When it is missing |
 |---|---|---|---|---|---|

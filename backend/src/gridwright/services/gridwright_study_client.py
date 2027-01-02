@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import math
+import ssl
 import time
+from functools import cache
 from typing import Any
 
 import httpx
@@ -70,6 +72,12 @@ BY_FEEDER_KEYS = ("min_voltage_pu", "max_line_loading_pct", "max_transformer_loa
                   "violations", "backfed_by")  # fmt: skip
 
 
+@cache
+def _certificates() -> ssl.SSLContext:
+    """Loaded once: reading the certificate store takes about a second on Windows and blocks the event loop."""
+    return httpx.create_ssl_context()
+
+
 class GridStudyClient:
     def __init__(self, settings: Settings) -> None:
         if not settings.study_url:
@@ -81,10 +89,14 @@ class GridStudyClient:
         headers = {"X-API-Key": settings.study_api_key} if settings.study_api_key else {}
         self.timeout = httpx.Timeout(settings.study_timeout_seconds, connect=3.0)
         self.headers = headers
+        # a plain http:// URL needs no TLS, so no certificates are loaded (as in gridwright_voice_client)
+        self.verify = False if self.base.startswith("http://") else _certificates()
 
     async def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
+            async with httpx.AsyncClient(
+                timeout=self.timeout, headers=self.headers, verify=self.verify
+            ) as client:
                 response = await client.request(method, f"{self.base}{path}", **kwargs)
         except httpx.HTTPError as exc:
             raise DependencyUnavailableError(
@@ -154,7 +166,14 @@ class GridStudyClient:
 
     async def submit(self, body: dict[str, Any], what_if: bool) -> dict[str, Any]:
         """Queue a study and wait up to ``sync_wait`` seconds. Returns the result, or ``{study_id, status}``."""
-        path = "/what-if" if what_if else "/studies"
+        return await self._run("/what-if" if what_if else "/studies", body)
+
+    async def rerun(self, study_id: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        """An earlier study again, as a new one, on the network in ``inputs`` (:meth:`payload`)."""
+        # without load curves today, those of the earlier study must not stay
+        return await self._run(f"/studies/{study_id}/rerun", {"profiles": None} | inputs)
+
+    async def _run(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
         response = await self._call("POST", path, json=body, params={"wait": min(self.sync_wait, 20.0)})
         result = response.json()
@@ -169,6 +188,18 @@ class GridStudyClient:
 
     async def get(self, study_id: str) -> dict[str, Any]:
         return (await self._call("GET", f"/studies/{study_id}")).json()
+
+    async def runs(self, feeder: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Summaries of a feeder's studies, newest first."""
+        return (await self._call("GET", "/studies", params={"feeder": feeder, "limit": limit})).json()
+
+    async def revision(self, inputs: dict[str, Any]) -> str | None:
+        """The ``input_revision`` a study of this network would have; ``None`` from a service before 0.2."""
+        body = {k: inputs[k] for k in ("network", "networks", "equipment", "substation") if k in inputs}
+        try:
+            return (await self._call("POST", "/revision", json=body)).json()["input_revision"]
+        except NotFoundError:
+            return None
 
     async def overlay(self, study_id: str, name: str, level: float | None = None) -> dict[str, Any]:
         params = {"level": level} if level is not None else None
@@ -244,8 +275,9 @@ def study_digest(result: dict[str, Any], top: int = 5) -> dict[str, Any]:
         "levels": result.get("levels"),
         "summary": _pick(result.get("summary")),
     }
-    if result.get("input_revision"):
-        out["input_revision"] = result["input_revision"]
+    for key in ("input_revision", "created", "rerun_of", "network_state"):
+        if result.get(key):
+            out[key] = result[key]
     if result.get("capacity"):
         out["capacity"] = {}
         for name, case in result["capacity"].items():

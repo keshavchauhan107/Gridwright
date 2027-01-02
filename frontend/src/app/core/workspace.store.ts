@@ -3,7 +3,10 @@ import { Injectable,
 import { Subject, firstValueFrom, timeout } from 'rxjs';
 
 import { ApiService } from './api.service';
-import { FeatureCollection, Finding, Meta, StudyOverlay, StudyTable, TreeNode, UiAction, UiPanel, View } from './models';
+import { FindingsState } from './findings-state';
+import { GeometryCache } from './geometry-cache';
+import { FeatureCollection, Finding, Meta, StudyTable, TreeNode, UiAction, UiPanel, View } from './models';
+import { StudyState, StudyView, levelFor, runOf } from './study-state';
 import { TOOLS, ToolDef } from './symbols';
 
 export type MapCommand =
@@ -61,6 +64,9 @@ export function deviceOfRef(ref: string): { type: string; id: string } | null {
 }
 
 const NETWORK_TIMEOUT_MS = 30_000;
+/** A study that is run again is asked after this often, and at most this many times (ten minutes). */
+const RERUN_POLL_MS = 2_000;
+const RERUN_POLLS = 300;
 
 export interface Toast {
   text: string;
@@ -131,16 +137,14 @@ export class WorkspaceStore {
   readonly selectingNow = computed(() => (this.view() === 'geo' ? !!this.selected() : this.sldHasSelection() || !!this.selected()));
   /** Drawer width in px, stretched by dragging its right edge (min 280, max 60 % of the window). */
   readonly drawerWidth = signal(readNumber(DRAWER_WIDTH_KEY, 340));
-  readonly findings = signal<Finding[]>([]);
-  readonly findingsSource = signal<'Validation' | 'Study'>('Validation');
-  // A new request supersedes previous writers to the shared findings panel, even on A → B → A.
-  private reportRequest: { source: 'Validation' | 'Study' } | null = null;
+  private readonly reports = new FindingsState();
+  readonly findings = this.reports.list;
+  readonly findingsSource = this.reports.source;
+  readonly findingsMinimised = this.reports.minimised;
   private reportToast: Toast | null = null;
-  /** The findings panel is folded to its title bar. */
-  readonly findingsMinimised = signal(false);
   /** What is selected in the single-line diagram, as network refs (`type` + `id`), for the screen context. */
   readonly sldSelected = signal<{ type: string; id: string }[]>([]);
-  /** The last Gridwright Study whose overlay was drawn (kept after the overlay is cleared). */
+  /** The last Gridwright Study of the network as it is now whose overlay was drawn (kept after it is cleared). */
   readonly lastStudyId = signal<string | null>(null);
   /** Bumped when the map stops moving (the screen context's map camera changed). */
   readonly mapMoves = signal(0);
@@ -160,12 +164,9 @@ export class WorkspaceStore {
   lens: Lens | null = null;
   /** The "What can I say?" list, above the composer. */
   readonly voiceHelpOpen = signal(false);
-  /** Gridwright Study overlay drawn over the active feeder, and the overlays its study offers. */
-  readonly studyOverlay = signal<StudyOverlay | null>(null);
-  readonly studyOverlayNames = signal<string[]>([]);
-  readonly studyLevels = signal<number[]>([]);
-  /** The study's main table (shown in the legend; a row flies to its element). */
-  readonly studyTable = signal<StudyTable | null>(null);
+  /** The Gridwright Study drawn over the active feeder: the current result, or an earlier one opened over it. */
+  readonly study = new StudyState();
+  readonly studyOverlay = computed(() => this.study.shown()?.overlay ?? null);
   readonly route = signal<[number, number][] | null>(null);
   readonly activeTool = signal<ToolDef | null>(null);
   readonly toast = signal<Toast | null>(null);
@@ -231,7 +232,7 @@ export class WorkspaceStore {
       return;
     }
     if (request !== this.treeRequest) return;
-    this.geojsonCache.clear();
+    this.geometry.clear();
     this.tree.set(tree);
     this.treeUpdatedAt.set(new Date());
     this.treeState.set(this.feeders().length ? 'ready' : 'empty');
@@ -309,11 +310,11 @@ export class WorkspaceStore {
     void this.syncMapDetails(code);
     if (this.activeFeeder() !== code || this.activeGeojson()?.properties['view'] !== target) this.activeGeojson.set(null);
     this.setActiveFeeder(code);
-    if (fresh) this.geojsonCache.delete(`${code}|${target}`);
+    if (fresh) this.geometry.forget(code, target);
     const request = ++this.focusRequest;
     this.loading.set(true);
     try {
-      const fc = await this.feederMap(code, target);
+      const fc = await this.geometry.get(code, target);
       if (request !== this.focusRequest) return; // a later click or view switch won
       this.activeGeojson.set(fc);
       if (fit && fc.bbox) this.mapCommands.next({ kind: 'fit', bbox: fc.bbox });
@@ -444,7 +445,7 @@ export class WorkspaceStore {
     const collections = await inTurns(codes, DETAILS_AT_ONCE, async (code) => {
       if (request !== this.detailRequest) return null; // a later call has taken over
       try {
-        return { code, fc: await this.feederMap(code, 'geo') };
+        return { code, fc: await this.geometry.get(code, 'geo') };
       } catch {
         return null;
       }
@@ -559,8 +560,7 @@ export class WorkspaceStore {
     } catch { /* storage unavailable */ }
   }
 
-  /** Recently shown feeders per view, so switching Map / Schematic back and forth is instant. */
-  private readonly geojsonCache = new Map<string, Promise<FeatureCollection>>();
+  private readonly geometry = new GeometryCache((code, view) => firstValueFrom(this.api.geojson(code, view)), MAP_DETAIL_LIMIT + 8);
   private focusRequest = 0;
   private detailRequest = 0;
   private detailNoted = false;
@@ -569,17 +569,6 @@ export class WorkspaceStore {
   private changeShown = 0;
   private selectionRestored = false;
 
-  /** What a view draws of a feeder. Asked for once, also when several ask while the answer is on its way. */
-  private feederMap(code: string, view: View): Promise<FeatureCollection> {
-    const key = `${code}|${view}`;
-    const found = this.geojsonCache.get(key) ?? firstValueFrom(this.api.geojson(code, view));
-    this.geojsonCache.delete(key); // to the end: the one used least recently goes first
-    this.geojsonCache.set(key, found);
-    while (this.geojsonCache.size > MAP_DETAIL_LIMIT + 8) this.geojsonCache.delete(this.geojsonCache.keys().next().value!);
-    found.catch(() => this.geojsonCache.get(key) === found && this.geojsonCache.delete(key));
-    return found;
-  }
-
   /**
    * A diagram save changed the network of `code` (docs/sld-document.md §5). The SLD view already holds the
    * re-rendered diagram, so only the map data and the properties are refreshed: no `sldVersion` bump, which
@@ -587,7 +576,7 @@ export class WorkspaceStore {
    */
   networkChanged(code: string): void {
     if (code === this.activeFeeder()) this.invalidateReports();
-    for (const key of [...this.geojsonCache.keys()]) if (key.startsWith(`${code}|`)) this.geojsonCache.delete(key);
+    this.geometry.forget(code);
     this.networkVersion.update((v) => v + 1);
   }
 
@@ -652,8 +641,7 @@ export class WorkspaceStore {
   }
 
   clearFindings(): void {
-    this.reportRequest = null;
-    this.findings.set([]);
+    this.reports.clear();
     if (this.reportToast && this.toast() === this.reportToast) this.toast.set(null);
     this.reportToast = null;
   }
@@ -661,65 +649,127 @@ export class WorkspaceStore {
   async validateActive(): Promise<void> {
     const code = this.activeFeeder();
     if (!code) return;
-    const request = this.reportRequest = { source: 'Validation' };
+    const ticket = this.reports.ticket();
     try {
       const report = await firstValueFrom(this.api.validate(code));
-      if (request !== this.reportRequest || code !== this.activeFeeder()) return;
-      this.findingsSource.set('Validation');
-      this.findings.set(report.findings);
+      if (code !== this.activeFeeder() || !this.reports.publish(ticket, 'Validation', report.findings)) return;
       this.notify(`${code}: ${report.counts['error']} errors, ${report.counts['warning']} warnings`, 'info');
     } catch {
-      if (request !== this.reportRequest || code !== this.activeFeeder()) return;
+      if (!this.reports.isOpen(ticket) || code !== this.activeFeeder()) return;
       this.notify(`Could not validate ${code}. Try again.`, 'error');
     }
     this.reportToast = this.toast();
   }
 
-  /** Draw a Gridwright Study overlay on the map: open the feeder, colour it, list the violations, fly to the worst point. */
+  /**
+   * Draw a Gridwright Study overlay on the map: open the feeder, colour it, list the violations, fly to the worst point.
+   * A result of an earlier network is shown as one: the current result and the findings stay as they are.
+   */
   async showStudyOverlay(studyId: string, name: string | null, level: number | null, feeder?: string, lonlat?: [number, number] | null): Promise<void> {
-    const request = this.reportRequest = { source: 'Study' };
+    const request = this.study.begin();
+    let ticket = this.reports.ticket();
     try {
       const result = await firstValueFrom(this.api.study(studyId));
-      if (request !== this.reportRequest) return;
+      if (!this.study.isLatest(request)) return;
       const overlay = name ?? result['primary_overlay'] ?? 'voltage';
-      const code = feeder ?? result['feeder'];
-      if (code && (this.activeFeeder() !== code || this.view() !== 'geo')) {
+      const feeders: string[] = result['feeders'] ?? [result['feeder']]; // several: the feeders of a substation together
+      const active = this.activeFeeder();
+      const code = feeder ?? (active && feeders.includes(active) ? active : feeders[0]);
+      if (code && (active !== code || this.view() !== 'geo')) {
         // focusFeeder selects synchronously, then awaits geometry. Retain only our own switch.
         const focusing = this.focusFeeder(code, 'geo', !lonlat);
-        this.reportRequest = request;
+        this.study.keep(request);
+        ticket = this.reports.ticket();
         await focusing;
-        if (request !== this.reportRequest || this.activeFeeder() !== code) return;
+        if (!this.study.isLatest(request) || this.activeFeeder() !== code) return;
       }
-      // an overlay may exist at other load levels only (hosting at light load, power flow at peak): use its own then
-      const levels: number[] | undefined = result['overlay_levels_by_name']?.[overlay];
-      const useLevel = level !== null && level !== undefined && (!levels || levels.includes(level)) ? level : null;
-      const data = await firstValueFrom(this.api.studyOverlay(studyId, overlay, useLevel));
-      if (request !== this.reportRequest) return;
-      if (data.feeder && data.feeder !== this.activeFeeder()) {
+      const levelsOf = result['overlay_levels_by_name'] ?? {};
+      const data = await firstValueFrom(this.api.studyOverlay(studyId, overlay, levelFor(levelsOf, overlay, level)));
+      if (!this.study.isLatest(request)) return;
+      if (!feeders.includes(code)) {
         this.notify('This study belongs to a different feeder.', 'error');
         return;
       }
-      this.studyOverlay.set(data);
-      this.lastStudyId.set(studyId);
-      this.studyOverlayNames.set(Object.keys(result['overlays'] ?? {}).sort());
-      this.studyLevels.set(result['overlay_levels'] ?? []);
-      this.studyTable.set((result['table'] as StudyTable | undefined) ?? null);
-      const findings = (('delta' in result) ? result['violations_new'] : result['violations']) ?? [];
-      this.findingsSource.set('Study');
-      this.findings.set(findings as Finding[]);
+      const current = this.study.show({
+        overlay: { ...data, feeder: code }, run: runOf({ ...result, study_id: studyId }),
+        names: Object.keys(result['overlays'] ?? {}).sort(), levels: result['overlay_levels'] ?? [], levelsOf,
+        table: (result['table'] as StudyTable | undefined) ?? null,
+      });
+      if (!this.study.current()) this.reports.drop('Study'); // those of a result that is no longer the current one
+      if (current) {
+        this.lastStudyId.set(studyId);
+        this.reports.publish(ticket, 'Study', (('delta' in result) ? result['violations_new'] : result['violations']) ?? []);
+      }
       if (lonlat) this.mapCommands.next({ kind: 'fly', lonlat, zoom: 16 });
     } catch {
-      if (request === this.reportRequest) this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
+      if (this.study.isLatest(request)) this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
     }
   }
 
+  /** Another overlay or load level of the study on the map. Its result is known, so only the overlay is asked for. */
+  async switchStudyOverlay(name: string, level: number | null | undefined): Promise<void> {
+    const view = this.study.shown();
+    if (!view) return;
+    const request = this.study.begin();
+    try {
+      const data = await firstValueFrom(this.api.studyOverlay(view.run.study_id, name, levelFor(view.levelsOf, name, level)));
+      if (this.study.isLatest(request)) this.study.show({ ...view, overlay: { ...data, feeder: view.overlay.feeder } });
+    } catch {
+      if (this.study.isLatest(request)) this.notify('The study result could not be loaded (is the Gridwright Study service running?)', 'error');
+    }
+  }
+
+  /** Run a study again on the network as it is now. It becomes the current result; the one it repeats is kept. */
+  async rerunStudy(studyId: string): Promise<void> {
+    if (this.study.rerunning()) return;
+    const feeder = this.activeFeeder();
+    const shown = this.studyOverlay();
+    this.study.rerunning.set(studyId);
+    try {
+      let result = await firstValueFrom(this.api.rerunStudy(studyId));
+      for (let i = 0; i < RERUN_POLLS && ['queued', 'running'].includes(result['status']); i++) {
+        await new Promise((done) => setTimeout(done, RERUN_POLL_MS));
+        result = await firstValueFrom(this.api.study(result['study_id']));
+      }
+      if (result['status'] !== 'done') {
+        this.notify(result['status'] === 'failed'
+          ? `The study cannot be run on the network as it is now: ${result['error'] ?? 'it failed'}`
+          : 'The study is still running. It will be in the list of runs of this feeder when it has finished.', 'error');
+      } else if (this.activeFeeder() !== feeder) {
+        this.notify(`The study of ${feeder} has finished. It is in the list of runs of that feeder.`, 'info');
+      } else {
+        const name = shown && shown.name in (result['overlays'] ?? {}) ? shown.name : null;
+        await this.showStudyOverlay(result['study_id'], name, shown?.level ?? null, feeder ?? undefined);
+      }
+    } catch (err: any) {
+      this.notify(err?.error?.detail ?? 'The study could not be run again (is the Gridwright Study service running?)', 'error');
+    } finally {
+      this.study.rerunning.set(null);
+    }
+  }
+
+  /** The × of the legend: an earlier result gives way to the current one; the current one goes with its findings. */
+  closeStudy(): void {
+    const current = this.study.current();
+    if (!this.study.earlier()) this.clearStudyOverlay();
+    else {
+      this.study.closeEarlier();
+      if (current) void this.checkStudy(current);
+    }
+  }
+
+  /** The network may have been edited elsewhere since the current result was opened: then it is an earlier one too. */
+  private async checkStudy(view: StudyView): Promise<void> {
+    const request = this.study.begin();
+    try {
+      const run = runOf(await firstValueFrom(this.api.study(view.run.study_id)));
+      if (this.study.isLatest(request) && !this.study.show({ ...view, run })) this.reports.drop('Study');
+    } catch { /* it stays as it was */ }
+  }
+
   clearStudyOverlay(): void {
-    if (this.reportRequest?.source === 'Study') this.reportRequest = null;
-    if (this.findingsSource() === 'Study') this.findings.set([]);
-    this.studyOverlay.set(null);
-    this.studyOverlayNames.set([]);
-    this.studyLevels.set([]);
-    this.studyTable.set(null);
+    this.study.clear();
+    this.reports.drop('Study');
   }
 
   /** A study table row: fly to its element and outline it. */
@@ -734,7 +784,7 @@ export class WorkspaceStore {
     // view-only actions (voice: views, panels, zoom) leave the data alone; anything else may follow an agent's edit
     const refresh = actions.some((a) => !VIEW_ONLY_ACTIONS.has(a.type));
     if (refresh) {
-      this.geojsonCache.clear(); // the agent may have edited feeders before acting
+      this.geometry.clear(); // the agent may have edited feeders before acting
       this.sldVersion.update((v) => v + 1);
     }
     for (const action of actions) {
@@ -796,8 +846,7 @@ export class WorkspaceStore {
           if (!active || (action.feeder && action.feeder !== active) ||
               findings.some(f => f.feeder_code && f.feeder_code !== active)) break;
           this.clearFindings();
-          this.findingsSource.set('Validation');
-          this.findings.set(findings);
+          this.reports.publish(this.reports.ticket(), 'Validation', findings);
           break;
         }
         case 'download':

@@ -103,6 +103,7 @@ _STUDY_TOOLS = {
     "run_study",
     "what_if",
     "study_status",
+    "rerun_study",
     "get_study",
     "apply_study_recommendation",
     "compare_studies",

@@ -102,7 +102,7 @@ async def test_mcp_server(small):
 
     server = build_mcp_server(get_settings())
     names = {t.name for t in await server.list_tools()}
-    assert {"run_study", "what_if", "get_study", "get_overlay", "catalogue"} <= names
+    assert {"run_study", "what_if", "rerun_study", "get_study", "get_overlay", "catalogue"} <= names
     out = await server.call_tool(
         "what_if",
         {

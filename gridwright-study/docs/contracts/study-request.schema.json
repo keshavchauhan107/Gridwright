@@ -12,6 +12,10 @@
       "type": "string",
       "description": "Client idempotency key; the same id returns the same study."
     },
+    "rerun_of": {
+      "type": "string",
+      "description": "The earlier study this one repeats. Set by POST /studies/{id}/rerun."
+    },
     "network": {
       "$ref": "../../schema/network.schema.json"
     },

@@ -1,6 +1,6 @@
 [project]
 name = "gridwright-study"
-version = "0.1.0"
+version = "0.2.0"
 description = "Gridwright Study Service: OpenDSS power-system studies and what-if scenarios for network.schema.json feeders, with map overlays"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

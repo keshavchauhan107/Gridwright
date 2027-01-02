@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from gridwright_study import __version__
 from gridwright_study.config import get_settings
 from gridwright_study.core import multifeeder
 from gridwright_study.core.economics import price_recommendations
@@ -243,7 +244,10 @@ def run(req: StudyRequest, study_id: str) -> Outcome:
         "status": "done",
         "levels": levels,
         "limits": limits,
+        "service_version": __version__,
     }
+    if req.rerun_of:
+        result["rerun_of"] = req.rerun_of
 
     base_snaps = {lv: engine.solve(lv) for lv in levels}
     figures = None

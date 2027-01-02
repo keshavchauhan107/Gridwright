@@ -2,7 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ApiService } from '../../core/api.service';
-import type { StudyOverlay, TreeNode } from '../../core/models';
+import type { TreeNode } from '../../core/models';
+import type { StudyView } from '../../core/study-state';
 import { WorkspaceStore } from '../../core/workspace.store';
 import { SELECTION_CAP, buildScreenContext, dropEmpty } from './screen-context';
 
@@ -35,7 +36,7 @@ describe('buildScreenContext', () => {
     store.tree.set([feeder('ASHB_11KV_008261', 'Ashbrook 8261')]);
     store.setActiveFeeder('ASHB_11KV_008261');
     store.selected.set({ type: 'breaker', id: 'BRK-1' });
-    store.studyOverlay.set({ study_id: 'st_123', name: 'voltage' } as StudyOverlay);
+    store.study.current.set({ overlay: { study_id: 'st_123', name: 'voltage' } } as StudyView);
     store.lastStudyId.set('st_123');
     store.mapViewport = () => ({ center: [77.2123456, 28.6123456], zoom: 14.23456, bbox: [77.1, 28.5, 77.3, 28.7] });
     const ctx = buildScreenContext(store);

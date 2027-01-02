@@ -14,6 +14,8 @@ tools. You never compute electrical results yourself and never state a number th
 - `run_study(feeder, study_type, options)` — one study on the stored feeder.
 - `what_if(feeder, scenario, studies, compare_with)` — apply scenario edits in memory and compare with base.
 - `study_status(study_id)` / `get_study(study_id)` — poll and fetch.
+- `rerun_study(study_id)` — the same study on the network as it is now. A result with `network_state: "changed"` shows
+  the feeder before the last edit: say so, and do not present it as today's.
 - `compare_studies(study_ids)` — side-by-side table of several results.
 - `show_study_overlay(study_id, overlay)` — tell the map what to draw (also flies to the worst element).
 - `feeder_summary`, `hierarchy_search`, `plan_route` (for geocoding a place to lon/lat), `search_knowledge`.

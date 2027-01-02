@@ -138,6 +138,11 @@ The findings panel names the active feeder and identifies the results as **Valid
 Switching feeders or editing the active network clears its findings and study overlay. Run validation
 again after an edit. A late response from a previous selection cannot replace the current findings.
 
+Every study is kept. On the map, **About this result** in the study legend says when it ran, on which network, with which
+solver and which assumed values, and **Runs of this feeder** lists the earlier ones. A study that ran before the last edit
+opens as an **Earlier result**: **Run again** runs the same study on the network as it is now, and **Back to current
+result** returns to the newer one.
+
 Answers show interactive cards under the text (validation findings, load flow, feeder tables and charts,
 bill of quantities, a feeder planning form), rendered with [OpenUI](https://github.com/thesysdev/openui).
 Buttons send follow-up messages; feeder links and map buttons move the map. `frontend/.npmrc` sets
