@@ -4,6 +4,7 @@ on:
   push:
   pull_request:
 
+# Python jobs install with --locked: a uv.lock that no longer matches its pyproject.toml fails the job.
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -12,11 +13,74 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - working-directory: backend
         run: |
-          uv sync --frozen
+          uv sync --locked
           uv run ruff check src tests
           uv run ruff format --check src tests
           uv run mypy src
           uv run pytest --cov=gridwright --cov-report=term-missing -m "not e2e"
+
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: gridwright-study
+        run: |
+          uv sync --locked --extra api --extra mcp --extra optimize --extra dev
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run pytest -rs
+      # `pytest` leaves the working directory off the import path, `python -m pytest` adds it. Both must work.
+      - name: Both pytest entry points collect the same tests
+        working-directory: gridwright-study
+        run: |
+          uv run pytest --collect-only -q | grep '::' > "$RUNNER_TEMP/direct"
+          uv run python -m pytest --collect-only -q | grep '::' > "$RUNNER_TEMP/module"
+          diff "$RUNNER_TEMP/direct" "$RUNNER_TEMP/module"
+          uv run python -m pytest -q
+
+  vision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: gridwright-vision
+        run: |
+          uv sync --locked --extra dev --extra pdf --extra api --extra ocr --extra pandapower
+          uv run pytest -rs
+
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: gridwright-voice
+        run: |
+          uv sync --locked --extra api --extra stt --extra dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy
+          uv run pytest -rs
+
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: gridwright-relay
+        run: |
+          uv sync --locked
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run mypy src
+          uv run pytest
+      - name: Check the shipped configuration
+        working-directory: gridwright-relay
+        run: GRIDWRIGHT_RELAY_API_KEY="$(openssl rand -hex 24)" uv run gridwright-relay check --config relay.toml
 
   etl:
     runs-on: ubuntu-latest
@@ -25,7 +89,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - working-directory: gridwright-etl
         run: |
-          uv sync --frozen
+          uv sync --locked
           uv run ruff check .
           uv run ruff format --check .
           uv run mypy
@@ -38,7 +102,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - working-directory: gridwright-3d
         run: |
-          uv sync --frozen
+          uv sync --locked
           uv run ruff check .
           uv run ruff format --check .
           uv run mypy
@@ -46,6 +110,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -59,5 +124,43 @@ jobs:
       - run: npm ci
         env:
           OPENUI_TELEMETRY_DISABLED: "1"
-      - run: npx ng build
-      - run: npx ng test --watch=false
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run sld:check
+      - run: npm run symbols:check
+      - run: npm run test:all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend
+          path: frontend/dist/gridwright
+          if-no-files-found: error
+          retention-days: 3
+
+  # The built app in Chrome against the real backend, with synthetic data in memory.
+  browser:
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GRIDWRIGHT_E2E_REQUIRED: "1" # a missing browser, Playwright or build fails the job instead of skipping it
+      GRIDWRIGHT_E2E_SHOTS: ${{ github.workspace }}/shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend
+          path: frontend/dist/gridwright
+      - run: google-chrome --version
+      - working-directory: backend
+        run: |
+          mkdir -p "$GRIDWRIGHT_E2E_SHOTS"
+          uv sync --locked
+          uv run python -m pytest tests/e2e -v -rs
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7

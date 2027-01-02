@@ -1,17 +1,21 @@
 """Browser end-to-end test: real backend + built Angular app + Chrome (Playwright).
 
-Skipped when Playwright, Chrome or the built frontend (``npm run build`` in frontend) is missing.
+Skipped when Playwright, Chrome or the built frontend (``npm run build`` in frontend) is missing. With
+``GRIDWRIGHT_E2E_REQUIRED=1``, as in CI, a missing part fails the run instead.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib
+import os
 import re
 import socket
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 import uvicorn
@@ -21,11 +25,32 @@ from gridwright.main import create_app
 from gridwright.store.memory import MemoryStore
 
 STATIC = PROJECT_DIR / "frontend" / "dist" / "gridwright" / "browser"
-playwright = pytest.importorskip("playwright.async_api")
-pytestmark = [
-    pytest.mark.e2e,
-    pytest.mark.skipif(not (STATIC / "index.html").is_file(), reason="frontend not built"),
-]
+REQUIRED = os.environ.get("GRIDWRIGHT_E2E_REQUIRED") == "1"
+playwright = (
+    importlib.import_module("playwright.async_api")
+    if REQUIRED
+    else pytest.importorskip("playwright.async_api")
+)
+pytestmark = pytest.mark.e2e
+
+
+def _unavailable(reason: str) -> NoReturn:
+    if REQUIRED:
+        pytest.fail(reason, pytrace=False)
+    pytest.skip(reason)
+
+
+@pytest.fixture(autouse=True)
+def _built_frontend() -> None:
+    if not (STATIC / "index.html").is_file():
+        _unavailable("frontend not built (npm run build in frontend)")
+
+
+async def _chrome(p: playwright.Playwright) -> playwright.Browser:
+    try:
+        return await p.chromium.launch(channel="chrome", headless=True)
+    except playwright.Error as exc:
+        _unavailable(f"Chrome not available: {exc}")
 
 
 HIERARCHY = "app-side-drawer app-layers-panel"  # left drawer (Hierarchy | Properties); collapses to a tab
@@ -57,10 +82,7 @@ def server(test_settings: Settings, seeded_store: MemoryStore, tmp_path: Path) -
 
 async def test_map_toolbar(server: str) -> None:
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 1600, "height": 800})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -108,10 +130,7 @@ async def chat_page(server: str, request: pytest.FixtureRequest) -> AsyncIterato
     """Open an independent workspace for each workflow and screen size."""
     width, height = request.param
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except playwright.Error as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": width, "height": height})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -187,10 +206,7 @@ async def test_chat_history_and_new_chat(chat_page: playwright.Page, server: str
 async def test_toolbar_hit_targets(server: str) -> None:
     """Both panels open. A visible toolbar can still intercept another toolbar's clicks."""
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 1600, "height": 800})
         await page.goto(server, wait_until="domcontentloaded")
         await page.locator(HIERARCHY).get_by_text("FEEDER ONE", exact=True).first.click()
@@ -232,10 +248,7 @@ async def test_toolbar_hit_targets(server: str) -> None:
 async def test_compact_workspace(server: str) -> None:
     """Phone navigation and tablet drawers share one canvas, selection and chat draft."""
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 390, "height": 844})
         await page.goto(server, wait_until="domcontentloaded")
         nav = page.get_by_role("navigation", name="Workspace")
@@ -276,8 +289,6 @@ async def test_compact_workspace(server: str) -> None:
 
 async def test_hand_drawn_sld_review(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Upload a drawing, resolve what the review asks for by clicking, approve: the feeder opens."""
-    import os
-
     from gridwright.sketch.detect import StaticDetector
     from gridwright.sketch.service import SketchService
     from tests.fixtures.sketches import feeder_sketch
@@ -291,10 +302,7 @@ async def test_hand_drawn_sld_review(server: str, monkeypatch: pytest.MonkeyPatc
             await page.screenshot(path=str(Path(shots) / f"{name}.png"))  # type: ignore[attr-defined]
 
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 1700, "height": 900})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -363,8 +371,6 @@ async def test_hand_drawn_sld_review(server: str, monkeypatch: pytest.MonkeyPatc
 
 async def test_device_properties_and_equipment_picker(server: str, seeded_store: MemoryStore) -> None:
     """Click a device: its properties panel edits equipment, type and state, and removes it."""
-    import os
-
     from gridwright.domain.enums import EquipmentType
     from gridwright.domain.equipment import Equipment
 
@@ -383,10 +389,7 @@ async def test_device_properties_and_equipment_picker(server: str, seeded_store:
             await page.screenshot(path=str(Path(shots) / f"props-{name}.png"))  # type: ignore[attr-defined]
 
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 1600, "height": 900})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -493,10 +496,7 @@ async def test_network_hierarchy_drives_map_and_sld(server: str) -> None:
     """The Network hierarchy panel configures what each view draws: feeders grouped by where they can be drawn,
     tri-state ticks, SLD-only feeders kept off the map, several SLDs on one canvas; the chat collapses."""
     async with playwright.async_playwright() as p:
-        try:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chrome not available: {exc}")
+        browser = await _chrome(p)
         page = await browser.new_page(viewport={"width": 1600, "height": 900})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))

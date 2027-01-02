@@ -63,7 +63,11 @@ def test_capacity_and_isolation_are_separate_from_violations(small):
     assert result["base"]["violations"] == result["scenario"]["violations"] == 0
     assert base["thermal"][0]["margin_pp"] == 18.42
     assert scenario["thermal"][0] == {
-        "kind": "transformer", "id": "transformer:T5", "limit_pct": 100, "loading_pct": 98.20, "margin_pp": 1.80,
+        "kind": "transformer",
+        "id": "transformer:T5",
+        "limit_pct": 100,
+        "loading_pct": 98.20,
+        "margin_pp": 1.80,
     }
     assert scenario["thermal"][1]["id"] == "section:S1"
     assert scenario["thermal"][1]["margin_pp"] == 90.12

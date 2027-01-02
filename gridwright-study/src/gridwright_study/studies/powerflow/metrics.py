@@ -25,19 +25,29 @@ def capacity(feeder: Feeder, snap: Snapshot, limits: dict[str, float]) -> dict[s
         if value is None:
             continue
         limit = limits[f"{rating}_loading_max_pct"]
-        thermal.append({
-            "kind": kind, "id": prefix + (feeder.head if key is None else m[key]),
-            "loading_pct": round(value, 2), "limit_pct": limit, "margin_pp": round(limit - value, 2),
-        })
+        thermal.append(
+            {
+                "kind": kind,
+                "id": prefix + (feeder.head if key is None else m[key]),
+                "loading_pct": round(value, 2),
+                "limit_pct": limit,
+                "margin_pp": round(limit - value, 2),
+            }
+        )
     for bound, sign in (("min", 1), ("max", -1)):
         value = m.get(f"{bound}_voltage_pu")
         if value is None:
             continue
         limit = limits[f"v{bound}_pu"]
-        voltage.append({
-            "bound": bound, "id": "node:" + m[f"{bound}_voltage_node"],
-            "voltage_pu": value, "limit_pu": limit, "margin_pu": round(sign * (value - limit), 5),
-        })
+        voltage.append(
+            {
+                "bound": bound,
+                "id": "node:" + m[f"{bound}_voltage_node"],
+                "voltage_pu": value,
+                "limit_pu": limit,
+                "margin_pu": round(sign * (value - limit), 5),
+            }
+        )
 
     # Use actual switch positions after scenario edits. Only list disconnected nodes behind a
     # verified open boundary. A zero-voltage reading alone does not establish isolation.

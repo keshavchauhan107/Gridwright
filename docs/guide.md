@@ -294,8 +294,10 @@ and [ADR 0010](adr/0010-hand-drawn-sld-import.md).
 
 ```bash
 cd backend && uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy src && uv run pytest
-cd ../frontend && npx ng build && npx ng test --watch=false
+cd ../frontend && npm run build && npm run test:all
 ```
+
+The connectors' checks are listed in [CONTRIBUTING](../CONTRIBUTING.md#quality-gates).
 
 `pytest` includes the real-MDB import (when the ODBC driver exists), agent evaluations
 (`tests/evals`), and a browser end-to-end test (`tests/e2e`, needs Chrome and a built frontend).

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from contract_checks import errors, validator
 from gridwright_study.core import overlay
 from gridwright_study.errors import InvalidRequest, UnknownId
 from gridwright_study.model import Scenario, StudyRequest
@@ -128,8 +129,6 @@ def test_single_phase_motor(small):
 
 def test_result_contract_and_overlay_ids(small, monkeypatch):
     """Merged as runner._phase2 would, the result and the overlay validate; every id is in the network."""
-    from tests.test_contracts import errors, validator
-
     from gridwright_study.studies import run as run_study
 
     monkeypatch.setitem(overlay.LEGENDS, "voltage_dip", LEGEND)

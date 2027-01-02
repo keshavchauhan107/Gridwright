@@ -104,9 +104,30 @@ uv run pytest -m "not e2e"
 
 # frontend
 cd ../frontend
-npx ng build
-npx ng test --watch=false
+npm run build
+npm run typecheck && npm run sld:check && npm run symbols:check
+npm run test:all
+
+# browser tests: the built app in Chrome (needs the build above)
+cd ../backend
+uv run python -m pytest tests/e2e -v -rs
 ```
+
+The browser tests skip themselves when Chrome, Playwright or the build is missing. CI sets
+`GRIDWRIGHT_E2E_REQUIRED=1`, which turns those skips into failures.
+
+Each connector has its own CI job. From its folder:
+
+| Folder | Install | Checks |
+|---|---|---|
+| gridwright-study | `uv sync --extra api --extra mcp --extra optimize --extra dev` | `ruff check src tests`, `ruff format --check src tests`, `pytest` and `python -m pytest` |
+| gridwright-vision | `uv sync --extra dev --extra pdf --extra api --extra ocr --extra pandapower` | `pytest` |
+| gridwright-voice | `uv sync --extra api --extra stt --extra dev` | `ruff check .`, `ruff format --check .`, `mypy`, `pytest` |
+| gridwright-relay | `uv sync` | `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `pytest` |
+| gridwright-3d, gridwright-etl | `uv sync` | `ruff check .`, `ruff format --check .`, `mypy`, `pytest` |
+
+Put `uv run` before each check. CI installs with `uv sync --locked`, so run `uv lock` after changing a
+`pyproject.toml` (a version number counts) and commit `uv.lock` with it.
 
 Tests that need private data (the real CYME or CIM files) skip themselves when the data is absent, so the suite
 passes on a fresh clone.

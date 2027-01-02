@@ -25,7 +25,7 @@ Contents:
 gridwright/                      repository root (ADR 0004)
 ├── backend/                     Python 3 service: FastAPI + LangGraph, package `gridwright` (uv project)
 │   ├── pyproject.toml           dependencies, `gridwright` console script (gridwright.cli:app), ruff/mypy/pytest config and markers
-│   ├── uv.lock                  locked dependency versions (CI runs `uv sync --frozen`)
+│   ├── uv.lock                  locked dependency versions (CI runs `uv sync --locked`)
 │   ├── alembic.ini              Alembic CLI config; migrations live in src/gridwright/db/migrations
 │   ├── README.md                pointer to the root README and docs/architecture.md
 │   ├── src/gridwright/            the application package (section 2)
@@ -105,8 +105,9 @@ gridwright/                      repository root (ADR 0004)
 ├── README.md                    what Gridwright is, quick start, connectors, where the docs are
 ├── .env.example                 every GRIDWRIGHT_* variable with comments (copy to backend/.env)
 ├── .gitignore                   Python caches, node_modules, frontend/dist, .env*, backend/secrets/, *.nahb, *.mdb, *.accdb
-└── .github/workflows/ci.yml     CI: backend (uv sync --frozen, ruff check, ruff format --check, mypy src,
-                                 pytest -m "not e2e" with coverage) and frontend (npm ci, npx ng build, npx ng test --watch=false)
+└── .github/workflows/ci.yml     CI, one job each: backend (ruff, mypy, pytest -m "not e2e" with coverage), study,
+                                 vision, voice, relay, etl, scenes (gridwright-3d), frontend (build, type checks, npm run
+                                 test:all) and browser (tests/e2e in Chrome against the frontend job's build)
 ```
 
 Not shown and not documented: tool caches and build output (`.venv`, `.mypy_cache`, `.ruff_cache`,
@@ -515,7 +516,8 @@ Known back-edges (a lower layer importing a higher one). They are deliberate but
 ## 4. Backend tests
 
 Run from `backend/` with `uv run pytest` (pytest config in `pyproject.toml`: `asyncio_mode = "auto"`,
-`pythonpath = ["src"]`, markers `mdb`, `postgres`, `e2e`). CI runs `pytest -m "not e2e"`.
+`pythonpath = ["src"]`, markers `mdb`, `postgres`, `e2e`). CI runs `pytest -m "not e2e"` in the backend job and `tests/e2e` in the browser job,
+where `GRIDWRIGHT_E2E_REQUIRED=1` turns a missing Chrome, Playwright or build into a failure.
 
 ```
 backend/tests/
@@ -813,3 +815,4 @@ Paths are relative to `backend/src/gridwright/`, `frontend/src/app/` and `backen
 | 2026-12-26 | `gridwright-etl/`, `importers/report.py` (was `importers/cyme/report.py`), `domain/grid.py`, `cim/grid.py`, `db/grid_repository.py`, `api/v1/grid.py`, migration 0008 ([18](18-import-cyme-and-cim.md)) |
 | 2026-12-27 | `features/camera/`, `tests/unit/test_voice_camera.py`, `tests/evals/pictures.py` ([28](28-voice-control.md)) |
 | 2027-01-02 | `gridwright-relay/`, `services/gridwright_relay_client.py`, `agents/study_capacity.py`; root `CLAUDE.md`, `.claude/`, `.mcp.json` ([15](15-llm-gateway.md)) |
+| 2027-01-02 | CI jobs for study, vision, voice, relay and the browser tests; `gridwright-study/tests/contract_checks.py` (shared by the contract and motor tests) |
