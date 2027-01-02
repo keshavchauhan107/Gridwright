@@ -683,11 +683,11 @@ class UiBuilder:
 
     def _study_rows_card(self, r: dict[str, Any]) -> None:
         if not r.get("rows"):
-            text = study_table.answer(r)
-            self.block(
-                "study-rows",
-                self.card(study_table.heading(r), [self.node("Callout", text, "ok")], r["feeder"]),
-            )
+            text = study_table.answer(r).replace("**", "")  # a callout shows plain text
+            asked = r.get("asked") or {}
+            fine = r["total"] and not r.get("not_found") and {"at_least", "at_most"} & asked.keys()
+            note = self.node("Callout", text, "ok" if fine else "info")
+            self.block("study-rows", self.card(study_table.heading(r), [note], r["feeder"]))
             return
         columns = study_table.card_columns(r)
         rows = []

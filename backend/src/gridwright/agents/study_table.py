@@ -126,6 +126,8 @@ def answer(r: dict[str, Any]) -> str:
         for key, text in (("at_least", "at or above"), ("at_most", "at or below"))
         if asked.get(key) is not None
     ]
+    if not rows and not r["total"]:
+        return f"There are no {r['kind']} on **{r['feeder']}**{after}."
     if r.get("not_found") and not rows:
         return f"No {r['kind'][:-1]} named {', '.join(r['not_found'])} {where}."
     lead = ""
@@ -140,6 +142,8 @@ def answer(r: dict[str, Any]) -> str:
             if not span:
                 return lead
             return f"{lead} The {'highest' if high else 'lowest'} is {_value(span['max' if high else 'min'], unit)}."
+    if not rows:
+        return f"No {r['kind'][:-1]} {where} fits the question."
     col = "change" if r["case"] == "change" else r["sort"]
     top = ", ".join(f"{element(x)} {_value(x.get(col), unit)}" for x in rows[:3])
     title = heading(r)

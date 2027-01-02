@@ -233,6 +233,10 @@ def test_answers_in_words() -> None:
     assert study_table.answer(none).endswith("at or above 100 %. The highest is 88.36 %.")
     lost = table([], ids=["DT-9"], not_found=["DT-9"])
     assert study_table.answer(lost) == "No transformer named DT-9 on **F1**."
+    for asked in ({}, {"at_least": 100}):
+        empty = table([], total=0, matched=0, asked=asked)
+        assert study_table.answer(empty) == "There are no transformers on **F1**."
+    assert study_table.answer(table([])) == "No transformer on **F1** fits the question."
     back = table([{"id": "S7", "kw": -12.5}], kind="laterals", sort="kw", unit="kW", total=9)
     back["asked"] = {"at_most": -study_table.REVERSE_KW}
     assert study_table.answer(back).startswith(
@@ -263,6 +267,15 @@ def test_card_of_the_rows() -> None:
     assert "The highest is" in program(
         "study_rows", table([], asked={"at_least": 100}, range={"min": 1, "max": 88})
     )
+
+
+def test_card_without_rows_is_plain_text() -> None:
+    empty = program("study_rows", table([], total=0, matched=0))
+    assert 'Callout("There are no transformers on F1.", "info")' in empty
+    lost = program("study_rows", table([], ids=["DT-9"], not_found=["DT-9"]))
+    assert 'Callout("No transformer named DT-9 on F1.", "info")' in lost
+    below = program("study_rows", table([], asked={"at_least": 100}, range={"min": 1, "max": 88}))
+    assert "**" not in below and '"ok")' in below
 
 
 def what_if_result(**over: Any) -> dict[str, Any]:
